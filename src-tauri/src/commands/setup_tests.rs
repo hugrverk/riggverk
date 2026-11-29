@@ -3741,6 +3741,10 @@ fn a_linked_cursor_mcp_file_never_changes_what_the_record_owns() {
             .unwrap()
     };
     let before = record();
+    assert!(before
+        .owned_values
+        .as_ref()
+        .is_some_and(|owned| owned.contains_key("mcpServers.playwright")));
     // The file becomes a link to one with another `playwright` entry.
     let mut other = read_json(&path);
     other["mcpServers"]["playwright"] = serde_json::json!({"command": "elsewhere"});
