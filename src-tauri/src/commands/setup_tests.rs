@@ -3631,9 +3631,105 @@ fn undo_of_a_cursor_removal_brings_back_the_servers_key_it_took() {
     );
 }
 
+#[test]
+fn undo_of_a_cursor_removal_into_a_servers_key_the_user_wrote_owns_only_the_entry() {
+    let env = TempSetupEnv::new("cursor-mcp-undo-users-root");
+    let path = seed_cursor_mcp(&env, "{\n  \"theme\": \"dark\"\n}\n");
+    assert!(apply_cursor_mcp().success);
+    set_cursor_setup(false);
+    let removal = apply_surfaces(&["cursor_mcp"]);
+    assert!(removal.success, "{}", removal.message);
+    fs::write(
+        &path,
+        "{\n  \"theme\": \"dark\",\n  \"mcpServers\": {}\n}\n",
+    )
+    .unwrap();
+    let rolled = rollback_transaction(
+        &removal.transaction_id,
+        false,
+        &mut ProgressReporter::silent(),
+    );
+    assert!(rolled.success, "{}", rolled.message);
+    let after = read_json(&path);
+    assert_eq!(server_names(&after), vec!["playwright"]);
+    assert_eq!(
+        cursor_owned(&env),
+        Some(vec!["mcpServers.playwright".into()])
+    );
+    // The next removal leaves the user's servers key.
+    assert!(apply_surfaces(&["cursor_mcp"]).success);
+    assert_eq!(
+        read_json(&path),
+        serde_json::json!({"theme": "dark", "mcpServers": {}})
+    );
+}
+
+#[test]
+fn undo_of_a_cursor_removal_refuses_a_servers_key_that_is_not_an_object() {
+    let env = TempSetupEnv::new("cursor-mcp-undo-bad-root");
+    let path = seed_cursor_mcp(&env, "{\n  \"theme\": \"dark\"\n}\n");
+    assert!(apply_cursor_mcp().success);
+    set_cursor_setup(false);
+    let removal = apply_surfaces(&["cursor_mcp"]);
+    assert!(removal.success, "{}", removal.message);
+    let text = "{\n  \"theme\": \"dark\",\n  \"mcpServers\": 1\n}\n";
+    fs::write(&path, text).unwrap();
+    let rolled = rollback_transaction(
+        &removal.transaction_id,
+        false,
+        &mut ProgressReporter::silent(),
+    );
+    assert!(!rolled.success, "{}", rolled.message);
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+}
+
+#[test]
+fn an_equal_cursor_entry_without_a_record_is_never_owned_through_a_real_apply() {
+    let env = TempSetupEnv::new("cursor-mcp-never-adopt");
+    let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+    assert!(apply_cursor_mcp().success);
+    // The entry is the app's, byte for byte, but nothing records it.
+    let mut state = crate::managed_state::read_managed_state(&env.ws).unwrap();
+    state.artifacts.clear();
+    crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+    let entry_before = read_json(&path);
+    // The agents are pending, the entry is current.
+    let preview = preview_setup(vec!["cursor_agents".into(), "cursor_mcp".into()]).unwrap();
+    let pending: Vec<String> = preview
+        .operations
+        .iter()
+        .filter(|op| op.kind.needs_apply())
+        .map(|op| {
+            serde_json::to_value(op.surface)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(pending, ["cursor_agents"]);
+    let result = apply_setup(
+        pending,
+        true,
+        preview.plan_fingerprint,
+        preview.preview_token,
+    )
+    .expect("apply");
+    assert!(result.success, "{}", result.message);
+    assert_eq!(cursor_owned(&env).unwrap_or_default(), Vec::<String>::new());
+    set_cursor_setup(false);
+    assert!(preview_setup(vec!["cursor_mcp".into()])
+        .unwrap()
+        .operations
+        .is_empty());
+    assert_eq!(read_json(&path), entry_before);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_cursor_mcp_file_is_never_planned_for_a_removal() {
+    // `stable_digest::file` refuses a link: the removal cannot carry the digest of the file it
+    // would write over, so it is never planned.
     let env = TempSetupEnv::new("cursor-mcp-linked");
     let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
     assert!(apply_cursor_mcp().success);

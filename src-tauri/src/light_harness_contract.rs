@@ -2528,6 +2528,63 @@ mod tests {
         }
 
         #[test]
+        fn a_refused_file_without_a_record_is_not_listed_or_touched_by_uninstall() {
+            each_mcp("uninstall-refused", |env| {
+                env.apply_rules_only();
+                let text = format!("// {SECRET}\n{{}}");
+                env.put(&text);
+                let view = preview_uninstall().unwrap();
+                let shown = env.dest().display().to_string();
+                for list in [&view.removable, &view.preserved, &view.merged, &view.edited] {
+                    assert!(list.iter().all(|item| item.path != shown));
+                }
+                assert!(!view.summary.contains(SECRET));
+                let result = env.uninstall();
+                assert!(result.success, "{}", result.message);
+                assert_eq!(String::from_utf8(env.bytes()).unwrap(), text);
+            });
+        }
+
+        #[test]
+        fn a_removal_is_refused_when_the_file_changes_after_its_preview() {
+            each_mcp("removal-changed", |env| {
+                for edit_entry in [true, false] {
+                    env.set_mcp_target(true);
+                    env.put(env.user_file());
+                    assert!(env.apply_mcp().success);
+                    env.set_mcp_target(false);
+                    let plan = preview_setup(vec![env.wire()]).unwrap();
+                    assert!(plan.has_pending_changes);
+                    let mut file = env.json();
+                    if edit_entry {
+                        file[env.root_key()]["playwright"]["mine"] = json!(true);
+                    } else {
+                        file["theme"] = json!("light");
+                    }
+                    let text = serde_json::to_string_pretty(&file).unwrap();
+                    env.put(&text);
+                    let applied = apply_setup(
+                        vec![env.wire()],
+                        false,
+                        plan.plan_fingerprint,
+                        plan.preview_token,
+                    );
+                    assert!(
+                        !applied.as_ref().is_ok_and(|result| result.success),
+                        "{edit_entry}: {applied:?}"
+                    );
+                    assert_eq!(
+                        String::from_utf8(env.bytes()).unwrap(),
+                        text,
+                        "{edit_entry}"
+                    );
+                    // Back to the app's entry for the next round.
+                    env.put(env.with_entry(env.expected()));
+                }
+            });
+        }
+
+        #[test]
         fn a_file_the_app_does_not_edit_keeps_the_entry_and_is_shown_as_left_in_place() {
             each_mcp("refused-owned", |env| {
                 env.put(env.user_file());
