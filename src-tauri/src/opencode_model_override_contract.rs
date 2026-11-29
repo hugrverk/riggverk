@@ -2361,97 +2361,205 @@ pub(crate) mod replaced_values {
         assert!(env.record_of(&ArtifactId::OpenCodeConfig).is_none());
     }
 
-    /// The recovery of transaction `result` as a crash after its record was written leaves it:
-    /// the next apply rolls it back, and keeps the current `opencode.json` when the user changed
-    /// a managed key since (an explicit Undo refuses such a file before anything is touched).
-    fn recover_kept_in_place(env: &Env, result: &SetupResult) {
-        let path = crate::commands::backups::backup_root()
+    /// Where an apply stops when it crashes after it wrote the OpenCode files.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Crash {
+        /// After the managed state was written, before the transaction was marked complete.
+        AfterStateWrite,
+        /// After the last operation's status was saved, before the managed state was written.
+        BeforeStateWrite,
+        /// Right after the write of `artifact`, before its applied status was saved.
+        FileWriteInFlight,
+    }
+
+    fn manifest_path(id: &str) -> PathBuf {
+        crate::commands::backups::backup_root()
             .unwrap()
             .join("setup")
-            .join(&result.transaction_id)
-            .join("manifest.json");
+            .join(id)
+            .join("manifest.json")
+    }
+
+    /// Leaves transaction `result` on disk as `crash` would have, then lets the next apply
+    /// recover it (an apply reconciles interrupted transactions before it checks its preview).
+    /// Call it after the user changed a managed key of `artifact`'s file: the rollback keeps that
+    /// file. Returns the rollback status of `artifact`'s operation.
+    fn crash_and_recover(env: &Env, result: &SetupResult, crash: Crash, artifact: &ArtifactId) {
+        let path = manifest_path(&result.transaction_id);
         let mut manifest: Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         manifest["transaction_status"] = json!("applying");
+        if crash != Crash::AfterStateWrite {
+            // The state as it was before the transaction: its snapshot.
+            let snapshot = path.with_file_name("managed-state.previous.json");
+            fs::write(
+                crate::managed_state::managed_state_path(&env.ws),
+                fs::read(snapshot).unwrap(),
+            )
+            .unwrap();
+        }
+        let wanted = serde_json::to_value(artifact).unwrap();
+        if crash == Crash::FileWriteInFlight {
+            for op in manifest["operations"].as_array_mut().unwrap() {
+                if op["artifact"] == wanted {
+                    let op = op.as_object_mut().unwrap();
+                    op.insert("apply_status".into(), json!("in_flight"));
+                    op.insert("validation_status".into(), json!("pending"));
+                    op.remove("post_apply_digest");
+                    op.remove("post_apply_full_digest");
+                }
+            }
+        }
         fs::write(&path, manifest.to_string()).unwrap();
-        // An apply reconciles interrupted transactions before it checks its preview.
         let _ = apply_setup(vec![SURFACE.to_string()], false, None, None);
         let manifest: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        let artifact = serde_json::to_value(ArtifactId::OpenCodeConfig).unwrap();
         let op = manifest["operations"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|op| op["artifact"] == artifact)
+            .find(|op| op["artifact"] == wanted)
             .unwrap();
         assert_eq!(op["rollback_status"], "failed", "{manifest}");
         env.assert_invariant();
     }
 
-    #[test]
-    fn a_rollback_that_keeps_the_file_keeps_the_record_of_what_it_holds() {
-        let mut env = Env::new("undo-kept");
-        // The version that wrote first shipped no `lsp`.
+    /// The user's file, a first write over it (no `lsp` in that template) and a second write that
+    /// changes `share` and adds `lsp`; then the user changes `snapshot`. Returns the second
+    /// write and the record before it.
+    fn two_writes_then_an_edit(env: &mut Env) -> (SetupResult, ManagedArtifactRecord) {
         env.ship_template(|template| {
             template.shift_remove("lsp");
         });
         env.write_config(&json!({"share": "DUMMY-USER-SHARE-1a"}));
-        let first = env.apply();
+        env.apply();
+        let before = env.record();
         env.ship_template(|template| {
             template.insert("share".into(), json!("auto"));
             template.insert("lsp".into(), real_template()["lsp"].clone());
         });
         let second = env.apply();
-        let written = env.record();
-        // The user changes another managed key; then the interrupted second write is rolled back.
         let mut edited = env.read_config();
         edited["snapshot"] = json!(false);
         env.write_config(&edited);
-        recover_kept_in_place(&env, &second);
-        assert_eq!(env.read_config()["share"], "auto", "the file is kept");
-        let record = env.record();
-        let owned = record.owned_values.clone().unwrap();
-        assert_eq!(owned["share"], digest(&json!("auto")));
-        assert!(
-            owned.contains_key("lsp"),
-            "the path the rolled-back write created"
+        (second, before)
+    }
+
+    fn assert_knows_nothing_per_path(
+        record: &ManagedArtifactRecord,
+        snapshot: &ManagedArtifactRecord,
+    ) {
+        assert_eq!(record.owned_values, None, "{record:?}");
+        assert!(record.replaced.is_empty(), "{record:?}");
+        assert!(record.origin_unknown.is_empty(), "{record:?}");
+        assert_eq!(record.hash, snapshot.hash);
+    }
+
+    #[test]
+    fn a_rollback_that_keeps_the_file_after_the_state_was_written_knows_nothing_per_path() {
+        let mut env = Env::new("kept-after-state");
+        let (second, snapshot) = two_writes_then_an_edit(&mut env);
+        crash_and_recover(
+            &env,
+            &second,
+            Crash::AfterStateWrite,
+            &ArtifactId::OpenCodeConfig,
         );
-        assert!(!owned.contains_key("snapshot"), "the user's change");
-        let entry = record.replaced["share"].clone();
-        assert_eq!(entry.transaction, first.transaction_id);
-        assert_eq!(entry.digest, digest(&json!("DUMMY-USER-SHARE-1a")));
-        assert_eq!(record.replaced, written.replaced);
-        // A rollback that stopped before it finished runs again at the next apply and puts the
-        // same record back.
+        assert_eq!(env.read_config()["share"], "auto", "the file is kept");
+        assert_knows_nothing_per_path(&env.record(), &snapshot);
+        // The rollback run again (stopped before it finished) puts the same bytes back.
         let text = env.record_text(&ArtifactId::OpenCodeConfig);
-        let path = crate::commands::backups::backup_root()
-            .unwrap()
-            .join("setup")
-            .join(&second.transaction_id)
-            .join("manifest.json");
+        let path = manifest_path(&second.transaction_id);
         let mut manifest: Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         manifest["transaction_status"] = json!("rolling_back");
         fs::write(&path, manifest.to_string()).unwrap();
         let _ = apply_setup(vec![SURFACE.to_string()], false, None, None);
-        let manifest: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(manifest["transaction_status"], "rollback_failed");
         assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), text);
-        // An explicit Undo of it is refused: the file changed since the apply.
-        let retry =
-            rollback_setup_transaction(second.transaction_id.clone(), false).expect("retry");
-        assert!(
-            retry.message.contains("Rollback preflight failed"),
-            "{}",
-            retry.message
+    }
+
+    #[test]
+    fn a_rollback_that_keeps_the_file_before_the_state_was_written_knows_nothing_per_path() {
+        let mut env = Env::new("kept-before-state");
+        let (second, snapshot) = two_writes_then_an_edit(&mut env);
+        crash_and_recover(
+            &env,
+            &second,
+            Crash::BeforeStateWrite,
+            &ArtifactId::OpenCodeConfig,
         );
-        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), text);
-        // The record hash is the snapshot's: a write of the file is a conflict until the file is
-        // what that record describes; an apply of another surface keeps the entry.
-        let plan = preview_setup(vec![SURFACE.to_string()]).expect("preview");
-        assert!(!plan.conflicts.is_empty(), "{}", plan.summary);
-        env.apply_surfaces(&["open_code_rules"]);
-        assert_eq!(env.record().replaced["share"], entry);
+        assert_knows_nothing_per_path(&env.record(), &snapshot);
+    }
+
+    #[test]
+    fn a_rollback_of_a_write_left_in_flight_knows_nothing_per_path() {
+        let mut env = Env::new("kept-in-flight");
+        let (second, snapshot) = two_writes_then_an_edit(&mut env);
+        crash_and_recover(
+            &env,
+            &second,
+            Crash::FileWriteInFlight,
+            &ArtifactId::OpenCodeConfig,
+        );
+        assert_knows_nothing_per_path(&env.record(), &snapshot);
+    }
+
+    #[test]
+    fn the_next_write_after_a_kept_rollback_records_no_app_value_as_the_users() {
+        let mut env = Env::new("kept-next-write");
+        let (second, _) = two_writes_then_an_edit(&mut env);
+        crash_and_recover(
+            &env,
+            &second,
+            Crash::AfterStateWrite,
+            &ArtifactId::OpenCodeConfig,
+        );
+        // The planner writes only once the file is what the record describes: the first write.
+        let mut matched = env.read_config();
+        matched["share"] = json!("disabled");
+        matched["snapshot"] = json!(true);
+        matched.as_object_mut().unwrap().shift_remove("lsp");
+        env.write_config(&matched);
+        env.apply();
+        let record = env.record();
+        let owned = record.owned_values.clone().unwrap();
+        assert_eq!(owned["share"], digest(&json!("auto")));
+        assert!(record.origin_unknown.contains("share"));
+        assert!(owned.contains_key("lsp") && !record.origin_unknown.contains("lsp"));
+        assert!(record.replaced.is_empty(), "{:?}", record.replaced);
+    }
+
+    #[test]
+    fn a_rollback_that_keeps_tui_json_knows_nothing_per_path() {
+        let mut env = Env::new("kept-tui");
+        let tui = env.home.join(".config/opencode/tui.json");
+        fs::create_dir_all(tui.parent().unwrap()).unwrap();
+        fs::write(&tui, "{\"theme\": \"dark\"}\n").unwrap();
+        env.write_config(&json!({}));
+        env.apply();
+        let snapshot = env.record_of(&ArtifactId::OpenCodeTui).unwrap();
+        assert!(!snapshot.replaced.is_empty());
+        // A bundle whose tui.json changes a managed key: the next apply writes the file.
+        env.ship_template(|_| {});
+        let template = env.base.join("bundle/templates/tui.json");
+        let mut text: Value =
+            serde_json::from_str(&fs::read_to_string(&template).unwrap()).unwrap();
+        text["diff_style"] = json!("stacked");
+        fs::write(
+            &template,
+            serde_json::to_string_pretty(&text).unwrap() + "\n",
+        )
+        .unwrap();
+        let second = env.apply();
+        let mut edited: Value = serde_json::from_str(&fs::read_to_string(&tui).unwrap()).unwrap();
+        edited["mouse"] = json!(false);
+        fs::write(&tui, serde_json::to_string_pretty(&edited).unwrap()).unwrap();
+        crash_and_recover(
+            &env,
+            &second,
+            Crash::AfterStateWrite,
+            &ArtifactId::OpenCodeTui,
+        );
+        assert_knows_nothing_per_path(&env.record_of(&ArtifactId::OpenCodeTui).unwrap(), &snapshot);
     }
 
     #[test]
@@ -2464,7 +2572,12 @@ pub(crate) mod replaced_values {
         let mut edited = env.read_config();
         edited["snapshot"] = json!(false);
         env.write_config(&edited);
-        recover_kept_in_place(&env, &first);
+        crash_and_recover(
+            &env,
+            &first,
+            Crash::AfterStateWrite,
+            &ArtifactId::OpenCodeConfig,
+        );
         assert!(env.record_of(&ArtifactId::OpenCodeConfig).is_none());
         assert_eq!(env.read_config()["share"], "disabled");
     }
@@ -2478,6 +2591,7 @@ pub(crate) mod replaced_values {
         let mut edited = env.read_config();
         edited["snapshot"] = json!(false);
         env.write_config(&edited);
+        let bytes = fs::read(env.config()).unwrap();
         let rolled = rollback_setup_transaction(first.transaction_id.clone(), false).expect("undo");
         assert!(!rolled.success);
         assert!(
@@ -2486,5 +2600,6 @@ pub(crate) mod replaced_values {
             rolled.message
         );
         assert_eq!(env.state_text(), recorded);
+        assert_eq!(fs::read(env.config()).unwrap(), bytes);
     }
 }

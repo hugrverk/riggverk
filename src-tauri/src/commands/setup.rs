@@ -387,37 +387,33 @@ fn restore_previous_managed_state(
             })
             .collect();
         // Without a readable current state (or a parsable record in the snapshot) there is no
-        // ownership to keep from it: the snapshot goes back as it always did, and the next apply
-        // still ends the ownership of every leaf that no longer holds the app's value.
+        // ownership to keep from it: the snapshot goes back as it is. The next apply still ends
+        // the ownership of every leaf that no longer holds the app's value, except for the
+        // OpenCode records below, which the file pass decides at once.
         let raw = crate::managed_state::keep_ended_ownership(
             &raw,
             crate::managed_state::read_managed_state(workspace_root).as_ref(),
             &put_back,
         )
         .unwrap_or(raw);
-        // An OpenCode file whose write this undo left in place keeps the per-path fields that
-        // write recorded; then the records of the OpenCode files own only what those files, as
-        // this undo left them, hold with the owned digest.
-        let left_in_place: std::collections::BTreeSet<String> = manifest
+        // An OpenCode file whose write this rollback may have left in place, or half restored,
+        // is not known to match the snapshot's record: that record knows nothing per path. Then
+        // the records of the OpenCode files own only what those files, as this rollback left
+        // them, hold with the owned digest.
+        let stripped: std::collections::BTreeSet<String> = manifest
             .operations
             .iter()
             .filter(|op| {
-                matches!(
-                    op.artifact,
-                    crate::artifact_registry::ArtifactId::OpenCodeConfig
-                        | crate::artifact_registry::ArtifactId::OpenCodeTui
-                ) && matches!(op.kind, OperationKind::Create | OperationKind::Update)
-                    && op.apply_status == setup_transaction::ApplyStatus::Applied
-                    && op.rollback_status != setup_transaction::RollbackStatus::Restored
+                crate::managed_state::strips_after_rollback(
+                    &op.artifact,
+                    op.kind,
+                    op.apply_status,
+                    op.rollback_status,
+                )
             })
             .map(|op| crate::managed_state::artifact_identity(&op.artifact))
             .collect();
-        let raw = crate::managed_state::keep_opencode_values_left_in_place(
-            &raw,
-            crate::managed_state::read_managed_state(workspace_root).as_ref(),
-            &left_in_place,
-        )
-        .unwrap_or(raw);
+        let raw = crate::managed_state::strip_opencode_values(&raw, &stripped).unwrap_or(raw);
         let raw =
             crate::managed_state::end_opencode_ownership_the_files_lack(&raw, workspace_root, home)
                 .unwrap_or(raw);

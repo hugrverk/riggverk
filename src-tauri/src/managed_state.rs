@@ -798,49 +798,60 @@ fn put_earlier_values(entry: &mut serde_json::Value, values: &EarlierValues) -> 
     Some(())
 }
 
-/// The state `raw` an undo puts back, with the per-path fields of each record of `opencode.json`
-/// and `tui.json` whose write the undo left in place (`left_in_place`, by record identity: the
-/// file changed since and was kept) taken from the record that write left (`current`): they
-/// describe the file as it is, the snapshot's describe a file the undo did not restore. Every
-/// other field, `hash` included, stays the snapshot's. A record the snapshot does not have is not
+/// Whether a rollback leaves the record of `artifact` without per-path fields for its operation
+/// of `kind` that ended with `apply` and `rollback`: a `Create` or `Update` of `opencode.json` or
+/// `tui.json` that may have written the file and that the rollback did not restore. What such a
+/// record knows per path is not known to describe the file (the state may predate the write, the
+/// restore may have half run), so it knows nothing: the next write takes the route of a record of
+/// an older version.
+///
+/// | apply status \ rollback status | `Pending` | `InFlight` | `Restored` | `Failed` |
+/// |--------------------------------|-----------|------------|------------|----------|
+/// | `Pending` (never started)      | keep      | keep       | keep       | keep     |
+/// | `InFlight`                     | strip     | strip      | keep       | strip    |
+/// | `Applied`                      | strip     | strip      | keep       | strip    |
+/// | `Failed`                       | strip     | strip      | keep       | strip    |
+///
+/// "keep" is the rule of every other undo (see [`keep_ended_ownership`]); every other kind and
+/// every other artifact keep too.
+pub fn strips_after_rollback(
+    artifact: &ArtifactId,
+    kind: crate::setup_lifecycle::OperationKind,
+    apply: crate::setup_transaction::ApplyStatus,
+    rollback: crate::setup_transaction::RollbackStatus,
+) -> bool {
+    use crate::setup_lifecycle::OperationKind;
+    use crate::setup_transaction::{ApplyStatus, RollbackStatus};
+    is_opencode_file(artifact)
+        && matches!(kind, OperationKind::Create | OperationKind::Update)
+        && apply != ApplyStatus::Pending
+        && rollback != RollbackStatus::Restored
+}
+
+/// The state `raw` a rollback puts back, with the records in `stripped` (by identity; see
+/// [`strips_after_rollback`]) left without `owned_values`, `replaced` and `origin_unknown`. Every
+/// other field, `hash` included, stays the snapshot's; a record the snapshot does not have is not
 /// added. `None` when nothing changes.
-pub fn keep_opencode_values_left_in_place(
-    raw: &[u8],
-    current: Option<&ManagedState>,
-    left_in_place: &BTreeSet<String>,
-) -> Option<Vec<u8>> {
-    if left_in_place.is_empty() {
+pub fn strip_opencode_values(raw: &[u8], stripped: &BTreeSet<String>) -> Option<Vec<u8>> {
+    if stripped.is_empty() {
         return None;
     }
     let mut state: serde_json::Value = serde_json::from_slice(raw).ok()?;
     let mut changed = false;
     for entry in state.get_mut("artifacts")?.as_array_mut()? {
-        let Ok(record) = serde_json::from_value::<ManagedArtifactRecord>(entry.clone()) else {
+        let Some(object) = entry.as_object_mut() else {
             continue;
         };
-        if !left_in_place.contains(&record.identity) || !is_opencode_record(&record) {
+        if !object
+            .get("identity")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|identity| stripped.contains(identity))
+        {
             continue;
         }
-        let now = current.and_then(|state| {
-            state
-                .artifacts
-                .iter()
-                .find(|now| now.identity == record.identity)
-        });
-        let values = now.and_then(EarlierValues::of);
-        if values == EarlierValues::of(&record) {
-            continue;
+        for key in ["owned_values", "replaced", "origin_unknown"] {
+            changed |= object.remove(key).is_some();
         }
-        match values {
-            Some(values) => put_earlier_values(entry, &values)?,
-            None => {
-                let object = entry.as_object_mut()?;
-                for key in ["owned_values", "replaced", "origin_unknown"] {
-                    object.remove(key);
-                }
-            }
-        }
-        changed = true;
     }
     if !changed {
         return None;
@@ -2197,6 +2208,81 @@ mod tests {
         for rel in [r"C:x", r"C:\x", r"\\server\share\x", r"\x"] {
             assert!(!is_plain_relative(rel), "{rel}");
         }
+    }
+
+    #[test]
+    fn a_rollback_strips_the_per_path_fields_of_every_write_it_did_not_restore() {
+        use crate::setup_lifecycle::OperationKind as Kind;
+        use crate::setup_transaction::{ApplyStatus as Apply, RollbackStatus as Rollback};
+        let applies = [
+            Apply::Pending,
+            Apply::InFlight,
+            Apply::Applied,
+            Apply::Failed,
+        ];
+        let rollbacks = [
+            Rollback::Pending,
+            Rollback::InFlight,
+            Rollback::Restored,
+            Rollback::Failed,
+        ];
+        let kinds = [
+            Kind::Create,
+            Kind::Update,
+            Kind::Remove,
+            Kind::NoChange,
+            Kind::Conflict,
+            Kind::Manual,
+            Kind::Unavailable,
+        ];
+        for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
+            for kind in kinds {
+                for apply in applies {
+                    for rollback in rollbacks {
+                        let expected = matches!(kind, Kind::Create | Kind::Update)
+                            && apply != Apply::Pending
+                            && rollback != Rollback::Restored;
+                        assert_eq!(
+                            strips_after_rollback(&artifact, kind, apply, rollback),
+                            expected,
+                            "{artifact:?} {kind:?} {apply:?} {rollback:?}"
+                        );
+                    }
+                }
+            }
+        }
+        // Every other artifact keeps the rules it has.
+        assert!(!strips_after_rollback(
+            &ArtifactId::ClaudeSettings,
+            Kind::Update,
+            Apply::Applied,
+            Rollback::Failed
+        ));
+    }
+
+    #[test]
+    fn the_file_pass_after_an_undo_leaves_a_record_without_per_path_fields_alone() {
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let state = ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts: vec![ManagedArtifactRecord {
+                identity: artifact_identity(&ArtifactId::OpenCodeConfig),
+                hash: digest("projection"),
+                surface: Some("open_code_config".into()),
+                role_models: Default::default(),
+                owned_values: None,
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
+            }],
+        };
+        let raw = serde_json::to_vec_pretty(&state).unwrap();
+        let base = temp_dir("older-file-pass");
+        // No file at all: a record that listed paths would lose them; this one has none.
+        assert_eq!(
+            end_opencode_ownership_the_files_lack(&raw, &base, &base.join("home")),
+            None
+        );
     }
 
     #[test]
