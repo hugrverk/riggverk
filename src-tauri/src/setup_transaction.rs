@@ -146,6 +146,12 @@ pub struct ArtifactManifestOperation {
     /// Full-file or full-directory digest recorded after successful apply validation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_apply_full_digest: Option<String>,
+    /// `opencode.json` only: digest of the managed keys recorded with [`Self::post_apply_digest`],
+    /// with the keys inside each managed value in the file's order (see
+    /// [`crate::setup_fingerprint::artifact_installed_ordered_managed_digest`]). Absent in older
+    /// manifests and for every other artifact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_apply_ordered_digest: Option<String>,
     /// Full-file digest of what the apply is about to write ([`crate::setup_fingerprint::ABSENT_DIGEST`]
     /// for a removal), recorded before the mutation. When the app stops before the post-apply
     /// digests are saved, it is the only proof of which content the app wrote. Absent in older
@@ -168,6 +174,7 @@ impl Default for ArtifactManifestOperation {
             rollback_status: RollbackStatus::Pending,
             post_apply_digest: None,
             post_apply_full_digest: None,
+            post_apply_ordered_digest: None,
             expected_full_digest: None,
         }
     }

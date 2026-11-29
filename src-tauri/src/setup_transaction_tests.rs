@@ -1558,3 +1558,61 @@ fn a_stale_artifact_at_a_wanted_destination_is_planned_once_as_the_wanted_one() 
     assert_eq!(for_dest[0].kind, OperationKind::NoChange);
     let _ = fs::remove_dir_all(base);
 }
+
+/// `ArtifactManifestOperation` as release 2026.11.14 declares it, before the order digest.
+#[derive(Serialize, Deserialize)]
+struct OperationOf2026_11_14 {
+    artifact: ArtifactId,
+    surface: SetupSurfaceId,
+    kind: OperationKind,
+    previous_state: PreviousState,
+    rollback_action: RollbackAction,
+    backup_rel: Option<String>,
+    #[serde(default)]
+    apply_status: ApplyStatus,
+    #[serde(default)]
+    validation_status: ValidationStatus,
+    #[serde(default)]
+    rollback_status: RollbackStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    post_apply_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    post_apply_full_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_full_digest: Option<String>,
+}
+
+#[test]
+fn an_operation_with_the_order_digest_reads_in_2026_11_14_and_back() {
+    let op = ArtifactManifestOperation {
+        artifact: ArtifactId::OpenCodeConfig,
+        surface: SetupSurfaceId::OpenCodeConfig,
+        kind: OperationKind::Update,
+        previous_state: PreviousState::MergeableConfigFile,
+        rollback_action: RollbackAction::RestoreManagedConfigFile,
+        backup_rel: Some("artifacts/opencode.json".into()),
+        apply_status: ApplyStatus::Applied,
+        validation_status: ValidationStatus::Passed,
+        post_apply_digest: Some("managed".into()),
+        post_apply_full_digest: Some("full".into()),
+        post_apply_ordered_digest: Some("ordered".into()),
+        ..Default::default()
+    };
+    let written = serde_json::to_string(&op).unwrap();
+    assert!(written.contains("\"post_apply_ordered_digest\":\"ordered\""));
+    let older: OperationOf2026_11_14 = serde_json::from_str(&written).expect("2026.11.14 reads it");
+    assert_eq!(older.post_apply_digest.as_deref(), Some("managed"));
+    assert_eq!(older.post_apply_full_digest.as_deref(), Some("full"));
+
+    // What 2026.11.14 writes back reads as an operation without the order digest.
+    let rewritten: ArtifactManifestOperation =
+        serde_json::from_str(&serde_json::to_string(&older).unwrap()).unwrap();
+    assert_eq!(rewritten.post_apply_ordered_digest, None);
+    assert_eq!(rewritten.post_apply_digest.as_deref(), Some("managed"));
+    assert_eq!(rewritten.post_apply_full_digest.as_deref(), Some("full"));
+    assert_eq!(rewritten.rollback_action, op.rollback_action);
+    // An operation without it writes no such key.
+    assert!(!serde_json::to_string(&rewritten)
+        .unwrap()
+        .contains("post_apply_ordered_digest"));
+}

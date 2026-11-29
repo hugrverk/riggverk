@@ -1752,9 +1752,15 @@ fn run_planned_artifacts(
                 &home,
             )
             .map_err(|e| format!("post-apply full digest: {e}"))?;
-            Ok((managed, full))
+            let ordered = crate::setup_fingerprint::artifact_installed_ordered_managed_digest(
+                &p.artifact,
+                &ws_root,
+                &home,
+            )
+            .map_err(|e| format!("post-apply ordered digest: {e}"))?;
+            Ok((managed, full, ordered))
         });
-        let (post_apply_digest, post_apply_full_digest) = match validation {
+        let (post_apply_digest, post_apply_full_digest, ordered_digest) = match validation {
             Ok(digests) => digests,
             Err(e) => {
                 manifest.operations[operation_index].apply_status =
@@ -1790,6 +1796,7 @@ fn run_planned_artifacts(
         operation.validation_status = setup_transaction::ValidationStatus::Passed;
         operation.post_apply_digest = Some(post_apply_digest);
         operation.post_apply_full_digest = Some(post_apply_full_digest);
+        operation.post_apply_ordered_digest = ordered_digest;
         // The Applied status and digests are not persisted here: the next
         // operation's in-flight persist (always before its mutation) and the
         // persist after the loop write the whole in-memory manifest, so they
