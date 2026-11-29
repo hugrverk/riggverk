@@ -3410,6 +3410,239 @@ fn cursor_mcp_with_an_unusable_existing_file_stays_unavailable_and_untouched() {
     }
 }
 
+// ── Cursor MCP: the entry is written and removed ──
+
+fn set_cursor_setup(on: bool) {
+    let mut settings = crate::settings::load();
+    settings
+        .enabled_target_ids
+        .retain(|id| id != "cursor_setup");
+    if on {
+        settings.enabled_target_ids.push("cursor_setup".into());
+    }
+    settings.enabled_target_ids =
+        crate::agent_targets::normalize_enabled_ids(&settings.enabled_target_ids);
+    crate::settings::save_with_revision_check(settings, None).expect("save settings");
+}
+
+fn cursor_owned(env: &TempSetupEnv) -> Option<Vec<String>> {
+    let identity = crate::managed_state::artifact_identity(&ArtifactId::CursorMcp);
+    crate::managed_state::read_managed_state(&env.ws)?
+        .artifacts
+        .into_iter()
+        .find(|record| record.identity == identity)?
+        .owned_values
+        .map(|owned| owned.into_keys().collect())
+}
+
+fn review_of(surfaces: &[&str]) -> Vec<String> {
+    preview_setup(surfaces.iter().map(|s| s.to_string()).collect())
+        .expect("preview")
+        .operations
+        .into_iter()
+        .flat_map(|op| op.details)
+        .collect()
+}
+
+fn apply_surfaces(surfaces: &[&str]) -> SetupResult {
+    let surfaces: Vec<String> = surfaces.iter().map(|s| s.to_string()).collect();
+    let plan = preview_setup(surfaces.clone()).expect("preview");
+    apply_setup(surfaces, true, plan.plan_fingerprint, plan.preview_token).expect("apply")
+}
+
+fn read_json(path: &Path) -> serde_json::Value {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn uninstall_everything() -> SetupResult {
+    let view = preview_uninstall().expect("uninstall preview");
+    apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall")
+}
+
+#[test]
+fn turning_cursor_setup_off_removes_only_the_mcp_entry_and_leaves_the_agents() {
+    let env = TempSetupEnv::new("cursor-mcp-off");
+    let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+    let before = read_json(&path);
+    assert_eq!(
+        review_of(&["cursor_mcp"]),
+        ["~ mcp.json mcpServers.playwright (added)"]
+    );
+    let result = apply_surfaces(&["cursor_agents", "cursor_mcp"]);
+    assert!(result.success, "{}", result.message);
+    assert_eq!(
+        cursor_owned(&env),
+        Some(vec!["mcpServers.playwright".into()])
+    );
+    let agents = env.home.join(".cursor/agents");
+    let agent_files = fs::read_dir(&agents).expect("agents").count();
+    assert!(agent_files > 0);
+
+    set_cursor_setup(false);
+    let plan = preview_setup(vec!["cursor_agents".into(), "cursor_mcp".into()]).expect("preview");
+    let surfaces: Vec<SetupSurfaceId> = plan.operations.iter().map(|op| op.surface).collect();
+    assert_eq!(
+        surfaces,
+        [SetupSurfaceId::CursorMcp],
+        "the agents are not planned"
+    );
+    assert_eq!(
+        plan.operations[0].details,
+        ["~ mcp.json mcpServers.playwright (removed)"]
+    );
+    let result = apply_surfaces(&["cursor_agents", "cursor_mcp"]);
+    assert!(result.success, "{}", result.message);
+    let after = read_json(&path);
+    assert_eq!(after, before);
+    assert_eq!(server_names(&after), vec!["zeta", "alpha"]);
+    assert_eq!(cursor_owned(&env), Some(vec![]));
+    assert_eq!(fs::read_dir(&agents).expect("agents").count(), agent_files);
+    let plan = preview_setup(vec!["cursor_mcp".into()]).expect("preview");
+    assert!(plan.operations.is_empty());
+
+    // The undo puts the entry back.
+    let rolled = rollback_transaction(
+        &result.transaction_id,
+        false,
+        &mut ProgressReporter::silent(),
+    );
+    assert!(rolled.success, "{}", rolled.message);
+    assert!(read_json(&path)["mcpServers"]["playwright"].is_object());
+    assert_eq!(
+        cursor_owned(&env),
+        Some(vec!["mcpServers.playwright".into()])
+    );
+}
+
+#[test]
+fn uninstall_takes_the_cursor_entry_out_and_keeps_the_other_servers() {
+    let env = TempSetupEnv::new("cursor-mcp-uninstall");
+    let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+    let before = read_json(&path);
+    assert!(apply_cursor_mcp().success);
+    let plan = setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+    assert!(plan
+        .edits
+        .iter()
+        .any(|op| op.artifact == ArtifactId::CursorMcp));
+    assert!(!plan.merged.contains(&ArtifactId::CursorMcp));
+    let result = uninstall_everything();
+    assert!(result.success, "{}", result.message);
+    assert_eq!(read_json(&path), before);
+
+    // A file only the app wrote is kept, empty.
+    fs::remove_file(&path).unwrap();
+    assert!(apply_cursor_mcp().success);
+    assert_eq!(
+        cursor_owned(&env),
+        Some(vec!["mcpServers".into(), "mcpServers.playwright".into()])
+    );
+    assert_eq!(
+        review_of(&["cursor_mcp"]),
+        Vec::<String>::new(),
+        "current: nothing to review"
+    );
+    assert!(uninstall_everything().success);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n");
+}
+
+#[test]
+fn a_cursor_entry_the_user_changed_is_kept_with_cursor_setup_off_and_on_uninstall() {
+    let env = TempSetupEnv::new("cursor-mcp-changed");
+    let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+    let write = apply_cursor_mcp();
+    assert!(write.success, "{}", write.message);
+    let mut edited = read_json(&path);
+    edited["mcpServers"]["playwright"]["mine"] = serde_json::json!(true);
+    let text = serde_json::to_string_pretty(&edited).unwrap();
+    fs::write(&path, &text).unwrap();
+    let rolled = rollback_transaction(
+        &write.transaction_id,
+        false,
+        &mut ProgressReporter::silent(),
+    );
+    assert!(
+        !rolled.success,
+        "the undo of the write keeps the user's entry"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    set_cursor_setup(false);
+    assert!(preview_setup(vec!["cursor_mcp".into()])
+        .unwrap()
+        .operations
+        .is_empty());
+    let plan = setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+    assert!(plan
+        .edits
+        .iter()
+        .all(|op| op.artifact != ArtifactId::CursorMcp));
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+}
+
+#[test]
+fn a_cursor_entry_the_user_writes_after_a_removal_is_never_replaced_by_its_undo() {
+    let env = TempSetupEnv::new("cursor-mcp-undo-users-entry");
+    let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+    assert!(apply_cursor_mcp().success);
+    set_cursor_setup(false);
+    let removal = apply_surfaces(&["cursor_mcp"]);
+    assert!(removal.success, "{}", removal.message);
+    let mut mine = read_json(&path);
+    mine["mcpServers"]["playwright"] = serde_json::json!({"command": "mine"});
+    let mine = serde_json::to_string_pretty(&mine).unwrap();
+    fs::write(&path, &mine).unwrap();
+    let rolled = rollback_transaction(
+        &removal.transaction_id,
+        false,
+        &mut ProgressReporter::silent(),
+    );
+    assert!(!rolled.success, "the user's entry is kept");
+    assert_eq!(fs::read_to_string(&path).unwrap(), mine);
+    assert_eq!(cursor_owned(&env), Some(vec![]));
+}
+
+#[test]
+fn undo_of_a_cursor_removal_brings_back_the_servers_key_it_took() {
+    let env = TempSetupEnv::new("cursor-mcp-undo-root");
+    let path = seed_cursor_mcp(&env, "{\n  \"theme\": \"dark\"\n}\n");
+    assert!(apply_cursor_mcp().success);
+    assert_eq!(
+        cursor_owned(&env),
+        Some(vec!["mcpServers".into(), "mcpServers.playwright".into()])
+    );
+    set_cursor_setup(false);
+    let removal = apply_surfaces(&["cursor_mcp"]);
+    assert!(removal.success, "{}", removal.message);
+    assert_eq!(read_json(&path), serde_json::json!({"theme": "dark"}));
+    // An edit elsewhere makes the undo merge the entry back into the file as it is now.
+    fs::write(&path, "{\n  \"theme\": \"dark\",\n  \"later\": 1\n}\n").unwrap();
+    let rolled = rollback_transaction(
+        &removal.transaction_id,
+        false,
+        &mut ProgressReporter::silent(),
+    );
+    assert!(rolled.success, "{}", rolled.message);
+    let after = read_json(&path);
+    assert!(after["mcpServers"]["playwright"].is_object());
+    assert_eq!(after["later"], serde_json::json!(1));
+    assert_eq!(
+        cursor_owned(&env),
+        Some(vec!["mcpServers".into(), "mcpServers.playwright".into()])
+    );
+}
+
+#[test]
+fn a_new_cursor_mcp_file_is_reviewed_with_its_entry() {
+    let _env = TempSetupEnv::new("cursor-mcp-review-create");
+    assert_eq!(
+        review_of(&["cursor_mcp"]),
+        [
+            "+ ~/.cursor/mcp.json (new file, owner-only)",
+            "~ mcp.json mcpServers.playwright (added)"
+        ]
+    );
+}
+
 // ── A skill is one unit: its SKILL.md decides whose it is ──
 
 use crate::skill_roots::SkillRoot;

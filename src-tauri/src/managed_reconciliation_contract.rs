@@ -1639,8 +1639,8 @@ mod tests {
         );
         assert_eq!(
             dry_run.applied.len(),
-            uninstall_plan.removals.len(),
-            "dry-run restore count should match uninstall removal inventory"
+            uninstall_plan.removals.len() + uninstall_plan.edits.len(),
+            "dry-run restore count should match uninstall removal and edit inventory"
         );
         let post_dry_run = relativize_snapshot(
             &base,

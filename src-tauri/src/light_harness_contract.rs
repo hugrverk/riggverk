@@ -18,7 +18,8 @@ mod tests {
     use crate::agent_targets::HarnessId;
     use crate::artifact_registry::ArtifactId;
     use crate::commands::setup::{
-        apply_setup, preview_setup, rollback_setup_transaction, SetupResult,
+        apply_setup, apply_uninstall, preview_setup, preview_uninstall, rollback_setup_transaction,
+        SetupResult,
     };
     use crate::commands::{
         apply_rules_conversion, get_light_runtime_health, preview_rules_conversion,
@@ -2206,23 +2207,26 @@ mod tests {
         // ── Preview, fingerprint ──
 
         #[test]
-        fn the_review_names_the_file_the_entry_goes_into() {
+        fn the_review_names_the_file_and_the_entry_path_it_changes() {
             each_mcp("review", |env| {
                 let shown = env.spec().display_path(&env.home);
-                let plan = preview_setup(vec![env.wire()]).unwrap();
+                let line =
+                    |note: &str| format!("~ {} {} ({note})", env.file_name(), env.entry_path());
                 assert_eq!(
-                    plan.operations[0].details,
-                    [format!(
-                        "+ {shown} (new file, owner-only; adds the playwright entry)"
-                    )]
+                    env.review(),
+                    [format!("+ {shown} (new file, owner-only)"), line("added")]
                 );
                 env.put(env.user_file());
-                let plan = preview_setup(vec![env.wire()]).unwrap();
-                assert_eq!(
-                    plan.operations[0].details,
-                    [format!(
-                        "~ {shown} (adds or updates the playwright entry; your other servers stay)"
-                    )]
+                assert_eq!(env.review(), [line("added")]);
+                // An entry of the app's that the bundled one moved past is replaced in place.
+                env.put(env.with_entry(
+                    crate::commands::cursor_profile::as_the_previous_app_wrote_it(&env.expected()),
+                ));
+                env.record_mcp(&env.entry_digest());
+                assert_eq!(env.review(), [line("updated")]);
+                assert!(
+                    !env.review_text().contains("0.0.48"),
+                    "never the entry's value"
                 );
             });
         }
@@ -2317,28 +2321,197 @@ mod tests {
 
         // ── Uninstall ──
 
+        impl M {
+            /// Turns the MCP target of the harness on or off; the harness stays on.
+            fn set_mcp_target(&self, on: bool) {
+                let mut settings = crate::settings::load();
+                let id = self.spec().target_id.clone();
+                settings.enabled_target_ids.retain(|enabled| *enabled != id);
+                if on {
+                    settings.enabled_target_ids.push(id);
+                }
+                settings.enabled_target_ids =
+                    crate::agent_targets::normalize_enabled_ids(&settings.enabled_target_ids);
+                crate::settings::save_with_revision_check(settings, None).expect("settings");
+            }
+
+            fn record_of(&self) -> Option<ManagedArtifactRecord> {
+                let identity = artifact_identity(&self.artifact());
+                read_managed_state(&self.ws)?
+                    .artifacts
+                    .into_iter()
+                    .find(|record| record.identity == identity)
+            }
+
+            /// The paths the record owns; `None` for a record without `owned_values`.
+            fn owned(&self) -> Option<Vec<String>> {
+                self.record_of()?
+                    .owned_values
+                    .map(|owned| owned.into_keys().collect())
+            }
+
+            fn entry_path(&self) -> String {
+                format!("{}.playwright", self.root_key())
+            }
+
+            fn file_name(&self) -> String {
+                self.dest()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            }
+
+            /// The lines of the review of an Update of the MCP surface.
+            fn review(&self) -> Vec<String> {
+                preview_setup(vec![self.wire()])
+                    .unwrap()
+                    .operations
+                    .into_iter()
+                    .flat_map(|op| op.details)
+                    .collect()
+            }
+
+            fn review_text(&self) -> String {
+                self.review().join("\n")
+            }
+
+            /// The file holds `entry` as its managed entry, beside the user's servers.
+            fn with_entry(&self, entry: Value) -> String {
+                let mut file: Value = serde_json::from_str(&self.user_file()).unwrap();
+                file[self.root_key()]["playwright"] = entry;
+                serde_json::to_string_pretty(&file).unwrap() + "\n"
+            }
+
+            fn uninstall(&self) -> SetupResult {
+                let view = preview_uninstall().expect("uninstall preview");
+                apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall")
+            }
+
+            /// An Update of the rules file only: the ownership records are written again while
+            /// the MCP surface is not part of the apply.
+            fn apply_rules_only(&self) {
+                let _ = fs::remove_file(rules_of(self.harness).resolve_dest(&self.home));
+                let wire = super::wire(self.harness);
+                let plan = preview_setup(vec![wire.clone()]).unwrap();
+                let result =
+                    apply_setup(vec![wire], false, plan.plan_fingerprint, plan.preview_token)
+                        .unwrap();
+                assert!(result.success, "{}", result.message);
+            }
+        }
+
+        // ── Write and remove ──
+
         #[test]
-        fn uninstall_keeps_the_mcp_file_and_never_lists_it_as_removable() {
-            each_mcp("uninstall", |env| {
+        fn a_write_records_the_entry_and_turning_the_target_off_removes_it_at_the_next_update() {
+            each_mcp("off-removes", |env| {
+                let original = env.user_file();
+                env.put(&original);
+                let result = env.apply_mcp();
+                assert!(result.success, "{}", result.message);
+                assert_eq!(env.owned(), Some(vec![env.entry_path()]));
+                assert_eq!(env.recorded_mcp(), Some(env.entry_digest()));
+
+                env.set_mcp_target(false);
+                let status = env.status_mcp();
+                assert_eq!(status.state, InstallationState::UpdateAvailable);
+                assert_eq!(
+                    status.surfaces[0].detail,
+                    "off · Riggverk's playwright entry is removed at the next update"
+                );
+                assert_eq!(
+                    env.review(),
+                    [format!(
+                        "~ {} {} (removed)",
+                        env.file_name(),
+                        env.entry_path()
+                    )]
+                );
+                let result = env.apply_mcp();
+                assert!(result.success, "{}", result.message);
+                assert_eq!(
+                    String::from_utf8(env.bytes()).unwrap(),
+                    original,
+                    "every other server and key stays as it was"
+                );
+                assert_eq!(env.owned(), Some(vec![]));
+                assert_eq!(
+                    env.recorded_mcp().as_deref(),
+                    Some(crate::setup_fingerprint::ABSENT_DIGEST)
+                );
+                // Nothing is left to remove: the surface is off again.
+                let plan = preview_setup(vec![env.wire()]).unwrap();
+                assert!(plan.operations.is_empty() && !plan.has_pending_changes);
+
+                // Turning the target on again writes the entry again.
+                env.set_mcp_target(true);
+                assert!(env.apply_mcp().success);
+                assert_eq!(env.json()[env.root_key()]["playwright"], env.expected());
+                assert_eq!(env.owned(), Some(vec![env.entry_path()]));
+            });
+        }
+
+        #[test]
+        fn turning_the_whole_harness_off_removes_nothing() {
+            each_mcp("harness-off", |env| {
                 env.put(env.user_file());
                 assert!(env.apply_mcp().success);
-                let plan =
-                    setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
-                assert!(plan.merged.contains(&env.artifact()));
-                assert!(plan.removals.iter().all(|op| op.artifact != env.artifact()));
-                assert!(!plan.preserved.contains(&env.artifact()));
-                assert_eq!(env.json()[env.root_key()]["playwright"], env.expected());
+                let before = env.bytes();
+                let mut settings = crate::settings::load();
+                settings.enabled_harness_ids.retain(|id| *id != env.harness);
+                crate::settings::save_with_revision_check(settings, None).unwrap();
+                let plan = preview_setup(Vec::new()).unwrap();
+                assert!(
+                    plan.operations.iter().all(|op| op.surface != env.surface()),
+                    "{:?}",
+                    plan.operations
+                );
+                assert!(env.uninstall().success);
+                // Uninstall removes the entry whatever the settings say.
+                assert!(env.json()[env.root_key()].get("playwright").is_none());
+                assert_ne!(env.bytes(), before);
+            });
+        }
 
-                // Even a file that only the app wrote is kept: the user may have added to it.
-                fs::remove_file(env.dest()).unwrap();
+        #[test]
+        fn uninstall_removes_the_entry_and_keeps_every_other_server_and_key() {
+            each_mcp("uninstall", |env| {
+                let original = env.user_file();
+                env.put(&original);
                 assert!(env.apply_mcp().success);
                 let plan =
                     setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
-                assert!(plan.merged.contains(&env.artifact()));
+                let edit = plan
+                    .edits
+                    .iter()
+                    .find(|op| op.artifact == env.artifact())
+                    .expect("the entry is taken out");
+                assert_eq!(edit.kind, OperationKind::Update);
+                assert!(!plan.merged.contains(&env.artifact()));
+                assert!(!plan.preserved.contains(&env.artifact()));
                 assert!(plan.removals.iter().all(|op| op.artifact != env.artifact()));
+                let view = preview_uninstall().unwrap();
+                assert!(view
+                    .edited
+                    .iter()
+                    .any(|item| item.path == env.dest().display().to_string()));
+                let result = env.uninstall();
+                assert!(result.success, "{}", result.message);
+                assert_eq!(String::from_utf8(env.bytes()).unwrap(), original);
 
-                // A file the app never wrote into is the user's alone: it is not reported at all.
-                for content in [env.user_file(), format!("// {SECRET}\n{{}}"), String::new()] {
+                // A file only the app wrote is kept, empty, and loses the servers key it made.
+                fs::remove_file(env.dest()).unwrap();
+                assert!(env.apply_mcp().success);
+                assert_eq!(
+                    env.owned(),
+                    Some(vec![env.root_key().to_string(), env.entry_path()])
+                );
+                assert!(env.uninstall().success);
+                assert_eq!(String::from_utf8(env.bytes()).unwrap(), "{}\n");
+
+                // A file the app never wrote into is the user's alone: it is not listed at all.
+                for content in [env.user_file(), String::new()] {
                     env.put(&content);
                     let plan = setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home)
                         .unwrap();
@@ -2346,11 +2519,361 @@ mod tests {
                         plan.merged.contains(&env.artifact()),
                         plan.preserved.contains(&env.artifact()),
                         plan.removals.iter().any(|op| op.artifact == env.artifact()),
+                        plan.edits.iter().any(|op| op.artifact == env.artifact()),
                     ] {
                         assert!(!listed, "{content:?}");
                     }
-                    assert_eq!(String::from_utf8(env.bytes()).unwrap(), content);
                 }
+            });
+        }
+
+        #[test]
+        fn a_file_the_app_does_not_edit_keeps_the_entry_and_is_shown_as_left_in_place() {
+            each_mcp("refused-owned", |env| {
+                env.put(env.user_file());
+                assert!(env.apply_mcp().success);
+                let text = format!("// {SECRET}\n{}", String::from_utf8(env.bytes()).unwrap());
+                env.put(&text);
+                let plan =
+                    setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+                assert!(plan.merged.contains(&env.artifact()));
+                assert!(plan.edits.iter().all(|op| op.artifact != env.artifact()));
+
+                // With the target off the surface stays in view as a conflict with its reason.
+                env.set_mcp_target(false);
+                let preview = preview_setup(vec![env.wire()]).unwrap();
+                assert!(preview.is_blocked && !preview.has_pending_changes);
+                let status = env.status_mcp();
+                assert_eq!(status.state, InstallationState::Conflict);
+                assert!(
+                    status.surfaces[0].detail.contains("has comments"),
+                    "{}",
+                    status.surfaces[0].detail
+                );
+                assert!(!env.everything_said().contains(SECRET));
+                assert_eq!(String::from_utf8(env.bytes()).unwrap(), text);
+            });
+        }
+
+        #[test]
+        fn a_changed_entry_is_kept_with_the_target_off_and_on_uninstall() {
+            each_mcp("changed-kept", |env| {
+                env.put(env.user_file());
+                assert!(env.apply_mcp().success);
+                let mut edited = env.json();
+                edited[env.root_key()]["playwright"]["mine"] = json!(true);
+                let text = serde_json::to_string_pretty(&edited).unwrap();
+                env.put(&text);
+
+                env.set_mcp_target(false);
+                let plan = preview_setup(vec![env.wire()]).unwrap();
+                assert!(plan.operations.is_empty() && !plan.has_pending_changes);
+                let plan =
+                    setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+                assert!(plan.edits.iter().all(|op| op.artifact != env.artifact()));
+                assert!(!plan.merged.contains(&env.artifact()));
+                assert_eq!(String::from_utf8(env.bytes()).unwrap(), text);
+
+                // The next apply of anything ends the ownership: the entry is the user's for good.
+                env.apply_rules_only();
+                assert_eq!(env.owned(), Some(vec![]));
+                env.put(env.with_entry(env.expected()));
+                assert!(!setup_transaction::mcp_entry_retiring(
+                    &env.artifact(),
+                    &env.ws,
+                    &env.home
+                ));
+            });
+        }
+
+        #[test]
+        fn an_entry_equal_to_riggverks_from_before_any_record_is_current_and_never_owned() {
+            each_mcp("never-adopt", |env| {
+                let text = env.with_entry(env.expected());
+                env.put(&text);
+                assert_eq!(env.status_mcp().state, InstallationState::Current);
+                // An apply whose plan holds the entry as current proves it is there; it does not
+                // make it the app's.
+                let planned = setup_transaction::plan_artifacts_for_surfaces(
+                    &[env.surface()],
+                    &env.ws,
+                    &env.home,
+                )
+                .unwrap();
+                assert_eq!(planned[0].kind, OperationKind::NoChange);
+                let state = crate::managed_state::next_state_from_operations(
+                    None,
+                    &crate::setup_roots::bundled_root().unwrap(),
+                    &env.ws,
+                    &env.home,
+                    &[],
+                    &planned,
+                )
+                .unwrap();
+                write_managed_state_atomic(&env.ws, &state).unwrap();
+                assert_eq!(env.owned(), Some(vec![]));
+                assert_eq!(
+                    env.recorded_mcp().as_deref(),
+                    Some(crate::setup_fingerprint::ABSENT_DIGEST)
+                );
+                assert_eq!(env.status_mcp().state, InstallationState::Current);
+
+                // Once the bundled entry moves past it, it is the user's entry that differs: a
+                // conflict, never replaced.
+                env.put(env.with_entry(
+                    crate::commands::cursor_profile::as_the_previous_app_wrote_it(&env.expected()),
+                ));
+                assert!(env.record_of().is_some());
+                assert_eq!(env.plan_mcp().kind, OperationKind::Conflict);
+                env.put(&text);
+
+                env.set_mcp_target(false);
+                let plan = preview_setup(vec![env.wire()]).unwrap();
+                assert!(plan.operations.is_empty() && !plan.has_pending_changes);
+                let plan =
+                    setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+                assert!(plan.edits.iter().all(|op| op.artifact != env.artifact()));
+                let view = preview_uninstall().unwrap();
+                assert!(
+                    view.plan_fingerprint.is_none(),
+                    "nothing of the app's to uninstall"
+                );
+                assert_eq!(String::from_utf8(env.bytes()).unwrap(), text);
+            });
+        }
+
+        #[test]
+        fn a_record_of_an_older_version_owns_an_unchanged_entry() {
+            each_mcp("legacy", |env| {
+                // Removed with the target off.
+                let original = env.user_file();
+                env.put(env.with_entry(env.expected()));
+                env.record_mcp(&env.entry_digest());
+                env.set_mcp_target(false);
+                assert_eq!(
+                    env.review(),
+                    [format!(
+                        "~ {} {} (removed)",
+                        env.file_name(),
+                        env.entry_path()
+                    )]
+                );
+                assert!(env.apply_mcp().success);
+                assert_eq!(String::from_utf8(env.bytes()).unwrap(), original);
+
+                // With the target on, any rewrite of the records carries the ownership forward.
+                env.set_mcp_target(true);
+                env.put(env.with_entry(env.expected()));
+                env.record_mcp(&env.entry_digest());
+                assert_eq!(env.owned(), None);
+                env.apply_rules_only();
+                assert_eq!(env.owned(), Some(vec![env.entry_path()]));
+                assert_eq!(env.recorded_mcp(), Some(env.entry_digest()));
+
+                // An older record whose entry was changed since owns nothing.
+                env.put(env.with_entry(json!({"command": "mine"})));
+                env.record_mcp(&crate::stable_digest::bytes(b"what the app once wrote"));
+                env.apply_rules_only();
+                assert_eq!(env.owned(), Some(vec![]));
+                env.set_mcp_target(false);
+                let plan = preview_setup(vec![env.wire()]).unwrap();
+                assert!(plan.operations.is_empty());
+            });
+        }
+
+        #[test]
+        fn an_older_record_never_owns_the_servers_key_so_an_existing_user_keeps_it_empty() {
+            each_mcp("legacy-root", |env| {
+                let mut root = serde_json::Map::new();
+                root.insert(env.root_key().into(), json!({"playwright": env.expected()}));
+                env.put(serde_json::to_string_pretty(&Value::Object(root)).unwrap());
+                env.record_mcp(&env.entry_digest());
+                env.set_mcp_target(false);
+                assert!(env.apply_mcp().success);
+                let mut empty = serde_json::Map::new();
+                empty.insert(env.root_key().into(), json!({}));
+                assert_eq!(env.json(), Value::Object(empty));
+            });
+        }
+
+        #[test]
+        fn a_servers_key_the_app_created_goes_when_empty_and_one_that_was_there_stays() {
+            each_mcp("root", |env| {
+                env.put("{\n  \"theme\": \"dark\"\n}\n");
+                assert!(env.apply_mcp().success);
+                assert_eq!(
+                    env.owned(),
+                    Some(vec![env.root_key().to_string(), env.entry_path()])
+                );
+                env.set_mcp_target(false);
+                assert!(env.apply_mcp().success);
+                assert_eq!(
+                    String::from_utf8(env.bytes()).unwrap(),
+                    "{\n  \"theme\": \"dark\"\n}\n"
+                );
+
+                // An empty servers key of the user's stays, also once empty again.
+                env.set_mcp_target(true);
+                let mut root = serde_json::Map::new();
+                root.insert("theme".into(), json!("dark"));
+                root.insert(env.root_key().into(), json!({}));
+                let text = serde_json::to_string_pretty(&Value::Object(root)).unwrap() + "\n";
+                env.put(&text);
+                assert!(env.apply_mcp().success);
+                assert_eq!(env.owned(), Some(vec![env.entry_path()]));
+                env.set_mcp_target(false);
+                assert!(env.apply_mcp().success);
+                assert_eq!(String::from_utf8(env.bytes()).unwrap(), text);
+            });
+        }
+
+        // ── Undo ──
+
+        #[test]
+        fn undo_of_a_removal_puts_the_entry_back_and_undo_of_a_write_takes_it_out() {
+            each_mcp("undo", |env| {
+                env.put("{\n  \"theme\": \"dark\"\n}\n");
+                let write = env.apply_mcp();
+                assert!(write.success, "{}", write.message);
+                let written = env.bytes();
+                let owned = env.owned();
+                env.set_mcp_target(false);
+                let removal = env.apply_mcp();
+                assert!(removal.success, "{}", removal.message);
+                let rolled = rollback_setup_transaction(removal.transaction_id, false).unwrap();
+                assert!(rolled.success, "{}", rolled.message);
+                assert_eq!(env.bytes(), written);
+                assert_eq!(
+                    env.owned(),
+                    owned,
+                    "what the undo put back is the app's again"
+                );
+
+                // With an edit elsewhere in between, the entry and the servers key come back
+                // beside it.
+                let removal = env.apply_mcp();
+                assert!(removal.success, "{}", removal.message);
+                let mut edited = env.json();
+                edited["later"] = json!(1);
+                env.put(serde_json::to_string_pretty(&edited).unwrap());
+                let rolled = rollback_setup_transaction(removal.transaction_id, false).unwrap();
+                assert!(rolled.success, "{}", rolled.message);
+                assert_eq!(env.json()[env.root_key()]["playwright"], env.expected());
+                assert_eq!(env.json()["later"], json!(1));
+                assert_eq!(env.owned(), owned);
+
+                // The undo of the write takes the entry out again.
+                env.set_mcp_target(true);
+                env.put("{\n  \"theme\": \"dark\"\n}\n");
+                let mut state = read_managed_state(&env.ws).unwrap();
+                state.artifacts.clear();
+                write_managed_state_atomic(&env.ws, &state).unwrap();
+                let write = env.apply_mcp();
+                assert!(write.success, "{}", write.message);
+                let rolled = rollback_setup_transaction(write.transaction_id, false).unwrap();
+                assert!(rolled.success, "{}", rolled.message);
+                assert_eq!(env.json(), json!({"theme": "dark"}));
+                assert_eq!(env.record_of(), None);
+            });
+        }
+
+        #[test]
+        fn an_entry_the_user_writes_after_a_removal_is_never_owned_through_its_undo() {
+            for harness in LIGHT {
+                for (label, theirs) in [("their own", true), ("the same as the app's", false)] {
+                    for legacy in [false, true] {
+                        let env = mcp_env("undo-users-entry", harness);
+                        env.put(env.user_file());
+                        assert!(env.apply_mcp().success);
+                        if legacy {
+                            // The record as an older version left it.
+                            env.record_mcp(&env.entry_digest());
+                        }
+                        env.set_mcp_target(false);
+                        let removal = env.apply_mcp();
+                        assert!(removal.success, "{label}: {}", removal.message);
+                        let entry = if theirs {
+                            json!({"command": "my-own-playwright"})
+                        } else {
+                            env.expected()
+                        };
+                        let text = env.with_entry(entry);
+                        env.put(&text);
+                        let rolled =
+                            rollback_setup_transaction(removal.transaction_id, false).unwrap();
+                        assert!(
+                            !rolled.success,
+                            "{label}: the user's entry is not overwritten"
+                        );
+                        assert_eq!(String::from_utf8(env.bytes()).unwrap(), text);
+                        assert!(
+                            !env.owned().unwrap_or_default().contains(&env.entry_path()),
+                            "{label} {legacy}: {:?}",
+                            env.owned()
+                        );
+                        // The next Update and an uninstall keep it.
+                        let plan = preview_setup(vec![env.wire()]).unwrap();
+                        assert!(plan.operations.is_empty(), "{label} {legacy}");
+                        let plan =
+                            setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home)
+                                .unwrap();
+                        assert!(plan.edits.iter().all(|op| op.artifact != env.artifact()));
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn a_servers_key_the_user_writes_after_a_removal_is_never_owned_through_its_undo() {
+            each_mcp("undo-users-root", |env| {
+                env.put("{\n  \"theme\": \"dark\"\n}\n");
+                assert!(env.apply_mcp().success);
+                env.set_mcp_target(false);
+                let removal = env.apply_mcp();
+                assert!(removal.success, "{}", removal.message);
+                let mut root = serde_json::Map::new();
+                root.insert("theme".into(), json!("dark"));
+                root.insert(env.root_key().into(), json!({}));
+                env.put(serde_json::to_string_pretty(&Value::Object(root)).unwrap());
+                let rolled = rollback_setup_transaction(removal.transaction_id, false).unwrap();
+                assert!(rolled.success, "{}", rolled.message);
+                assert_eq!(env.json()[env.root_key()]["playwright"], env.expected());
+                assert_eq!(env.owned(), Some(vec![env.entry_path()]));
+                // The next Update takes the entry out and keeps the user's servers key.
+                assert!(env.apply_mcp().success);
+                let mut empty = serde_json::Map::new();
+                empty.insert("theme".into(), json!("dark"));
+                empty.insert(env.root_key().into(), json!({}));
+                assert_eq!(env.json(), Value::Object(empty));
+            });
+        }
+
+        #[test]
+        fn a_preview_with_the_target_on_never_applies_a_removal() {
+            each_mcp("token-toggle", |env| {
+                // An entry of the app's that the bundled one moved past: with the target on it is
+                // replaced, with it off removed; both plans are an Update of the same file.
+                env.put(env.with_entry(
+                    crate::commands::cursor_profile::as_the_previous_app_wrote_it(&env.expected()),
+                ));
+                env.record_mcp(&env.entry_digest());
+                let before = env.bytes();
+                let plan = preview_setup(vec![env.wire()]).unwrap();
+                assert!(plan.has_pending_changes);
+                env.set_mcp_target(false);
+                let error = apply_setup(
+                    vec![env.wire()],
+                    false,
+                    plan.plan_fingerprint,
+                    plan.preview_token,
+                )
+                .map(|result| result.message)
+                .unwrap_or_else(|error| error);
+                assert!(
+                    error.contains("mismatch") || error.contains("preview"),
+                    "{error}"
+                );
+                assert_eq!(env.bytes(), before);
             });
         }
 
@@ -2995,6 +3518,109 @@ mod tests {
                     moved.warnings
                 );
                 std::env::remove_var("GROK_HOME");
+            }
+
+            #[test]
+            fn turning_grok_mcp_off_removes_the_table_and_gives_back_every_byte() {
+                let env = mcp_env("grok-off", GROK);
+                let before = user_toml();
+                env.put(&before);
+                assert_eq!(
+                    env.review(),
+                    ["~ config.toml mcp_servers.playwright (added)"]
+                );
+                assert!(env.apply_mcp().success);
+                assert_eq!(
+                    env.owned(),
+                    Some(vec!["mcp_servers.playwright".to_string()])
+                );
+                env.set_mcp_target(false);
+                assert_eq!(
+                    env.review(),
+                    ["~ config.toml mcp_servers.playwright (removed)"]
+                );
+                assert!(!env.review_text().contains(SECRET));
+                let result = env.apply_mcp();
+                assert!(result.success, "{}", result.message);
+                assert_eq!(text(&env), before, "api key, comments and layout stay");
+                assert_eq!(env.owned(), Some(vec![]));
+
+                // The undo puts the table back.
+                let rolled = rollback_setup_transaction(result.transaction_id, false).unwrap();
+                assert!(rolled.success, "{}", rolled.message);
+                assert_eq!(entry_of(&env), Some(env.expected()));
+                assert_eq!(without_entry(&text(&env)), before);
+                assert_eq!(
+                    env.owned(),
+                    Some(vec!["mcp_servers.playwright".to_string()])
+                );
+            }
+
+            #[test]
+            fn uninstall_takes_the_table_out_of_grok_config_and_keeps_the_rest() {
+                let env = mcp_env("grok-uninstall", GROK);
+                let before = user_toml();
+                env.put(&before);
+                assert!(env.apply_mcp().success);
+                assert!(env.uninstall().success);
+                assert_eq!(text(&env), before);
+
+                // A config the app created holds nothing afterwards, and stays.
+                fs::remove_file(env.dest()).unwrap();
+                assert!(env.apply_mcp().success);
+                assert_eq!(
+                    env.owned(),
+                    Some(vec![
+                        "mcp_servers".to_string(),
+                        "mcp_servers.playwright".to_string()
+                    ])
+                );
+                assert!(env.uninstall().success);
+                assert_eq!(text(&env), "");
+            }
+
+            #[test]
+            fn a_table_the_user_changed_is_kept_and_an_undo_never_overwrites_it() {
+                let env = mcp_env("grok-changed", GROK);
+                env.put(user_toml());
+                let write = env.apply_mcp();
+                assert!(write.success, "{}", write.message);
+                let changed = text(&env).replacen(
+                    "[mcp_servers.playwright]\n",
+                    "[mcp_servers.playwright]\nmine = true\n",
+                    1,
+                );
+                env.put(&changed);
+                let rolled = rollback_setup_transaction(write.transaction_id, false).unwrap();
+                assert!(
+                    !rolled.success,
+                    "the undo of the write keeps the user's table"
+                );
+                assert_eq!(text(&env), changed);
+                env.set_mcp_target(false);
+                let plan = preview_setup(vec![env.wire()]).unwrap();
+                assert!(plan.operations.is_empty());
+                let plan =
+                    setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+                assert!(plan.edits.iter().all(|op| op.artifact != env.artifact()));
+                assert_eq!(text(&env), changed);
+
+                // A table the user writes after a removal is not replaced by its undo.
+                env.set_mcp_target(true);
+                env.put(user_toml());
+                assert!(env.apply_mcp().success);
+                env.set_mcp_target(false);
+                let removal = env.apply_mcp();
+                assert!(removal.success, "{}", removal.message);
+                let mine = format!(
+                    "{}\n[mcp_servers.playwright]\ncommand = \"mine\"\n",
+                    user_toml()
+                );
+                env.put(&mine);
+                let rolled = rollback_setup_transaction(removal.transaction_id, false).unwrap();
+                assert!(!rolled.success, "the user's table is kept");
+                assert_eq!(text(&env), mine);
+                assert_eq!(env.owned(), Some(vec![]));
             }
         }
     }
