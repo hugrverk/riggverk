@@ -2835,7 +2835,7 @@ fn attach_opencode_details(
     }) {
         op.details = details.clone();
         op.details
-            .extend(opencode_config_left_line(workspace_root, home));
+            .extend(opencode_config_left_line(&planned, workspace_root, home));
     }
 }
 
@@ -2895,7 +2895,7 @@ fn attach_file_count_details(
             })
             .collect();
         let left = matches!(op.surface, SetupSurfaceId::OpenCodeConfig)
-            .then(|| opencode_config_left_line(workspace_root, home))
+            .then(|| opencode_config_left_line(&planned, workspace_root, home))
             .flatten();
         // One file is the row the surface already has, and a file without a path leaves it too;
         // a file left beside it needs rows of its own.
@@ -3060,14 +3060,29 @@ fn attach_workspace_details(plan: &mut SetupPlan, workspace_root: &Path, home: &
     }
 }
 
-/// The `opencode.json` the plan leaves alone for its text (comments, not JSON) while the surface
-/// still writes its other files: a conflict line with the reason the review shows when the file is
-/// the surface's only change. Fixed phrases only, never the file's text.
-fn opencode_config_left_line(workspace_root: &Path, home: &Path) -> Option<String> {
-    let dest = crate::artifact_registry::ArtifactId::OpenCodeConfig
-        .resolve_dest(home, workspace_root)
-        .ok()?;
-    let reason = crate::opencode_precedence::conflict_reason(&dest)?;
+/// Why the review leaves `opencode.json` when nothing more specific is known (a link, a file over
+/// the size bound or one that cannot be read).
+const OPENCODE_CONFIG_LEFT: &str =
+    "opencode.json is left as it is; the app does not edit this file";
+
+/// The `opencode.json` the plan leaves as a conflict while the surface still writes its other
+/// files: a conflict line with the reason the review shows when the file is the surface's only
+/// change. Nothing is read for a file the plan writes. Fixed phrases only, never the file's text.
+fn opencode_config_left_line(
+    planned: &[setup_transaction::PlannedArtifact],
+    workspace_root: &Path,
+    home: &Path,
+) -> Option<String> {
+    let artifact = crate::artifact_registry::ArtifactId::OpenCodeConfig;
+    if !planned
+        .iter()
+        .any(|p| p.artifact == artifact && p.kind == OperationKind::Conflict)
+    {
+        return None;
+    }
+    let dest = artifact.resolve_dest(home, workspace_root).ok()?;
+    let reason = setup_transaction::opencode_config_conflict_reason(workspace_root, home)
+        .unwrap_or_else(|| OPENCODE_CONFIG_LEFT.to_string());
     Some(format!(
         "! {} ({reason})",
         crate::skill_loads::display_path(&dest, home)

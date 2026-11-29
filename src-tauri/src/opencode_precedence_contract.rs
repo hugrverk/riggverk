@@ -290,3 +290,52 @@ fn the_review_of_that_preview_names_the_config_it_leaves_with_its_reason() {
         );
     }
 }
+
+/// The review line of an `opencode.json` the plan leaves without a reason it can name.
+const LEFT_WITHOUT_REASON: &str = "! ~/.config/opencode/opencode.json (opencode.json is left as it is; the app does not edit this file)";
+
+fn review_lines(plan: &SetupPlan) -> Vec<String> {
+    config_operation(plan).details.clone()
+}
+
+#[test]
+fn a_strict_opencode_json_beside_files_to_create_gets_no_left_line() {
+    let env = Isolated::new("mixed-strict");
+    env.write_config("{\"share\": \"manual\"}\n");
+    let lines = review_lines(&preview());
+    assert!(!lines.is_empty(), "the surface writes its other files");
+    assert!(lines.iter().all(|line| !line.starts_with('!')), "{lines:?}");
+}
+
+#[test]
+fn an_opencode_json_over_the_size_bound_beside_files_to_create_is_named_as_left() {
+    let env = Isolated::new("mixed-oversize");
+    let padding = "x".repeat(1024 * 1024);
+    env.write_config(&format!(
+        "{{\"share\": \"manual\", \"mine\": \"{padding}\"}}\n"
+    ));
+    let plan = preview();
+    assert!(plan.plan_fingerprint.is_some());
+    assert_eq!(
+        review_lines(&plan).last().map(String::as_str),
+        Some(LEFT_WITHOUT_REASON)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_opencode_json_beside_files_to_create_is_named_as_left_without_its_texts_reason() {
+    let env = Isolated::new("mixed-link");
+    let target = env.base.join("elsewhere/opencode.json");
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(&target, COMMENTED).unwrap();
+    fs::create_dir_all(env.config().parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, env.config()).unwrap();
+    let plan = preview();
+    assert!(plan.plan_fingerprint.is_some());
+    assert_eq!(
+        review_lines(&plan).last().map(String::as_str),
+        Some(LEFT_WITHOUT_REASON)
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), COMMENTED);
+}
