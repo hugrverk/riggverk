@@ -562,7 +562,6 @@ fn record_mcp_entry_values(
         let Some((root, entry)) = crate::setup_transaction::mcp_entry_paths(&artifact) else {
             continue;
         };
-        let presence = crate::setup_transaction::mcp_entry_presence(&artifact, runtime_root, home);
         let before = previous
             .into_iter()
             .flat_map(|state| state.artifacts.iter())
@@ -574,6 +573,16 @@ fn record_mcp_entry_values(
                     OperationKind::Create | OperationKind::Update
                 )
         });
+        // A file is opened only when there is something to decide from it.
+        let presence = (operation.is_some()
+            || before.is_some_and(|before| {
+                before
+                    .owned_values
+                    .as_ref()
+                    .is_none_or(|owned| !owned.is_empty())
+            }))
+        .then(|| crate::setup_transaction::mcp_entry_presence(&artifact, runtime_root, home))
+        .flatten();
         let planned = selected.iter().find(|planned| planned.artifact == artifact);
         let leaves = planned
             .and_then(|planned| planned.settings.clone())

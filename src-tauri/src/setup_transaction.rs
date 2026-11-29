@@ -2049,9 +2049,13 @@ pub(crate) fn mcp_entry_presence(
 ) -> Option<(bool, String)> {
     let dest = artifact.resolve_dest(home, workspace_root).ok()?;
     let servers = match artifact {
-        ArtifactId::CursorMcp => crate::cursor_profile_ops::read_playwright_presence(&dest)
-            .ok()?
-            .is_some_and(|(servers, _)| servers),
+        // The merge reads through a link; a linked file is never written, as at plan time.
+        ArtifactId::CursorMcp => {
+            reject_symlink(&dest, "destination").ok()?;
+            crate::cursor_profile_ops::read_playwright_presence(&dest)
+                .ok()?
+                .is_some_and(|(servers, _)| servers)
+        }
         ArtifactId::HarnessMcp(harness) => {
             let spec = harness.mcp()?;
             crate::light_mcp::read(&dest, spec)
@@ -2083,7 +2087,8 @@ fn mcp_entry_wanted(artifact: &ArtifactId) -> Option<(bool, bool)> {
 
 /// What the record of the MCP file of `artifact` owns, with the file as it is now (see
 /// [`crate::managed_state::mcp_entry_owned`]), and whether it may own the entry as far as the
-/// record alone tells, for a file that cannot be read.
+/// record alone tells. The file is opened only when it may: a file the app never wrote its entry
+/// into is not read while the entry's target is off.
 fn mcp_entry_ownership(
     artifact: &ArtifactId,
     workspace_root: &Path,
@@ -2094,11 +2099,14 @@ fn mcp_entry_ownership(
     let Some(record) = records.iter().find(|record| record.identity == identity) else {
         return Default::default();
     };
-    let installed = mcp_entry_presence(artifact, workspace_root, home).map(|(_, digest)| digest);
     let may_own = match &record.owned_values {
         Some(owned) => owns_entry(owned),
         None => record.hash != crate::setup_fingerprint::ABSENT_DIGEST,
     };
+    if !may_own {
+        return (record.owned_values.clone().unwrap_or_default(), false);
+    }
+    let installed = mcp_entry_presence(artifact, workspace_root, home).map(|(_, digest)| digest);
     (
         crate::managed_state::mcp_entry_owned(record, installed.as_deref()),
         may_own,
@@ -2115,7 +2123,7 @@ fn owns_entry(owned: &crate::claude_settings::Owned) -> bool {
 /// app wrote it. The servers key goes too when the app created it and nothing is left in it. A file
 /// the app does not edit is never rewritten: while the record may own an entry in it (`may_own`),
 /// a light harness's file is a conflict with its reason in the review and Cursor's is unavailable,
-/// as for a write. Anything else plans no change.
+/// as for a write. Anything else plans no change; without `may_own` the file is not opened.
 fn mcp_removal_plan(
     artifact: &ArtifactId,
     workspace_root: &Path,
@@ -2151,10 +2159,10 @@ fn mcp_removal_plan(
         };
         plan(OperationKind::NoChange, previous_state, None, None)
     };
+    if !may_own {
+        return no_change();
+    }
     let Some((_, installed)) = mcp_entry_presence(artifact, workspace_root, home) else {
-        if !may_own {
-            return no_change();
-        }
         return match artifact {
             ArtifactId::HarnessMcp(harness) => plan(
                 OperationKind::Conflict,
@@ -2268,8 +2276,10 @@ pub(crate) fn mcp_entry_retiring(
     workspace_root: &Path,
     home: &Path,
 ) -> bool {
-    let managed = crate::managed_state::read_managed_state(workspace_root);
-    let records = records_with_bootstrap(workspace_root, home, managed.as_ref());
+    // No historical record is ever inferred for an MCP file: the records on disk are all there is.
+    let records = crate::managed_state::read_managed_state(workspace_root)
+        .map(|state| state.artifacts)
+        .unwrap_or_default();
     mcp_entry_plan_when_off(artifact, workspace_root, home, &records).is_some_and(|plan| {
         plan.kind == OperationKind::Conflict
             || plan

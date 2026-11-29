@@ -2587,6 +2587,29 @@ mod tests {
         }
 
         #[test]
+        fn a_record_that_owns_only_the_servers_key_never_plans_anything() {
+            each_mcp("root-only", |env| {
+                env.put("{\n  \"theme\": \"dark\"\n}\n");
+                assert!(env.apply_mcp().success);
+                let mut edited = env.json();
+                edited[env.root_key()]["playwright"]["mine"] = json!(true);
+                env.put(serde_json::to_string_pretty(&edited).unwrap());
+                env.apply_rules_only();
+                assert_eq!(env.owned(), Some(vec![env.root_key().to_string()]));
+                let text = format!("// {SECRET}\n{}", String::from_utf8(env.bytes()).unwrap());
+                env.put(&text);
+                env.set_mcp_target(false);
+                let plan = preview_setup(vec![env.wire()]).unwrap();
+                assert!(plan.operations.is_empty() && !plan.is_blocked);
+                let plan =
+                    setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+                assert!(plan.edits.iter().all(|op| op.artifact != env.artifact()));
+                assert!(!plan.merged.contains(&env.artifact()));
+                assert_eq!(String::from_utf8(env.bytes()).unwrap(), text);
+            });
+        }
+
+        #[test]
         fn an_entry_equal_to_riggverks_from_before_any_record_is_current_and_never_owned() {
             each_mcp("never-adopt", |env| {
                 let text = env.with_entry(env.expected());

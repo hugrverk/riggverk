@@ -3631,6 +3631,35 @@ fn undo_of_a_cursor_removal_brings_back_the_servers_key_it_took() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_linked_cursor_mcp_file_is_never_planned_for_a_removal() {
+    let env = TempSetupEnv::new("cursor-mcp-linked");
+    let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+    assert!(apply_cursor_mcp().success);
+    // The user moves the file into a folder of their own and links it back.
+    let elsewhere = env.base.join("dotfiles-mcp.json");
+    fs::copy(&path, &elsewhere).unwrap();
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+    let before = fs::read(&elsewhere).unwrap();
+    set_cursor_setup(false);
+    assert!(preview_setup(vec!["cursor_mcp".into()])
+        .unwrap()
+        .operations
+        .is_empty());
+    let plan = setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+    assert!(plan
+        .edits
+        .iter()
+        .all(|op| op.artifact != ArtifactId::CursorMcp));
+    assert!(
+        plan.merged.contains(&ArtifactId::CursorMcp),
+        "left in place"
+    );
+    assert_eq!(fs::read(&elsewhere).unwrap(), before);
+}
+
 #[test]
 fn a_new_cursor_mcp_file_is_reviewed_with_its_entry() {
     let _env = TempSetupEnv::new("cursor-mcp-review-create");
