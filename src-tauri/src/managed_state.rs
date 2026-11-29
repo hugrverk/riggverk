@@ -867,6 +867,47 @@ fn after_write(
     values
 }
 
+/// What a record of an older version (one without `owned_values`, so it knows nothing per path)
+/// knows after the first write of this version, as [`after_write`] with one difference: a value
+/// the app writes over may be one an older version wrote. Such a path is the app's from now on and
+/// of unknown origin, never a value of the user's. The Playwright entry is the exception: it holds
+/// the app's own paths and pinned version, so it is the app's while it is unchanged, or while the
+/// file is as the app last wrote it (`held`: its managed projection has the record's `hash`), and
+/// otherwise went over an entry of the user's.
+fn after_older_write(
+    held: bool,
+    before: &Paths,
+    after: &Paths,
+    transaction: &str,
+) -> EarlierValues {
+    const PLAYWRIGHT: &str = "mcp.playwright";
+    let mut values = EarlierValues::default();
+    for (path, digest) in &after.values {
+        match before.values.get(path) {
+            None => {}
+            Some(earlier) if earlier == digest && path == PLAYWRIGHT => {}
+            Some(earlier) if earlier == digest || after.objects.contains(path) => continue,
+            Some(earlier) if path == PLAYWRIGHT => {
+                if !held {
+                    values.replaced.insert(
+                        path.clone(),
+                        ReplacedValue {
+                            digest: earlier.clone(),
+                            transaction: transaction.to_string(),
+                        },
+                    );
+                }
+            }
+            Some(_) => {
+                values.origin_unknown.insert(path.clone());
+            }
+        }
+        values.owned.insert(path.clone(), digest.clone());
+    }
+    end_changed_paths(&mut values, after);
+    values
+}
+
 /// Ends the ownership of each path `file` no longer holds with the owned digest. A path the file
 /// holds with another value is the user's: its earlier value goes with it, nothing is to be put
 /// back over theirs. A path that is gone from the file keeps its earlier value, the only pointer
@@ -898,12 +939,13 @@ fn read_opencode_file_paths(artifact: &ArtifactId, path: &Path) -> Option<Paths>
 }
 
 /// The records of `opencode.json` and `tui.json` after any apply. A write records, path by path,
-/// what it added and what it wrote over (see [`after_write`]), from this transaction's backup of the
-/// file (the file as it was) and the file it left; the backup is read only for a write. A record
-/// that lists a path follows the file as it is now (see [`end_changed_paths`]), the file read only
-/// then. A record that only proves the file was already the app's (`NoChange`) owns nothing. A
-/// record of an older version is left as it is until a write. A file or a backup that cannot be
-/// read strictly keeps the record as it was: a write then carries the earlier fields forward.
+/// what it added and what it wrote over (see [`after_write`], and [`after_older_write`] for the
+/// first write over a record of an older version), from this transaction's backup of the file (the
+/// file as it was) and the file it left; the backup is read only for a write. A record that lists
+/// a path follows the file as it is now (see [`end_changed_paths`]), the file read only then. A
+/// record that only proves the file was already the app's (`NoChange`) owns nothing. A record of
+/// an older version is left as it is until a write. A file or a backup that cannot be read
+/// strictly keeps the record as it was: a write then carries the earlier fields forward.
 fn record_opencode_values(
     records: &mut HashMap<String, ManagedArtifactRecord>,
     previous: Option<&ManagedState>,
@@ -913,7 +955,7 @@ fn record_opencode_values(
     transaction: Option<Transaction<'_>>,
 ) {
     use crate::setup_lifecycle::OperationKind;
-    for artifact in [ArtifactId::OpenCodeConfig] {
+    for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
         let identity = artifact_identity(&artifact);
         let Some(record) = records.get_mut(&identity) else {
             continue;
@@ -948,10 +990,9 @@ fn record_opencode_values(
             }
             continue;
         };
-        let older = before.is_some() && known.is_none();
-        let written = transaction.filter(|_| !older).and_then(|transaction| {
-            let file_before = match &operation.backup_rel {
-                None => Paths::default(),
+        let written = transaction.and_then(|transaction| {
+            let backup = match &operation.backup_rel {
+                None => None,
                 Some(rel) => {
                     let backup = transaction.backup_dir.join(rel);
                     if rel.contains("..")
@@ -963,17 +1004,31 @@ fn record_opencode_values(
                     {
                         return None;
                     }
-                    read_opencode_file_paths(&artifact, &backup)?
+                    Some(backup)
                 }
+            };
+            let file_before = match &backup {
+                None => Paths::default(),
+                Some(backup) => read_opencode_file_paths(&artifact, backup)?,
             };
             let dest = artifact.resolve_dest(home, runtime_root).ok()?;
             let file_after = read_opencode_file_paths(&artifact, &dest)?;
-            Some(after_write(
-                known.clone(),
-                &file_before,
-                &file_after,
-                transaction.id,
-            ))
+            Some(match (before, known.clone()) {
+                (Some(older), None) => {
+                    let held = artifact == ArtifactId::OpenCodeConfig
+                        && backup.is_some_and(|backup| {
+                            setup_fingerprint::artifact_installed_managed_digest_from_path(
+                                &artifact,
+                                &backup,
+                                runtime_root,
+                                home,
+                            )
+                            .is_ok_and(|projection| projection == older.hash)
+                        });
+                    after_older_write(held, &file_before, &file_after, transaction.id)
+                }
+                (_, known) => after_write(known, &file_before, &file_after, transaction.id),
+            })
         });
         match (written, known) {
             (Some(written), _) => written.put_into(record),
@@ -1532,6 +1587,64 @@ mod tests {
             record.replaced,
             [("snapshot".to_string(), earlier(json!(false), "1"))].into()
         );
+    }
+
+    #[test]
+    fn the_first_write_over_an_older_record_never_takes_a_value_for_the_users() {
+        use serde_json::json;
+        let entry = json!({"command": ["npx", "@playwright/mcp@1"]});
+        let before = config_paths(json!({
+            "share": "disabled",
+            "permission": {"bash": "ask"},
+            "mcp": {"playwright": entry.clone()},
+        }));
+        let after = config_paths(json!({
+            "share": "auto",
+            "permission": {"bash": "ask"},
+            "lsp": true,
+            "mcp": {"playwright": entry.clone()},
+        }));
+        let written = after_older_write(true, &before, &after, "1");
+        let owned: Vec<&str> = written.owned.keys().map(String::as_str).collect();
+        // `lsp` is added; `share` went over a value nobody knows the origin of; the unchanged
+        // Playwright entry is the app's; `permission` is equal and stays unowned.
+        assert_eq!(owned, ["lsp", "mcp.playwright", "share"]);
+        assert_eq!(written.origin_unknown, ["share".to_string()].into());
+        assert!(written.replaced.is_empty(), "{:?}", written.replaced);
+
+        // An entry that differs counts as the app's while the file is as the app last wrote it.
+        let newer = config_paths(json!({"mcp": {"playwright": {"command": ["npx", "x"]}}}));
+        let held = after_older_write(true, &before, &newer, "1");
+        assert!(held.owned.contains_key("mcp.playwright"));
+        assert!(held.replaced.is_empty() && held.origin_unknown.is_empty());
+        // Otherwise it went over an entry of the user's.
+        let users = after_older_write(false, &before, &newer, "1");
+        assert!(users.owned.contains_key("mcp.playwright"));
+        assert_eq!(
+            users.replaced["mcp.playwright"].digest,
+            value_digest(entry.clone())
+        );
+        assert!(users.origin_unknown.is_empty());
+    }
+
+    #[test]
+    fn a_value_of_unknown_origin_stays_so_through_later_template_changes() {
+        use serde_json::json;
+        let first = after_older_write(
+            true,
+            &config_paths(json!({"share": "manual"})),
+            &config_paths(json!({"share": "disabled"})),
+            "1",
+        );
+        let second = after_write(
+            Some(first),
+            &config_paths(json!({"share": "disabled"})),
+            &config_paths(json!({"share": "auto"})),
+            "2",
+        );
+        assert_eq!(second.owned["share"], value_digest(json!("auto")));
+        assert_eq!(second.origin_unknown, ["share".to_string()].into());
+        assert!(second.replaced.is_empty());
     }
 
     #[test]

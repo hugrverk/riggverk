@@ -463,4 +463,160 @@ mod tests {
         .expect("rollback");
         assert_eq!(env.read_tui(), previous);
     }
+
+    fn full_record(env: &Env) -> ManagedArtifactRecord {
+        let identity = artifact_identity(&ArtifactId::OpenCodeTui);
+        read_managed_state(&env.ws)
+            .expect("state")
+            .artifacts
+            .into_iter()
+            .find(|record| record.identity == identity)
+            .expect("tui.json record")
+    }
+
+    fn record_text(env: &Env) -> String {
+        serde_json::to_string(&full_record(env)).unwrap()
+    }
+
+    #[test]
+    fn a_write_records_the_keys_it_sets_and_points_to_the_ones_it_replaces() {
+        let env = Env::new("replaced");
+        let before = format!("{{\n  {USER_KEYS},\n  \"theme\": \"dark\"\n}}\n");
+        env.write_tui(&before);
+        let result = env.apply();
+        let record = full_record(&env);
+        let owned = record.owned_values.clone().expect("owned values");
+        let template = template();
+        assert_eq!(
+            owned.keys().collect::<Vec<_>>(),
+            {
+                let mut keys: Vec<&String> = template.keys().collect();
+                keys.sort();
+                keys
+            },
+            "the managed keys, never the user's"
+        );
+        for (key, value) in &template {
+            assert_eq!(
+                owned[key],
+                crate::claude_settings::value_digest(value),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            record.replaced,
+            [(
+                "theme".to_string(),
+                crate::managed_state::ReplacedValue {
+                    digest: crate::claude_settings::value_digest(&Value::String("dark".into())),
+                    transaction: result.transaction_id.clone(),
+                },
+            )]
+            .into()
+        );
+        let backup = crate::commands::backups::backup_root()
+            .unwrap()
+            .join("setup")
+            .join(&result.transaction_id)
+            .join("artifacts/opencode-tui");
+        assert_eq!(fs::read_to_string(backup).unwrap(), before);
+        crate::managed_state::assert_earlier_values_invariant(&env.ws, &env.home);
+    }
+
+    #[test]
+    fn a_tui_file_the_app_does_not_edit_leaves_the_record_as_it_was() {
+        let env = Env::new("refused-record");
+        env.write_tui(&format!("{{{USER_KEYS}}}"));
+        env.apply();
+        let recorded = record_text(&env);
+        assert!(full_record(&env)
+            .owned_values
+            .is_some_and(|owned| !owned.is_empty()));
+        for text in [
+            "{\n  // DUMMY-MARKER-31a\n  \"theme\": \"dark\"\n}\n",
+            "[\"DUMMY-MARKER-31a\"]\n",
+        ] {
+            env.write_tui(text);
+            env.remove_playwright_sidecar();
+            env.apply();
+            assert_eq!(record_text(&env), recorded, "{text}");
+            assert_eq!(env.read_tui(), text);
+        }
+        #[cfg(unix)]
+        {
+            let target = env.base.join("elsewhere-tui.json");
+            fs::write(&target, "{\"theme\": \"dark\"}\n").unwrap();
+            fs::remove_file(env.tui()).unwrap();
+            std::os::unix::fs::symlink(&target, env.tui()).unwrap();
+            env.remove_playwright_sidecar();
+            env.apply();
+            assert_eq!(record_text(&env), recorded);
+            assert_eq!(
+                fs::read_to_string(&target).unwrap(),
+                "{\"theme\": \"dark\"}\n"
+            );
+        }
+        let state = fs::read_to_string(crate::managed_state::managed_state_path(&env.ws)).unwrap();
+        assert!(!state.contains("DUMMY"));
+    }
+
+    #[test]
+    fn an_older_tui_record_marks_the_keys_it_cannot_place() {
+        let env = Env::new("older-record");
+        env.apply();
+        env.write_tui(&older_shipped_text());
+        env.set_record(env.installed_managed_digest());
+        env.apply();
+        let record = full_record(&env);
+        let owned: Vec<String> = record.owned_values.unwrap().into_keys().collect();
+        // `mouse` is added; `theme` and `leader_timeout` went over values of unknown origin.
+        assert_eq!(owned, ["leader_timeout", "mouse", "theme"]);
+        assert_eq!(
+            record.origin_unknown,
+            ["leader_timeout".to_string(), "theme".to_string()].into()
+        );
+        assert!(record.replaced.is_empty());
+    }
+
+    #[test]
+    fn the_recorded_keys_change_no_plan_byte_or_hash() {
+        let env = Env::new("no-behaviour");
+        env.write_tui(&format!("{{{USER_KEYS}, \"theme\": \"dark\"}}"));
+        env.apply();
+        assert!(!full_record(&env).replaced.is_empty());
+        // An older version's values under a record that holds them, with its new fields.
+        env.write_tui(&older_shipped_text());
+        let identity = artifact_identity(&ArtifactId::OpenCodeTui);
+        let mut state = read_managed_state(&env.ws).unwrap();
+        for record in &mut state.artifacts {
+            if record.identity == identity {
+                record.hash = env.installed_managed_digest();
+            }
+        }
+        write_managed_state_atomic(&env.ws, &state).unwrap();
+        let file = env.read_tui();
+        let state_path = crate::managed_state::managed_state_path(&env.ws);
+        let state_text = fs::read_to_string(&state_path).unwrap();
+        let run = || {
+            let mut plan = preview_setup(vec![SURFACE.to_string()]).expect("preview");
+            plan.plan_fingerprint = None;
+            plan.preview_token = None;
+            let plan = serde_json::to_string(&plan).unwrap();
+            env.apply();
+            let hash = env.record().expect("record");
+            assert_eq!(hash, env.installed_managed_digest());
+            (plan, env.read_tui(), hash)
+        };
+        let with_fields = run();
+        env.write_tui(&file);
+        fs::write(&state_path, &state_text).unwrap();
+        let mut state = read_managed_state(&env.ws).unwrap();
+        for record in &mut state.artifacts {
+            record.owned_values = None;
+            record.replaced.clear();
+            record.origin_unknown.clear();
+        }
+        write_managed_state_atomic(&env.ws, &state).unwrap();
+        assert_eq!(with_fields, run());
+    }
 }

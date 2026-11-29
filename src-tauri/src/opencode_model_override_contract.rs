@@ -1170,6 +1170,40 @@ mod replaced_values {
         pub(super) fn assert_invariant(&self) {
             crate::managed_state::assert_earlier_values_invariant(&self.ws, &self.home);
         }
+
+        /// The record of `artifact` as text, to compare byte for byte.
+        pub(super) fn record_text(&self, artifact: &ArtifactId) -> String {
+            serde_json::to_string(&self.record_of(artifact).expect("record")).unwrap()
+        }
+
+        /// Rewrites the records of both OpenCode files as 2026.11.14 rewrites them: without
+        /// `owned_values`, `replaced` and `origin_unknown`.
+        pub(super) fn make_records_older(&self) {
+            let mut state = read_managed_state(&self.ws).expect("state");
+            for record in &mut state.artifacts {
+                record.owned_values = None;
+                record.replaced.clear();
+                record.origin_unknown.clear();
+            }
+            crate::managed_state::write_managed_state_atomic(&self.ws, &state).expect("write");
+        }
+
+        /// Makes the next apply of the surface do something (the Playwright sidecar is created
+        /// again) without touching `opencode.json` or `tui.json`.
+        pub(super) fn remove_playwright_sidecar(&self) {
+            fs::remove_file(
+                crate::commands::cursor_profile::default_playwright_mcp_config_path(&self.home),
+            )
+            .expect("remove sidecar");
+        }
+
+        /// What a preview of the surface shows, without its one-time fingerprint and token.
+        pub(super) fn plan_text(&self) -> String {
+            let mut plan = preview_setup(vec![SURFACE.to_string()]).expect("preview");
+            plan.plan_fingerprint = None;
+            plan.preview_token = None;
+            serde_json::to_string(&plan).unwrap()
+        }
     }
 
     impl Drop for Env {
@@ -1464,5 +1498,186 @@ mod replaced_values {
             state.artifacts.retain(|record| record.identity == identity);
             state.artifacts.remove(0)
         });
+    }
+
+    fn real_template() -> serde_json::Map<String, Value> {
+        let text = fs::read_to_string(
+            crate::setup_roots::bundled_root()
+                .unwrap()
+                .join("templates/opencode.json"),
+        )
+        .unwrap();
+        match serde_json::from_str(&text).unwrap() {
+            Value::Object(map) => map,
+            _ => panic!("template is not an object"),
+        }
+    }
+
+    #[test]
+    fn an_older_record_owns_its_playwright_entry_and_marks_what_it_cannot_place() {
+        let mut env = Env::new("older");
+        // The version that wrote the file shipped no `lsp`.
+        env.ship_template(|template| {
+            template.shift_remove("lsp");
+        });
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        env.apply();
+        env.make_records_older();
+        env.ship_template(|template| {
+            template.insert("lsp".into(), real_template()["lsp"].clone());
+            template.insert("share".into(), json!("auto"));
+            template["mcp"]["playwright"]["command"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("--headless"));
+        });
+        env.apply();
+        let record = env.record();
+        let owned: Vec<String> = record.owned_values.clone().unwrap().into_keys().collect();
+        assert_eq!(owned, ["lsp", "mcp.playwright", "share"]);
+        assert_eq!(record.origin_unknown, ["share".to_string()].into());
+        assert!(record.replaced.is_empty(), "{:?}", record.replaced);
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn a_value_of_unknown_origin_is_never_recorded_as_the_users_after_two_template_changes() {
+        let mut env = Env::new("older-twice");
+        env.write_config(&json!({}));
+        env.apply();
+        env.make_records_older();
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
+        env.apply();
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("manual"));
+        });
+        env.apply();
+        let record = env.record();
+        assert_eq!(
+            record.owned_values.unwrap()["share"],
+            digest(&json!("manual"))
+        );
+        assert_eq!(record.origin_unknown, ["share".to_string()].into());
+        assert!(record.replaced.is_empty(), "{:?}", record.replaced);
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn an_older_record_stays_as_it_is_until_a_write() {
+        let env = Env::new("older-kept");
+        env.write_config(&users_config());
+        env.apply();
+        env.make_records_older();
+        let older = env.record_text(&ArtifactId::OpenCodeConfig);
+        // A NoChange plan of the file, beside a write of the sidecar.
+        env.remove_playwright_sidecar();
+        env.apply();
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), older);
+        // An apply of another surface.
+        env.apply_surfaces(&["open_code_rules"]);
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), older);
+        assert!(env.record().owned_values.is_none());
+    }
+
+    #[test]
+    fn an_older_record_whose_file_changed_is_a_conflict_and_stays_as_it_is() {
+        let env = Env::new("older-conflict");
+        env.write_config(&json!({}));
+        env.apply();
+        env.make_records_older();
+        let older = env.record_text(&ArtifactId::OpenCodeConfig);
+        let mut edited = env.read_config();
+        edited["share"] = json!("manual");
+        env.write_config(&edited);
+        let bytes = fs::read(env.config()).unwrap();
+        let plan = preview_setup(vec![SURFACE.to_string()]).expect("preview");
+        assert!(!plan.conflicts.is_empty(), "{}", plan.summary);
+        env.apply_surfaces(&["open_code_rules"]);
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), older);
+        assert_eq!(fs::read(env.config()).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_file_that_is_not_strict_json_is_never_read_into_the_record() {
+        let env = Env::new("jsonc");
+        env.write_config(&json!({}));
+        env.apply();
+        let recorded = env.record_text(&ArtifactId::OpenCodeConfig);
+        let text = "{\n  // DUMMY-COMMENT-a1b2\n  \"share\": \"DUMMY-SHARE-e5f6\"\n}\n";
+        fs::write(env.config(), text).unwrap();
+        env.apply_surfaces(&["open_code_rules"]);
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), recorded);
+        assert_eq!(fs::read_to_string(env.config()).unwrap(), text);
+        assert!(!env.state_text().contains("DUMMY"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_gives_no_presence_and_leaves_the_record_as_it_was() {
+        let env = Env::new("linked");
+        env.write_config(&json!({}));
+        env.apply();
+        let recorded = env.record_text(&ArtifactId::OpenCodeConfig);
+        assert!(!env.owned().is_empty());
+        let target = env.base.join("elsewhere.json");
+        let mut other = env.read_config();
+        other["share"] = json!("manual");
+        other["provider"] = json!({"mine": {"options": {"apiKey": "DUMMY-KEY-9a8b"}}});
+        fs::write(&target, serde_json::to_string_pretty(&other).unwrap()).unwrap();
+        let bytes = fs::read(&target).unwrap();
+        fs::remove_file(env.config()).unwrap();
+        std::os::unix::fs::symlink(&target, env.config()).unwrap();
+        env.apply_surfaces(&["open_code_rules"]);
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), recorded);
+        assert_eq!(fs::read(&target).unwrap(), bytes);
+        assert!(fs::symlink_metadata(env.config())
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!env.state_text().contains("DUMMY"));
+    }
+
+    /// A preview and an apply of a template change, from the same file and the same record:
+    /// the plan as shown, the bytes written and the record `hash`.
+    fn plan_bytes_and_hash(env: &Env) -> (String, Vec<u8>, String) {
+        let plan = env.plan_text();
+        env.apply();
+        let hash = env.record().hash;
+        let installed = crate::setup_fingerprint::artifact_installed_managed_digest(
+            &ArtifactId::OpenCodeConfig,
+            &env.ws,
+            &env.home,
+        )
+        .unwrap();
+        assert_eq!(
+            hash, installed,
+            "the record hash is the installed projection"
+        );
+        (plan, fs::read(env.config()).unwrap(), hash)
+    }
+
+    #[test]
+    fn the_recorded_paths_change_no_plan_byte_or_hash() {
+        let mut env = Env::new("no-behaviour");
+        let mut users = users_config();
+        users["agent"] = json!({"inspector": {"model": "mine/pin"}});
+        env.write_config(&users);
+        env.apply();
+        assert!(!env.record().replaced.is_empty());
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
+        let file = fs::read(env.config()).unwrap();
+        let state = env.state_text();
+
+        let with_fields = plan_bytes_and_hash(&env);
+        // The same file under the same record without the new fields, as 2026.11.14 keeps it.
+        fs::write(env.config(), &file).unwrap();
+        fs::write(crate::managed_state::managed_state_path(&env.ws), &state).unwrap();
+        env.make_records_older();
+        let without = plan_bytes_and_hash(&env);
+        assert_eq!(with_fields, without);
     }
 }
