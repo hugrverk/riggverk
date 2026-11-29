@@ -390,6 +390,7 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
     );
     record_opencode_values(
         &mut records,
+        bundled_root,
         previous,
         operations,
         runtime_root,
@@ -943,15 +944,18 @@ fn after_write(
 
 /// What a record of an older version (one without `owned_values`, so it knows nothing per path)
 /// knows after the first write of this version, as [`after_write`] with one difference: a value
-/// the app writes over may be one an older version wrote. Such a path is the app's from now on and
-/// of unknown origin, never a value of the user's. The Playwright entry is the exception: it holds
-/// the app's own paths and pinned version, so it is the app's while it is unchanged, or while the
-/// file is as the app last wrote it (`held`: its managed projection has the record's `hash`), and
-/// otherwise went over an entry of the user's.
+/// the app writes over may be one an older version wrote. So every path this write sets (`set`,
+/// see [`opencode_written_paths`]) that the file already held is the app's from now on and of
+/// unknown origin, equal or not, never a value of the user's. A path the write does not set (a
+/// `model` no override sets, the user's own role model) and an object that was there stay as they
+/// are. The Playwright entry is the exception: it holds the app's own paths and pinned version, so
+/// it is the app's while it is unchanged, or while the file is as the app last wrote it (`held`:
+/// its managed projection has the record's `hash`), and otherwise went over an entry of the user's.
 fn after_older_write(
     held: bool,
     before: &Paths,
     after: &Paths,
+    set: &BTreeSet<String>,
     transaction: &str,
 ) -> EarlierValues {
     const PLAYWRIGHT: &str = "mcp.playwright";
@@ -959,10 +963,9 @@ fn after_older_write(
     for (path, digest) in &after.values {
         match before.values.get(path) {
             None => {}
-            Some(earlier) if earlier == digest && path == PLAYWRIGHT => {}
-            Some(earlier) if earlier == digest || after.objects.contains(path) => continue,
+            Some(_) if after.objects.contains(path) || !set.contains(path) => continue,
             Some(earlier) if path == PLAYWRIGHT => {
-                if !held {
+                if earlier != digest && !held {
                     values.replaced.insert(
                         path.clone(),
                         ReplacedValue {
@@ -980,6 +983,39 @@ fn after_older_write(
     }
     end_changed_paths(&mut values, after);
     values
+}
+
+/// The managed paths a write of `artifact` sets in this apply: those of the projection the merge
+/// writes, rendered from the template and the saved model override as the apply renders them
+/// (`tui.json`: the template's managed keys). The user's own role models, which the merge keeps,
+/// and a `model` or `small_model` no override sets are not among them. `None` when the template
+/// cannot be read.
+fn opencode_written_paths<R: SourceRoot + ?Sized>(
+    artifact: &ArtifactId,
+    bundled_root: &R,
+    home: &Path,
+) -> Option<BTreeSet<String>> {
+    let source = artifact.resolve_source(bundled_root)?;
+    if *artifact == ArtifactId::OpenCodeTui {
+        let template = crate::opencode_tui::bundled(&source).ok()?;
+        let keys = crate::opencode_tui::managed_keys().ok()?;
+        return Some(
+            crate::opencode_tui::managed_projection(&template, keys)
+                .keys()
+                .cloned()
+                .collect(),
+        );
+    }
+    let template: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(source).ok()?).ok()?;
+    let rendered = crate::commands::render_expected_opencode_config(&template, home)?;
+    let managed = crate::commands::extract_managed_opencode_config(&rendered);
+    Some(
+        crate::commands::managed_opencode_paths(managed.as_object()?)
+            .into_iter()
+            .filter_map(|(path, value)| value.map(|_| path))
+            .collect(),
+    )
 }
 
 /// Ends the ownership of each path `file` no longer holds with the owned digest. A path the file
@@ -1020,8 +1056,9 @@ fn read_opencode_file_paths(artifact: &ArtifactId, path: &Path) -> Option<Paths>
 /// record that only proves the file was already the app's (`NoChange`) owns nothing. A record of
 /// an older version is left as it is until a write. A file or a backup that cannot be read
 /// strictly keeps the record as it was: a write then carries the earlier fields forward.
-fn record_opencode_values(
+fn record_opencode_values<R: SourceRoot + ?Sized>(
     records: &mut HashMap<String, ManagedArtifactRecord>,
+    bundled_root: &R,
     previous: Option<&ManagedState>,
     operations: &[crate::setup_transaction::ArtifactManifestOperation],
     runtime_root: &Path,
@@ -1099,7 +1136,8 @@ fn record_opencode_values(
                             )
                             .is_ok_and(|projection| projection == older.hash)
                         });
-                    after_older_write(held, &file_before, &file_after, transaction.id)
+                    let set = opencode_written_paths(&artifact, bundled_root, home)?;
+                    after_older_write(held, &file_before, &file_after, &set, transaction.id)
                 }
                 (_, known) => after_write(known, &file_before, &file_after, transaction.id),
             })
@@ -1743,6 +1781,16 @@ mod tests {
         );
     }
 
+    /// The leaf paths of `config`: what a write that renders it sets.
+    fn set_paths(config: serde_json::Value) -> BTreeSet<String> {
+        let paths = config_paths(config);
+        paths
+            .values
+            .into_keys()
+            .filter(|path| !paths.objects.contains(path))
+            .collect()
+    }
+
     #[test]
     fn the_first_write_over_an_older_record_never_takes_a_value_for_the_users() {
         use serde_json::json;
@@ -1750,29 +1798,42 @@ mod tests {
         let before = config_paths(json!({
             "share": "disabled",
             "permission": {"bash": "ask"},
+            "model": "mine/main",
             "mcp": {"playwright": entry.clone()},
         }));
-        let after = config_paths(json!({
+        let rendered = json!({
             "share": "auto",
             "permission": {"bash": "ask"},
             "lsp": true,
             "mcp": {"playwright": entry.clone()},
+        });
+        let after = config_paths(json!({
+            "share": "auto",
+            "permission": {"bash": "ask"},
+            "lsp": true,
+            "model": "mine/main",
+            "mcp": {"playwright": entry.clone()},
         }));
-        let written = after_older_write(true, &before, &after, "1");
+        let written = after_older_write(true, &before, &after, &set_paths(rendered.clone()), "1");
         let owned: Vec<&str> = written.owned.keys().map(String::as_str).collect();
-        // `lsp` is added; `share` went over a value nobody knows the origin of; the unchanged
-        // Playwright entry is the app's; `permission` is equal and stays unowned.
-        assert_eq!(owned, ["lsp", "mcp.playwright", "share"]);
-        assert_eq!(written.origin_unknown, ["share".to_string()].into());
+        // `lsp` is added; `share` and `permission` were set over values nobody knows the origin
+        // of, equal or not; the unchanged Playwright entry is the app's; `model`, which the write
+        // does not set, and the `mcp` object that was there stay unowned.
+        assert_eq!(owned, ["lsp", "mcp.playwright", "permission", "share"]);
+        assert_eq!(
+            written.origin_unknown,
+            ["permission".to_string(), "share".to_string()].into()
+        );
         assert!(written.replaced.is_empty(), "{:?}", written.replaced);
 
         // An entry that differs counts as the app's while the file is as the app last wrote it.
-        let newer = config_paths(json!({"mcp": {"playwright": {"command": ["npx", "x"]}}}));
-        let held = after_older_write(true, &before, &newer, "1");
+        let newer = json!({"mcp": {"playwright": {"command": ["npx", "x"]}}});
+        let set = set_paths(newer.clone());
+        let held = after_older_write(true, &before, &config_paths(newer.clone()), &set, "1");
         assert!(held.owned.contains_key("mcp.playwright"));
         assert!(held.replaced.is_empty() && held.origin_unknown.is_empty());
         // Otherwise it went over an entry of the user's.
-        let users = after_older_write(false, &before, &newer, "1");
+        let users = after_older_write(false, &before, &config_paths(newer), &set, "1");
         assert!(users.owned.contains_key("mcp.playwright"));
         assert_eq!(
             users.replaced["mcp.playwright"].digest,
@@ -1786,19 +1847,25 @@ mod tests {
         use serde_json::json;
         let first = after_older_write(
             true,
-            &config_paths(json!({"share": "manual"})),
-            &config_paths(json!({"share": "disabled"})),
+            &config_paths(json!({"share": "manual", "permission": {"bash": "ask"}})),
+            &config_paths(json!({"share": "disabled", "permission": {"bash": "ask"}})),
+            &set_paths(json!({"share": "disabled", "permission": {"bash": "ask"}})),
             "1",
         );
         let second = after_write(
             Some(first),
-            &config_paths(json!({"share": "disabled"})),
-            &config_paths(json!({"share": "auto"})),
+            &config_paths(json!({"share": "disabled", "permission": {"bash": "ask"}})),
+            &config_paths(json!({"share": "auto", "permission": {"bash": "deny"}})),
             "2",
         );
         assert_eq!(second.owned["share"], value_digest(json!("auto")));
-        assert_eq!(second.origin_unknown, ["share".to_string()].into());
-        assert!(second.replaced.is_empty());
+        // `permission` was equal at the first write and changed at the second: still of unknown
+        // origin, never the user's earlier value.
+        assert_eq!(
+            second.origin_unknown,
+            ["permission".to_string(), "share".to_string()].into()
+        );
+        assert!(second.replaced.is_empty(), "{:?}", second.replaced);
     }
 
     #[test]

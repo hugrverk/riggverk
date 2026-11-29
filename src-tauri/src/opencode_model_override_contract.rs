@@ -1553,9 +1553,18 @@ pub(crate) mod replaced_values {
         });
         env.apply();
         let record = env.record();
-        let owned: Vec<String> = record.owned_values.clone().unwrap().into_keys().collect();
-        assert_eq!(owned, ["lsp", "mcp.playwright", "share"]);
-        assert_eq!(record.origin_unknown, ["share".to_string()].into());
+        let owned = record.owned_values.clone().unwrap();
+        // Every path the write set is the app's; `lsp` (added) and the Playwright entry are the
+        // app's without a mark, every other path the file held is of unknown origin, also where
+        // the value was equal (`permission`).
+        for path in ["lsp", "mcp.playwright", "share", "permission"] {
+            assert!(owned.contains_key(path), "{path}");
+        }
+        assert!(!owned.contains_key("mcp"), "the object was there");
+        assert!(record.origin_unknown.contains("share"));
+        assert!(record.origin_unknown.contains("permission"));
+        assert!(!record.origin_unknown.contains("lsp"));
+        assert!(!record.origin_unknown.contains("mcp.playwright"));
         assert!(record.replaced.is_empty(), "{:?}", record.replaced);
         env.assert_invariant();
     }
@@ -1579,7 +1588,7 @@ pub(crate) mod replaced_values {
             record.owned_values.unwrap()["share"],
             digest(&json!("manual"))
         );
-        assert_eq!(record.origin_unknown, ["share".to_string()].into());
+        assert!(record.origin_unknown.contains("share"));
         assert!(record.replaced.is_empty(), "{:?}", record.replaced);
         env.assert_invariant();
     }
@@ -1858,5 +1867,106 @@ pub(crate) mod replaced_values {
             .join("artifacts/opencode-config")
             .is_file());
         env.assert_invariant();
+    }
+
+    #[test]
+    fn an_older_value_equal_at_the_first_write_is_never_recorded_as_the_users() {
+        let mut env = Env::new("older-equal");
+        env.write_config(&json!({}));
+        env.apply();
+        env.make_records_older();
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
+        env.apply();
+        let first = env.record();
+        assert!(first.owned_values.unwrap().contains_key("permission"));
+        assert!(first.origin_unknown.contains("permission"));
+        env.ship_template(|template| {
+            template["permission"]
+                .as_object_mut()
+                .unwrap()
+                .insert("zz-rule".into(), json!("ask"));
+        });
+        env.apply();
+        let record = env.record();
+        assert!(record.owned_values.unwrap().contains_key("permission"));
+        assert!(record.origin_unknown.contains("permission"));
+        assert!(record.replaced.is_empty(), "{:?}", record.replaced);
+    }
+
+    #[test]
+    fn the_users_models_an_older_record_never_set_stay_theirs() {
+        let mut env = Env::new("older-models");
+        let users = json!({
+            "model": "mine/DUMMY-MAIN-77aa",
+            "agent": {"inspector": {"model": "mine/DUMMY-PIN-88bb"}},
+        });
+        env.write_config(&users);
+        env.apply();
+        env.make_records_older();
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
+        env.apply();
+        let first = env.record();
+        for path in ["model", "agent.inspector.model"] {
+            assert!(
+                !first.owned_values.as_ref().unwrap().contains_key(path),
+                "{path}"
+            );
+            assert!(!first.origin_unknown.contains(path), "{path}");
+        }
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            None,
+            Some("strong/critic".into()),
+        )
+        .expect("override");
+        // Under a record, an override over the user's own models is a conflict the planner
+        // leaves to them: nothing is written, and the record stays as it was.
+        let plan = preview_setup(vec![SURFACE.to_string()]).expect("preview");
+        assert!(!plan.conflicts.is_empty(), "{}", plan.summary);
+        let recorded = env.record_text(&ArtifactId::OpenCodeConfig);
+        let bytes = fs::read(env.config()).unwrap();
+        env.apply_surfaces(&["open_code_rules"]);
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), recorded);
+        assert_eq!(fs::read(env.config()).unwrap(), bytes);
+        assert!(!env.state_text().contains("DUMMY"));
+    }
+
+    #[test]
+    fn an_override_an_older_record_set_stays_of_unknown_origin() {
+        let mut env = Env::new("older-override");
+        env.write_config(&json!({}));
+        crate::commands::update_opencode_model_selection(
+            "main/one".into(),
+            "main/small".into(),
+            None,
+            Some("strong/one".into()),
+        )
+        .expect("override");
+        env.apply();
+        env.make_records_older();
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
+        env.apply();
+        crate::commands::update_opencode_model_selection(
+            "main/two".into(),
+            "main/small".into(),
+            None,
+            Some("strong/two".into()),
+        )
+        .expect("override");
+        env.apply();
+        let record = env.record();
+        let owned = record.owned_values.unwrap();
+        for path in ["model", "agent.inspector.model"] {
+            assert!(owned.contains_key(path), "{path}");
+            assert!(record.origin_unknown.contains(path), "{path}");
+            assert!(!record.replaced.contains_key(path), "{path}");
+        }
     }
 }

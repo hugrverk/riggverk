@@ -569,11 +569,18 @@ mod tests {
         env.apply();
         let record = full_record(&env);
         let owned: Vec<String> = record.owned_values.unwrap().into_keys().collect();
-        // `mouse` is added; `theme` and `leader_timeout` went over values of unknown origin.
-        assert_eq!(owned, ["leader_timeout", "mouse", "theme"]);
+        let mut keys: Vec<String> = template().keys().cloned().collect();
+        keys.sort();
+        // Every managed key is set by the write: `mouse` is added, every other key the file held
+        // is of unknown origin, changed (`theme`, `leader_timeout`) or equal.
+        assert_eq!(owned, keys);
+        let mut unknown = keys.clone();
+        unknown.retain(|key| key != "mouse");
         assert_eq!(
             record.origin_unknown,
-            ["leader_timeout".to_string(), "theme".to_string()].into()
+            unknown
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>()
         );
         assert!(record.replaced.is_empty());
     }
