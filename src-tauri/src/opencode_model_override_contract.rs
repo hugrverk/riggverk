@@ -2363,7 +2363,7 @@ pub(crate) mod replaced_values {
 
     /// Where an apply stops when it crashes after it wrote the OpenCode files.
     #[derive(Clone, Copy, PartialEq)]
-    enum Crash {
+    pub(super) enum Crash {
         /// After the managed state was written, before the transaction was marked complete.
         AfterStateWrite,
         /// After the last operation's status was saved, before the managed state was written.
@@ -2384,7 +2384,12 @@ pub(crate) mod replaced_values {
     /// recover it (an apply reconciles interrupted transactions before it checks its preview).
     /// Call it after the user changed a managed key of `artifact`'s file: the rollback keeps that
     /// file; `artifact`'s operation must end `Failed`.
-    fn crash_and_recover(env: &Env, result: &SetupResult, crash: Crash, artifact: &ArtifactId) {
+    pub(super) fn crash_and_recover(
+        env: &Env,
+        result: &SetupResult,
+        crash: Crash,
+        artifact: &ArtifactId,
+    ) {
         let path = manifest_path(&result.transaction_id);
         let mut manifest: Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -2444,7 +2449,7 @@ pub(crate) mod replaced_values {
         (second, before)
     }
 
-    fn assert_knows_nothing_per_path(
+    pub(super) fn assert_knows_nothing_per_path(
         record: &ManagedArtifactRecord,
         snapshot: &ManagedArtifactRecord,
     ) {
@@ -3753,6 +3758,7 @@ mod removal {
         env.apply();
         let config = fs::read(env.config()).unwrap();
         let tui_bytes = fs::read(tui(&env)).unwrap();
+        let state = env.state_text();
         set_target(false);
         let plan = preview();
         crate::commands::setup::fail_validation_of(Some(ArtifactId::OpenCodeConfig));
@@ -3762,6 +3768,8 @@ mod removal {
         assert!(result.message.contains("validation"), "{}", result.message);
         assert_eq!(fs::read(env.config()).unwrap(), config);
         assert_eq!(fs::read(tui(&env)).unwrap(), tui_bytes);
+        // Failed and restored, the other file never started: the record is kept as it was.
+        assert_eq!(env.state_text(), state);
         let text = format!("{} {:?}", result.message, result.failed);
         for dummy in DUMMIES {
             assert!(!text.contains(dummy), "{dummy}");
@@ -3920,5 +3928,151 @@ mod removal {
         }
         assert_eq!(env.read_config()["share"], "disabled");
         env.assert_invariant();
+    }
+
+    fn undo(result: &SetupResult) -> SetupResult {
+        crate::commands::setup::rollback_setup_transaction(result.transaction_id.clone(), false)
+            .expect("undo")
+    }
+
+    fn records(env: &Env) -> Vec<crate::managed_state::ManagedArtifactRecord> {
+        [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui]
+            .iter()
+            .map(|artifact| env.record_of(artifact).expect("record"))
+            .collect()
+    }
+
+    /// The per-path part of the records, which an undo gives back.
+    fn per_path(env: &Env) -> Vec<String> {
+        records(env)
+            .into_iter()
+            .map(|record| {
+                serde_json::to_string(&(
+                    record.owned_values,
+                    record.replaced,
+                    record.origin_unknown,
+                ))
+                .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_undo_of_a_removal_puts_the_apps_values_back_and_owns_them_again() {
+        let env = Env::new("off-undo");
+        env.apply();
+        let files = (
+            fs::read(env.config()).unwrap(),
+            fs::read(tui(&env)).unwrap(),
+        );
+        let known = per_path(&env);
+        set_target(false);
+        let removal = env.apply();
+        let rolled = undo(&removal);
+        assert!(rolled.success, "{}", rolled.message);
+        assert_eq!(
+            (
+                fs::read(env.config()).unwrap(),
+                fs::read(tui(&env)).unwrap()
+            ),
+            files
+        );
+        assert_eq!(per_path(&env), known);
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn the_undo_of_a_restore_owns_the_apps_value_again_with_its_earlier_value() {
+        let env = Env::new("off-undo-restore");
+        env.write_config(&users_config());
+        env.apply();
+        let file = fs::read(env.config()).unwrap();
+        let known = per_path(&env);
+        assert!(!env.record().replaced.is_empty());
+        set_target(false);
+        let removal = env.apply();
+        assert!(env.record().replaced.is_empty());
+        let rolled = undo(&removal);
+        assert!(rolled.success, "{}", rolled.message);
+        assert_eq!(fs::read(env.config()).unwrap(), file);
+        assert_eq!(per_path(&env), known);
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn the_undo_of_a_removal_after_another_key_was_edited_merges_the_values_back() {
+        let env = Env::new("off-undo-merge");
+        env.write_config(&users_config());
+        env.apply();
+        let installed = env.read_config();
+        let known = per_path(&env);
+        set_target(false);
+        let removal = env.apply();
+        let mut edited = env.read_config();
+        edited["plugin"] = json!(["mine"]);
+        env.write_config(&edited);
+        let rolled = undo(&removal);
+        assert!(rolled.success, "{}", rolled.message);
+        let after = env.read_config();
+        assert_eq!(after["plugin"], json!(["mine"]));
+        for path in super::removal::TEMPLATE_PATHS {
+            assert_eq!(at(&after, path), at(&installed, path), "{path}");
+        }
+        assert_eq!(per_path(&env), known);
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn the_undo_of_a_removal_after_a_managed_key_was_edited_is_refused() {
+        let env = Env::new("off-undo-refused");
+        env.write_config(&users_config());
+        env.apply();
+        set_target(false);
+        let removal = env.apply();
+        let mut edited = env.read_config();
+        edited["snapshot"] = json!("DUMMY-SNAPSHOT-1a7");
+        env.write_config(&edited);
+        let bytes = fs::read(env.config()).unwrap();
+        let state = env.state_text();
+        let rolled = undo(&removal);
+        assert!(!rolled.success);
+        assert!(
+            rolled.message.contains("Rollback preflight failed"),
+            "{}",
+            rolled.message
+        );
+        assert!(!format!("{} {:?}", rolled.message, rolled.failed).contains("DUMMY"));
+        assert_eq!(fs::read(env.config()).unwrap(), bytes);
+        assert_eq!(env.state_text(), state);
+    }
+
+    #[test]
+    fn a_rollback_of_a_removal_that_keeps_the_file_strips_the_record() {
+        use super::replaced_values::{assert_knows_nothing_per_path, crash_and_recover, Crash};
+        for crash in [
+            Crash::AfterStateWrite,
+            Crash::BeforeStateWrite,
+            Crash::FileWriteInFlight,
+        ] {
+            let env = Env::new("off-crash");
+            env.write_config(&users_config());
+            env.apply();
+            let snapshot = env.record();
+            set_target(false);
+            let removal = env.apply();
+            let mut edited = env.read_config();
+            edited["snapshot"] = json!(false);
+            env.write_config(&edited);
+            // The next apply recovers the transaction before anything else; with the target off
+            // and nothing left to take out it would not start at all.
+            set_target(true);
+            crash_and_recover(&env, &removal, crash, &ArtifactId::OpenCodeConfig);
+            assert_eq!(
+                env.read_config()["snapshot"],
+                json!(false),
+                "the file is kept"
+            );
+            assert_knows_nothing_per_path(&env.record(), &snapshot);
+        }
     }
 }

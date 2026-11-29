@@ -625,13 +625,25 @@ fn run_persisted_rollback(
                 crate::artifact_registry::ArtifactId::OpenCodeConfig
                     | crate::artifact_registry::ArtifactId::OpenCodeTui
             ) {
-                op.settings_put_back = Some(crate::managed_state::opencode_put_back_by_undo(
+                let mut put_back = crate::managed_state::opencode_put_back_by_undo(
                     &op.artifact,
                     op.backup_rel.as_deref(),
                     backup_dir,
                     workspace_root,
                     home,
-                ));
+                );
+                // A removal put the user's earlier values back where the app's were: the undo
+                // puts the app's back there, and they are the app's again.
+                for path in op
+                    .settings_leaves
+                    .iter()
+                    .flat_map(|leaves| &leaves.restored)
+                {
+                    if !put_back.contains(path) {
+                        put_back.push(path.clone());
+                    }
+                }
+                op.settings_put_back = Some(put_back);
             }
         }
         if let Err(e) = persist_setup_manifest(
