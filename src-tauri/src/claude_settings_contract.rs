@@ -1737,4 +1737,63 @@ mod tests {
         assert!(rolled.success, "rollback: {}", rolled.message);
         assert_eq!(env.owned_paths(), owned);
     }
+
+    #[test]
+    fn undo_of_a_strip_owns_again_only_the_leaves_it_put_back() {
+        let env = Env::new("undo-strip-users-leaf");
+        env.set_target(SURFACE, false);
+        env.set_target(OVERRIDES_TARGET, true);
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.set_target(OVERRIDES_TARGET, false);
+        let result = env.apply();
+        // The user writes one of the seven by hand after the strip.
+        env.edit_settings(|config| {
+            config.insert(
+                "skillOverrides".into(),
+                serde_json::json!({"retro": "name-only"}),
+            );
+        });
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        assert_eq!(overrides_of(&env.read_settings()).len(), 7);
+        let owned = env.owned_paths();
+        assert_eq!(owned.len(), 6, "{owned:?}");
+        assert!(
+            !owned.contains(&"skillOverrides.retro".to_string()),
+            "{owned:?}"
+        );
+        assert!(!owned.contains(&"skillOverrides".to_string()), "{owned:?}");
+        // The next Update with the target still off takes out the six and keeps the user's.
+        env.apply();
+        assert_eq!(
+            parse(&env.read_settings()).get("skillOverrides"),
+            Some(&serde_json::json!({"retro": "name-only"}))
+        );
+    }
+
+    #[test]
+    fn undo_of_a_strip_never_owns_an_object_the_user_added_since() {
+        let env = Env::new("undo-strip-users-object");
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.set_target(SURFACE, false);
+        let result = env.apply();
+        env.edit_settings(|config| {
+            config.insert("attribution".into(), serde_json::json!({}));
+        });
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        assert_eq!(
+            parse(&env.read_settings()).get("attribution"),
+            Some(&hidden())
+        );
+        assert_eq!(env.attribution_paths(), ATTRIBUTION_LEAVES);
+        env.apply();
+        assert_eq!(
+            parse(&env.read_settings()).get("attribution"),
+            Some(&serde_json::json!({})),
+            "the user's object stays"
+        );
+    }
 }

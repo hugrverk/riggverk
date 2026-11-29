@@ -373,16 +373,24 @@ fn restore_previous_managed_state(
         if manifest.previous_managed_state_digest.as_deref() != Some(digest.as_str()) {
             return Err("managed-state backup digest mismatch".to_string());
         }
-        // Ownership of a settings.json leaf that ended since stays ended.
-        let undone = manifest
+        // Ownership of a settings.json leaf that ended since stays ended, and the leaves the undone
+        // write removed are owned again only where this undo put them back.
+        let put_back = manifest
             .operations
             .iter()
-            .find(|op| op.artifact == crate::artifact_registry::ArtifactId::ClaudeSettings)
-            .and_then(|op| op.settings_leaves.as_ref());
+            .find(|op| {
+                op.artifact == crate::artifact_registry::ArtifactId::ClaudeSettings
+                    && op.rollback_status == setup_transaction::RollbackStatus::Restored
+            })
+            .and_then(|op| op.settings_put_back.clone())
+            .unwrap_or_default();
+        // Without a readable current state (or a parsable record in the snapshot) there is no
+        // ownership to keep from it: the snapshot goes back as it always did, and the next apply
+        // still ends the ownership of every leaf that no longer holds the app's value.
         let raw = crate::managed_state::keep_ended_claude_settings_ownership(
             &raw,
             crate::managed_state::read_managed_state(workspace_root).as_ref(),
-            undone,
+            &put_back,
         )
         .unwrap_or(raw);
         let digest = crate::stable_digest::bytes(&raw);
@@ -565,6 +573,18 @@ fn run_persisted_rollback(
         }
 
         manifest.operations[index].rollback_status = setup_transaction::RollbackStatus::InFlight;
+        {
+            let op = &mut manifest.operations[index];
+            if let (Some(leaves), Ok(dest)) = (
+                op.settings_leaves.as_ref(),
+                op.artifact.resolve_dest(home, workspace_root),
+            ) {
+                if op.artifact == crate::artifact_registry::ArtifactId::ClaudeSettings {
+                    op.settings_put_back =
+                        Some(crate::claude_settings::put_back_by_undo(&dest, leaves));
+                }
+            }
+        }
         if let Err(e) = persist_setup_manifest(
             manifest_path,
             manifest,

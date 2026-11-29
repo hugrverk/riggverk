@@ -157,6 +157,11 @@ pub struct ArtifactManifestOperation {
     /// other artifact; an undo then leaves the overrides as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_leaves: Option<crate::claude_settings::Leaves>,
+    /// Claude's `settings.json` only: what the undo of this write puts back, decided before it
+    /// writes and saved with its progress, so the restored ownership record owns again only that
+    /// (see `managed_state::keep_ended_claude_settings_ownership`). Absent until an undo starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_put_back: Option<Vec<String>>,
 }
 
 impl Default for ArtifactManifestOperation {
@@ -175,6 +180,7 @@ impl Default for ArtifactManifestOperation {
             post_apply_full_digest: None,
             expected_full_digest: None,
             settings_leaves: None,
+            settings_put_back: None,
         }
     }
 }

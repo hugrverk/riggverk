@@ -498,14 +498,14 @@ fn sync_claude_settings_hash(records: &mut HashMap<String, ManagedArtifactRecord
 /// The previous state `raw` an undo puts back, without the ownership of `settings.json` leaves
 /// that the state it replaces (`current`) no longer has: a leaf the user changed after the app
 /// wrote it stays theirs through the undo of a later apply, even one that wrote nothing there.
-/// The leaves the undone write took out (`undone`) keep the ownership `raw` gives them, since the
-/// undo puts them back. `None` when nothing changes (and for a state that cannot be read): the
-/// bytes go back as they are. Applied again to its own result it changes nothing, so a retried
-/// undo writes the same bytes.
+/// What the undo wrote back (`put_back`: leaves and objects the undone write had removed, absent
+/// when the undo ran) keeps the ownership `raw` gives it. `None` when nothing changes (and for a
+/// state that cannot be read): the bytes go back as they are. A retried undo reads the same
+/// snapshot and finds its own result as `current`, so it writes the same bytes.
 pub fn keep_ended_claude_settings_ownership(
     raw: &[u8],
     current: Option<&ManagedState>,
-    undone: Option<&crate::claude_settings::Leaves>,
+    put_back: &[String],
 ) -> Option<Vec<u8>> {
     let identity = artifact_identity(&ArtifactId::ClaudeSettings);
     let now = current?
@@ -521,19 +521,9 @@ pub fn keep_ended_claude_settings_ownership(
         .iter_mut()
         .find(|record| record.get("identity").and_then(|id| id.as_str()) == Some(&identity))?;
     let before = claude_settings_owned(&serde_json::from_value(entry.clone()).ok()?);
-    let mut back: Vec<&str> = Vec::new();
-    if let Some(undone) = undone {
-        back.extend(undone.removed.iter().map(String::as_str));
-        if undone.dropped_object {
-            back.push(crate::claude_settings::OVERRIDES);
-        }
-        if undone.dropped_attribution {
-            back.push(crate::claude_settings::ATTRIBUTION);
-        }
-    }
     let kept: crate::claude_settings::Owned = before
         .iter()
-        .filter(|(path, _)| now.contains_key(*path) || back.contains(&path.as_str()))
+        .filter(|(path, _)| now.contains_key(*path) || put_back.contains(path))
         .map(|(path, digest)| (path.clone(), digest.clone()))
         .collect();
     if kept == before {
@@ -855,15 +845,11 @@ mod tests {
             "skillOverrides.orchestrate",
         ]))
         .unwrap();
-        // The replaced state ended retro; the undone write removed orchestrate.
+        // The replaced state ended retro; the undo put orchestrate back.
         let current = state(&["skillOverrides.grill-me"]);
-        let undone = crate::claude_settings::Leaves {
-            removed: vec!["skillOverrides.orchestrate".into()],
-            ..Default::default()
-        };
-        let adjusted =
-            keep_ended_claude_settings_ownership(&previous, Some(&current), Some(&undone))
-                .expect("adjusted");
+        let put_back = vec!["skillOverrides.orchestrate".to_string()];
+        let adjusted = keep_ended_claude_settings_ownership(&previous, Some(&current), &put_back)
+            .expect("adjusted");
         let restored: ManagedState = serde_json::from_slice(&adjusted).unwrap();
         let owned: Vec<&String> = restored.artifacts[0]
             .owned_values
@@ -875,17 +861,18 @@ mod tests {
             owned,
             ["skillOverrides.grill-me", "skillOverrides.orchestrate"]
         );
-        // A retry finds the adjusted state in place and leaves the bytes as they are.
+        // A retry reads the snapshot from the backup again and finds the adjusted state in place:
+        // it writes the same bytes.
         assert_eq!(
-            keep_ended_claude_settings_ownership(&adjusted, Some(&restored), Some(&undone)),
-            None
+            keep_ended_claude_settings_ownership(&previous, Some(&restored), &put_back),
+            Some(adjusted.clone())
         );
         // Nothing ended: the snapshot goes back as it is.
         assert_eq!(
             keep_ended_claude_settings_ownership(
                 &previous,
                 Some(&serde_json::from_slice(&previous).unwrap()),
-                None
+                &[]
             ),
             None
         );

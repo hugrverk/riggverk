@@ -668,6 +668,39 @@ fn restore_pending(
             .any(|name| leaf(name).is_none())
 }
 
+/// The paths an undo of the write that changed `leaves` puts back into `installed` as it is now
+/// (see [`restore_group`]): each leaf the write removed that is absent, and each object the write
+/// took away that is absent. A value or an object the user wrote there since is theirs and is
+/// not among them. A file that cannot be read gives none.
+pub fn put_back_by_undo(installed: &Path, leaves: &Leaves) -> Vec<String> {
+    let Ok(current) = read(installed) else {
+        return Vec::new();
+    };
+    let current = current.unwrap_or_default();
+    let mut paths: Vec<String> = leaves
+        .removed
+        .iter()
+        .filter(|path| {
+            path.split_once('.').is_some_and(|(object, name)| {
+                current
+                    .get(object)
+                    .and_then(|values| values.get(name))
+                    .is_none()
+            })
+        })
+        .cloned()
+        .collect();
+    for (dropped, object) in [
+        (leaves.dropped_object, OVERRIDES),
+        (leaves.dropped_attribution, ATTRIBUTION),
+    ] {
+        if dropped && !current.contains_key(object) {
+            paths.push(object.to_string());
+        }
+    }
+    paths
+}
+
 fn override_value() -> Value {
     Value::String(OVERRIDE_VALUE.to_string())
 }
