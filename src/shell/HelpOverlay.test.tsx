@@ -110,9 +110,13 @@ describe("HelpOverlay", () => {
     expect(Array.from(legend.querySelectorAll("dt .state-mark")).every(mark => mark.getAttribute("aria-hidden") === "true")).toBe(true);
   });
 
-  it("says that the digits are fixed and that the optional agents have none", () => {
+  it("says that the digits are fixed and that the best-effort agents have none", () => {
     renderInFrame(<Registrar bindings={[]} />);
-    expect(openHelp().textContent).toContain("The digits are fixed");
+    const text = openHelp().textContent!;
+    expect(text).toContain("The digits are fixed");
+    expect(text).toContain("Cursor, Copilot, Pi, Kilo and Grok");
+    expect(text).toContain(":cursor, :copilot, :pi, :kilo and :grok");
+    expect(text).not.toContain(":antigravity");
   });
 
   it("lists the registered commands with their aliases", () => {

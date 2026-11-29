@@ -45,4 +45,5 @@ Run only on an explicit request, such as `/grill-me`, `$grill-me`, "grill me on 
 
 ### Light harnesses
 
-If automatic invocation controls are unavailable, enforce the explicit-request rule in the Invocation section. Use the harness's question tool when it has one, and the plain-text round format otherwise.
+- Antigravity: question tool `ask_question` (multiple-choice questions; mark the first option with `(Recommended)` and add no "Other" option). Antigravity also has a built-in `/grill-me` slash command; use this skill when asked to run Riggverk's `grill-me` interview.
+- Other light harnesses: if automatic invocation controls are unavailable, enforce the explicit-request rule in the Invocation section. Use the harness's question tool when it has one, and the plain-text round format otherwise.

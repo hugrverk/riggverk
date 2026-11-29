@@ -86,4 +86,5 @@ Done when: each affected route loaded without unclassified console errors or fai
 
 ### Light harnesses
 
-- The Playwright MCP entry is off unless the harness is enabled in Riggverk and the server is running in that session. If no browser tool is listed, do not claim browser verification: follow `playwright-cli.md`.
+- Antigravity has a built-in `browser` subagent (`invoke_subagent` with `TypeName: "browser"`); prefer it when available, even while `antigravity_mcp` is off.
+- For the other light harnesses, the Playwright MCP entry is off unless the harness is enabled in Riggverk and the server is running in that session. If no browser tool is listed, do not claim browser verification: follow `playwright-cli.md`.
