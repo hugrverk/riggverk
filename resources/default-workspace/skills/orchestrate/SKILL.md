@@ -105,4 +105,4 @@ Use the workspace final report (Changed, Verified, Not verified, Risk, Next) and
 ### Light harnesses
 
 - Copilot, Pi, Kilo and Grok usually have no subagents. Start external CLI lanes through the `delegate` skill. With none, say so and ask whether to work through the slices yourself, one at a time, which is not orchestration.
-- Antigravity has built-in subagents: `research` for mapping and review, and `self` in its own worktree (the `branch` workspace option) for write lanes. External CLI lanes through the `delegate` skill work too.
+- Antigravity has built-in subagents: `research` for mapping and review, and `self` in an isolated workspace (`share` shares the repository storage like a git worktree; `branch` creates a full clone) for write lanes. External CLI lanes through the `delegate` skill work too.
