@@ -78,7 +78,9 @@ describe("useInstallationOverview", () => {
     expect(requested).toContainEqual(["skills"]);
     expect(requested.flat()).not.toContain("codex_config");
     expect(requested.flat()).not.toContain("claude_agents");
-    expect(requested.flat()).not.toContain("cursor_mcp");
+    // So is Cursor's MCP file, for its Playwright entry; its agents are not.
+    expect(requested.flat()).toContain("cursor_mcp");
+    expect(requested.flat()).not.toContain("cursor_agents");
     expect(requested).toContainEqual(["workspace_bundle"]);
   });
 

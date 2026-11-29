@@ -109,6 +109,27 @@ describe("UninstallCard", () => {
     expect(onApply).toHaveBeenCalledWith("uninstall-fp", "uninstall-token");
   });
 
+  it("lists the MCP files whose Playwright entry the uninstall takes out", async () => {
+    invokeMock.mockResolvedValue({
+      ...PLAN,
+      removable: [],
+      preserved: [],
+      merged: [],
+      edited: [
+        { label: "Cursor Playwright configuration", path: "/home/u/.cursor/mcp.json" },
+        { label: "Grok Playwright MCP entry", path: "/home/u/.grok/config.toml" },
+      ],
+    } satisfies UninstallPlanView);
+    renderCard();
+    fireEvent.click(screen.getByRole("button", { name: /preview uninstall/i }));
+    await waitFor(() => expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled());
+    const dialog = screen.getByRole("dialog", { hidden: true });
+    expect(within(dialog).getByText("2 files Riggverk's values are taken out of")).toBeTruthy();
+    expect(within(dialog).getByText("/home/u/.cursor/mcp.json")).toBeTruthy();
+    expect(within(dialog).getByText("/home/u/.grok/config.toml")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: /uninstall everything/i, hidden: true })).toHaveProperty("disabled", false);
+  });
+
   it("runs an uninstall that only takes the attribution values out of settings.json", async () => {
     invokeMock.mockResolvedValue({
       ...PLAN,

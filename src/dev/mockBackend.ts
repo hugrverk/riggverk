@@ -1124,11 +1124,16 @@ const installSnapshots = new Map<string, Array<[SetupSurfaceId, InstallationStat
 const installRulesSnapshots = new Map<string, Array<[RulesSurfaceId, RulesStatus]>>();
 
 /**
- * Like the backend's gate for a surface the UI names with its targets off (`RETIRING_SURFACES`): it is planned only
- * while the app's values are still in the file. The mock writes none there, so it drops the surface.
+ * Like the backend's gate for a surface the UI names with its targets off while its harness is on (`RETIRING_SURFACES`):
+ * it is planned only while the app's values are still in the file. The mock writes none there, so it drops the surface.
+ * A surface of a harness that is off is answered as before.
  */
 function gateRetiring(surfaces: SetupSurfaceId[]): SetupSurfaceId[] {
-  return surfaces.filter(surface => !RETIRING_SURFACES.includes(surface) || isSurfaceEnabled(settings, surface));
+  return surfaces.filter(surface => {
+    const harness = harnessForSurface(surface);
+    const harnessOn = harness === null || settings.enabled_harness_ids.includes(harness);
+    return !RETIRING_SURFACES.includes(surface) || !harnessOn || isSurfaceEnabled(settings, surface);
+  });
 }
 
 function previewSetup(surfaces: SetupSurfaceId[]): SetupPlan {
@@ -2248,10 +2253,11 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       uninstallPreview = scenario === "fresh" ? null : { fingerprint: "uninstall-fp-1", token: "uninstall-tok-1" };
       return {
         removable: [{ label: "claude rules", path: "~/.claude/CLAUDE.md" }, { label: "codex agents", path: "~/.codex/agents" }],
-        preserved: [{ label: "cursor mcp", path: "~/.cursor/mcp.json" }],
+        preserved: [],
         merged: [{ label: "opencode config", path: "~/.config/opencode/opencode.json" }],
-        edited: [],
-        summary: "2 removable, 1 preserved, 1 merged",
+        // The Playwright entry of Cursor's file goes; the user's other servers stay.
+        edited: [{ label: "Cursor Playwright configuration", path: "~/.cursor/mcp.json" }],
+        summary: "2 removable, 0 preserved, 1 merged, 1 edited",
         plan_fingerprint: uninstallPreview?.fingerprint ?? null,
         preview_token: uninstallPreview?.token ?? null,
       } satisfies UninstallPlanView;

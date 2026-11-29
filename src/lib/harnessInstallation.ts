@@ -136,11 +136,20 @@ export function targetIdForSurface(surface: SetupSurfaceId): SetupTargetId | nul
 }
 
 /**
- * Surfaces whose values the app removes at the next update once every target gating them is off. An update or a
+ * Surfaces whose values the app removes at the next update once every target gating them is off: Claude's settings
+ * and the Playwright entries of the MCP files (Cursor's agents stay when `cursor_setup` goes off). An update or a
  * status request of an enabled harness names them even then; the backend plans one only while the file still holds
  * the app's values, and drops it otherwise. Mirrors `retiring_surfaces` in `commands/setup.rs`.
  */
-export const RETIRING_SURFACES: readonly SetupSurfaceId[] = ["claude_config"];
+export const RETIRING_SURFACES: readonly SetupSurfaceId[] = [
+  "claude_config",
+  "cursor_mcp",
+  "copilot_mcp",
+  "pi_mcp",
+  "kilo_mcp",
+  "antigravity_mcp",
+  "grok_mcp",
+];
 
 /** The harness a surface belongs to, or null for `skills` and `workspace_bundle`. */
 export function harnessForSurface(surface: SetupSurfaceId): InstallAgent | null {
