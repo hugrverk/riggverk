@@ -2573,6 +2573,15 @@ mod tests {
                         !applied.as_ref().is_ok_and(|result| result.success),
                         "{edit_entry}: {applied:?}"
                     );
+                    if !edit_entry {
+                        // The removal carries the whole file: the stale preview is refused.
+                        let error = applied.err().unwrap_or_default();
+                        assert!(
+                            error
+                                .contains("Plan fingerprint mismatch: state changed after preview"),
+                            "{error}"
+                        );
+                    }
                     assert_eq!(
                         String::from_utf8(env.bytes()).unwrap(),
                         text,
