@@ -4872,7 +4872,14 @@ mod removal {
         let write = env.apply();
         let record = env.record();
         assert!(!record.after_removal);
-        for (path, value) in [("share", json!("mine-later")), ("autoupdate", json!(false))] {
+        let users = users_config();
+        for (path, value) in [
+            ("share", json!("mine-later")),
+            ("autoupdate", json!(false)),
+            // Put back by the removal, gone over again by this write.
+            ("permission", users["permission"].clone()),
+            ("mcp.playwright", users["mcp"]["playwright"].clone()),
+        ] {
             let entry = &record.replaced[path];
             assert_eq!(entry.transaction, write.transaction_id, "{path}");
             assert_eq!(
@@ -4889,6 +4896,8 @@ mod removal {
         let after = env.read_config();
         assert_eq!(after["share"], "mine-later");
         assert_eq!(after["autoupdate"], false);
+        assert_eq!(after["permission"], users["permission"]);
+        assert_eq!(after["mcp"]["playwright"], users["mcp"]["playwright"]);
     }
 
     #[test]
@@ -5116,6 +5125,108 @@ mod removal {
             record.origin_unknown.is_empty(),
             "{:?}",
             record.origin_unknown
+        );
+    }
+
+    #[test]
+    fn with_the_target_on_throughout_an_edit_of_a_managed_key_is_a_conflict() {
+        let env = Env::new("on-throughout-conflict");
+        env.apply();
+        let mut config = env.read_config();
+        config["share"] = json!("mine");
+        env.write_config(&config);
+        assert!(!env.record().after_removal);
+        assert_eq!(
+            kind_of(&env, &ArtifactId::OpenCodeConfig),
+            OperationKind::Conflict
+        );
+    }
+
+    #[test]
+    fn tui_json_after_a_removal_is_written_like_a_first_install_and_its_value_comes_back() {
+        let env = Env::new("on-again-tui");
+        env.apply();
+        set_target(false);
+        env.apply();
+        let record = env.record_of(&ArtifactId::OpenCodeTui).unwrap();
+        assert!(record.after_removal);
+        fs::write(tui(&env), "{\n  \"theme\": \"mine\"\n}\n").unwrap();
+        set_target(true);
+        assert_eq!(
+            kind_of(&env, &ArtifactId::OpenCodeTui),
+            OperationKind::Update
+        );
+        let write = env.apply();
+        let record = env.record_of(&ArtifactId::OpenCodeTui).unwrap();
+        assert!(!record.after_removal);
+        let entry = &record.replaced["theme"];
+        assert_eq!(entry.transaction, write.transaction_id);
+        assert_eq!(entry.digest, super::replaced_values::digest(&json!("mine")));
+        set_target(false);
+        env.apply();
+        assert_eq!(
+            fs::read_to_string(tui(&env)).unwrap(),
+            "{\n  \"theme\": \"mine\"\n}\n"
+        );
+    }
+
+    #[test]
+    fn the_undo_of_a_removal_leaves_no_mark() {
+        let env = Env::new("undo-removal-mark");
+        env.apply();
+        set_target(false);
+        let removal = env.apply();
+        assert!(env.record().after_removal);
+        let rolled = undo(&removal);
+        assert!(rolled.success, "{}", rolled.message);
+        assert!(!env.record().after_removal);
+        assert!(
+            !env.record_of(&ArtifactId::OpenCodeTui)
+                .unwrap()
+                .after_removal
+        );
+    }
+
+    #[test]
+    fn a_file_put_back_by_hand_keeps_the_mark_until_the_next_write() {
+        let env = Env::new("on-again-by-hand");
+        env.apply();
+        let written = (
+            fs::read(env.config()).unwrap(),
+            fs::read(tui(&env)).unwrap(),
+        );
+        set_target(false);
+        env.apply();
+        // The user puts the app's values back by hand; with the target on nothing is to write.
+        fs::write(env.config(), &written.0).unwrap();
+        fs::write(tui(&env), &written.1).unwrap();
+        set_target(true);
+        assert_eq!(
+            kind_of(&env, &ArtifactId::OpenCodeConfig),
+            OperationKind::NoChange
+        );
+        let _ = fs::remove_file(env.home.join(".config/opencode/AGENTS.md"));
+        env.apply_surfaces(&["open_code_rules"]);
+        assert!(
+            env.record().after_removal,
+            "an apply that writes nothing keeps the mark"
+        );
+        // A later edit of a managed key: still no conflict, and the write points to the edit.
+        let mut config = env.read_config();
+        config["share"] = json!("mine-later");
+        env.write_config(&config);
+        assert_eq!(
+            kind_of(&env, &ArtifactId::OpenCodeConfig),
+            OperationKind::Update
+        );
+        let write = env.apply();
+        let record = env.record();
+        assert!(!record.after_removal);
+        let entry = &record.replaced["share"];
+        assert_eq!(entry.transaction, write.transaction_id);
+        assert_eq!(
+            entry.digest,
+            super::replaced_values::digest(&json!("mine-later"))
         );
     }
 }
