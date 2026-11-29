@@ -495,6 +495,60 @@ fn sync_claude_settings_hash(records: &mut HashMap<String, ManagedArtifactRecord
     };
 }
 
+/// The previous state `raw` an undo puts back, without the ownership of `settings.json` leaves
+/// that the state it replaces (`current`) no longer has: a leaf the user changed after the app
+/// wrote it stays theirs through the undo of a later apply, even one that wrote nothing there.
+/// The leaves the undone write took out (`undone`) keep the ownership `raw` gives them, since the
+/// undo puts them back. `None` when nothing changes (and for a state that cannot be read): the
+/// bytes go back as they are. Applied again to its own result it changes nothing, so a retried
+/// undo writes the same bytes.
+pub fn keep_ended_claude_settings_ownership(
+    raw: &[u8],
+    current: Option<&ManagedState>,
+    undone: Option<&crate::claude_settings::Leaves>,
+) -> Option<Vec<u8>> {
+    let identity = artifact_identity(&ArtifactId::ClaudeSettings);
+    let now = current?
+        .artifacts
+        .iter()
+        .find(|record| record.identity == identity)
+        .map(claude_settings_owned)
+        .unwrap_or_default();
+    let mut state: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let entry = state
+        .get_mut("artifacts")?
+        .as_array_mut()?
+        .iter_mut()
+        .find(|record| record.get("identity").and_then(|id| id.as_str()) == Some(&identity))?;
+    let before = claude_settings_owned(&serde_json::from_value(entry.clone()).ok()?);
+    let mut back: Vec<&str> = Vec::new();
+    if let Some(undone) = undone {
+        back.extend(undone.removed.iter().map(String::as_str));
+        if undone.dropped_object {
+            back.push(crate::claude_settings::OVERRIDES);
+        }
+        if undone.dropped_attribution {
+            back.push(crate::claude_settings::ATTRIBUTION);
+        }
+    }
+    let kept: crate::claude_settings::Owned = before
+        .iter()
+        .filter(|(path, _)| now.contains_key(*path) || back.contains(&path.as_str()))
+        .map(|(path, digest)| (path.clone(), digest.clone()))
+        .collect();
+    if kept == before {
+        return None;
+    }
+    let hash = match setup_fingerprint::claude_settings_attribution_digest() {
+        Ok(digest) if crate::claude_settings::owns_attribution(&kept) => digest,
+        _ => setup_fingerprint::ABSENT_DIGEST.to_string(),
+    };
+    let record = entry.as_object_mut()?;
+    record.insert("owned_values".into(), serde_json::to_value(&kept).ok()?);
+    record.insert("hash".into(), serde_json::Value::String(hash));
+    serde_json::to_vec_pretty(&state).ok()
+}
+
 /// While the installed `opencode.json` is what an install makes of it, the role models it holds
 /// for the app are the ones the override pins: record those, and only those, as written by the
 /// app. A file that differs keeps the roles it had: what the app wrote is still unchanged there.
@@ -774,6 +828,67 @@ mod tests {
             crate::stable_digest::bytes(b"first")
         );
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_undo_keeps_ended_ownership_and_a_retry_writes_the_same_bytes() {
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let state = |owned: &[&str]| ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts: vec![ManagedArtifactRecord {
+                identity: artifact_identity(&ArtifactId::ClaudeSettings),
+                hash: setup_fingerprint::ABSENT_DIGEST.to_string(),
+                surface: Some("claude_config".into()),
+                role_models: Default::default(),
+                owned_values: Some(
+                    owned
+                        .iter()
+                        .map(|path| (path.to_string(), digest(path)))
+                        .collect(),
+                ),
+            }],
+        };
+        let previous = serde_json::to_vec_pretty(&state(&[
+            "skillOverrides.retro",
+            "skillOverrides.grill-me",
+            "skillOverrides.orchestrate",
+        ]))
+        .unwrap();
+        // The replaced state ended retro; the undone write removed orchestrate.
+        let current = state(&["skillOverrides.grill-me"]);
+        let undone = crate::claude_settings::Leaves {
+            removed: vec!["skillOverrides.orchestrate".into()],
+            ..Default::default()
+        };
+        let adjusted =
+            keep_ended_claude_settings_ownership(&previous, Some(&current), Some(&undone))
+                .expect("adjusted");
+        let restored: ManagedState = serde_json::from_slice(&adjusted).unwrap();
+        let owned: Vec<&String> = restored.artifacts[0]
+            .owned_values
+            .as_ref()
+            .unwrap()
+            .keys()
+            .collect();
+        assert_eq!(
+            owned,
+            ["skillOverrides.grill-me", "skillOverrides.orchestrate"]
+        );
+        // A retry finds the adjusted state in place and leaves the bytes as they are.
+        assert_eq!(
+            keep_ended_claude_settings_ownership(&adjusted, Some(&restored), Some(&undone)),
+            None
+        );
+        // Nothing ended: the snapshot goes back as it is.
+        assert_eq!(
+            keep_ended_claude_settings_ownership(
+                &previous,
+                Some(&serde_json::from_slice(&previous).unwrap()),
+                None
+            ),
+            None
+        );
     }
 
     #[test]

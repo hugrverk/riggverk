@@ -373,6 +373,19 @@ fn restore_previous_managed_state(
         if manifest.previous_managed_state_digest.as_deref() != Some(digest.as_str()) {
             return Err("managed-state backup digest mismatch".to_string());
         }
+        // Ownership of a settings.json leaf that ended since stays ended.
+        let undone = manifest
+            .operations
+            .iter()
+            .find(|op| op.artifact == crate::artifact_registry::ArtifactId::ClaudeSettings)
+            .and_then(|op| op.settings_leaves.as_ref());
+        let raw = crate::managed_state::keep_ended_claude_settings_ownership(
+            &raw,
+            crate::managed_state::read_managed_state(workspace_root).as_ref(),
+            undone,
+        )
+        .unwrap_or(raw);
+        let digest = crate::stable_digest::bytes(&raw);
         crate::managed_state::restore_managed_state_raw_atomic(workspace_root, &raw)?;
         let restored =
             fs::read(&state_path).map_err(|e| format!("read restored managed state: {e}"))?;

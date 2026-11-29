@@ -1633,4 +1633,108 @@ mod tests {
             ["env", "permissions", "hooks", "model", "theme"]
         );
     }
+
+    #[test]
+    fn undo_of_an_unrelated_apply_never_brings_back_ownership_that_ended() {
+        let env = Env::new("undo-keeps-ended-ownership");
+        env.set_target(OVERRIDES_TARGET, true);
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.edit_settings(|config| {
+            config["skillOverrides"]["retro"] = Value::String("off".into());
+            config["attribution"]["commit"] = Value::String("mine".into());
+        });
+        // An apply of another surface sees the change: both leaves are the user's now.
+        let result = env.apply_rules();
+        let owned = env.owned_paths();
+        assert!(
+            !owned.contains(&"skillOverrides.retro".to_string()),
+            "{owned:?}"
+        );
+        assert!(
+            !owned.contains(&"attribution.commit".to_string()),
+            "{owned:?}"
+        );
+        // The user sets both back to the app's values by hand, then undoes that apply.
+        env.edit_settings(|config| {
+            config["skillOverrides"]["retro"] = Value::String("name-only".into());
+            config["attribution"]["commit"] = Value::String(String::new());
+        });
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        let owned = env.owned_paths();
+        assert!(
+            !owned.contains(&"skillOverrides.retro".to_string()),
+            "{owned:?}"
+        );
+        assert!(
+            !owned.contains(&"attribution.commit".to_string()),
+            "{owned:?}"
+        );
+        assert_ne!(env.record(), Some(env.source_digest()));
+
+        // Both targets off: only the leaves still the app's go.
+        env.set_target(SURFACE, false);
+        env.set_target(OVERRIDES_TARGET, false);
+        env.apply();
+        let after = parse(&env.read_settings());
+        assert_eq!(
+            after.get("skillOverrides"),
+            Some(&serde_json::json!({"retro": "name-only"}))
+        );
+        assert_eq!(
+            after.get("attribution"),
+            Some(&serde_json::json!({"commit": ""}))
+        );
+    }
+
+    #[test]
+    fn undo_of_an_unrelated_apply_never_restores_an_older_records_ownership_that_ended() {
+        let env = Env::new("undo-keeps-ended-legacy");
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.make_legacy();
+        env.edit_settings(|config| {
+            config.insert(
+                "attribution".into(),
+                serde_json::json!({"commit": "x", "pr": "y"}),
+            );
+        });
+        let result = env.apply_rules();
+        assert!(env.attribution_paths().is_empty());
+        env.edit_settings(|config| {
+            config.insert("attribution".into(), hidden());
+        });
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        assert_ne!(
+            env.record(),
+            Some(env.source_digest()),
+            "the hash no longer says the app owns them"
+        );
+        env.set_target(SURFACE, false);
+        let plan = preview_setup(vec![SURFACE.to_string()]).unwrap();
+        assert!(plan.operations.is_empty() && !plan.has_pending_changes);
+        assert_eq!(
+            parse(&env.read_settings()).get("attribution"),
+            Some(&hidden())
+        );
+    }
+
+    #[test]
+    fn undo_of_a_strip_still_brings_back_the_ownership_of_what_it_removed() {
+        // The fix keeps what the undone apply itself took away.
+        let env = Env::new("undo-strip-ownership");
+        env.set_target(SURFACE, false);
+        env.set_target(OVERRIDES_TARGET, true);
+        env.write_settings(USER_FILE);
+        env.apply();
+        let owned = env.owned_paths();
+        env.set_target(OVERRIDES_TARGET, false);
+        let result = env.apply();
+        assert!(env.owned_paths().is_empty());
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        assert_eq!(env.owned_paths(), owned);
+    }
 }
