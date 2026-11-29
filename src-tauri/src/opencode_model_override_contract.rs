@@ -4704,4 +4704,112 @@ mod removal {
         assert_eq!(fs::read(env.config()).unwrap(), bytes);
         assert_eq!(env.state_text(), state);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_beside_a_removal_is_left_unfollowed_while_the_other_goes() {
+        for file in ["opencode.json", "tui.json"] {
+            let env = Env::new("off-linked-beside");
+            env.apply();
+            let (artifact, path, other, other_path) = if file == "tui.json" {
+                (
+                    ArtifactId::OpenCodeTui,
+                    tui(&env),
+                    "opencode.json",
+                    env.config(),
+                )
+            } else {
+                (
+                    ArtifactId::OpenCodeConfig,
+                    env.config(),
+                    "tui.json",
+                    tui(&env),
+                )
+            };
+            refuse(&env, &path, true);
+            let target = fs::read_link(&path).unwrap();
+            let bytes = fs::read(&target).unwrap();
+            let record = env.record_text(&artifact);
+            set_target(false);
+            assert_eq!(kind_of(&env, &artifact), OperationKind::NoChange, "{file}");
+            let first = preview();
+            let second = preview();
+            assert!(first.plan_fingerprint.is_some(), "{file}");
+            assert_eq!(first.plan_fingerprint, second.plan_fingerprint, "{file}");
+            let lines = review(&first);
+            assert!(!lines.is_empty(), "{file}");
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| line.starts_with(&format!("~ {other} "))),
+                "{file}: {lines:?}"
+            );
+            assert!(first.conflicts.is_empty(), "{file}");
+            env.apply();
+            assert!(
+                fs::symlink_metadata(&path)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "{file}"
+            );
+            assert_eq!(
+                fs::read(&target).unwrap(),
+                bytes,
+                "{file}: the link is not followed"
+            );
+            assert_eq!(env.record_text(&artifact), record, "{file}");
+            assert_eq!(fs::read_to_string(other_path).unwrap(), "{}\n", "{file}");
+            // A regular file again: the next preview takes the values out.
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            let lines = review(&preview());
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.starts_with(&format!("~ {file} "))),
+                "{file}: {lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_value_of_a_file_the_app_cannot_edit_reaches_the_preview_or_the_status() {
+        let env = Env::new("off-refused-leak");
+        env.write_config(&users_config());
+        env.apply();
+        // The user's values are back in the file, which the user then gives a comment.
+        let text = fs::read_to_string(env.config()).unwrap();
+        fs::write(env.config(), format!("// DUMMY-JSONC-3\n{text}")).unwrap();
+        set_target(false);
+        let plan = preview();
+        let mut shown = vec![serde_json::to_string(&plan).unwrap()];
+        shown.extend(review(&plan));
+        shown.push(
+            serde_json::to_string(
+                &crate::installation_status::status_for_surfaces(
+                    &[SetupSurfaceId::OpenCodeConfig],
+                    &env.ws,
+                    &env.home,
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        );
+        shown.push(
+            serde_json::to_string(
+                &crate::commands::setup::get_installation_status(vec![SURFACE.to_string()])
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
+        assert!(shown
+            .iter()
+            .any(|text| text.contains("stay in opencode.json")));
+        for text in &shown {
+            for dummy in DUMMIES.iter().chain(["DUMMY-JSONC-3"].iter()) {
+                assert!(!text.contains(dummy), "{dummy} in {text}");
+            }
+        }
+    }
 }

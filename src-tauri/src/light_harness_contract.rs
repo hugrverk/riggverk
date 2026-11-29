@@ -2616,7 +2616,24 @@ mod tests {
                 let second = preview_setup(vec![env.wire()]).unwrap();
                 assert!(first.operations.is_empty() && first.conflicts.is_empty());
                 assert!(!first.is_blocked && !first.has_pending_changes);
-                assert_eq!(first.plan_fingerprint, second.plan_fingerprint);
+                // Nothing is planned, so neither preview has a fingerprint: the plans themselves
+                // are compared.
+                assert!(first.plan_fingerprint.is_none() && second.plan_fingerprint.is_none());
+                assert_eq!(
+                    serde_json::to_string(&first).unwrap(),
+                    serde_json::to_string(&second).unwrap()
+                );
+                // Leak check on everything the preview and the status carry.
+                for shown in [
+                    serde_json::to_string(&first).unwrap(),
+                    serde_json::to_string(&env.status_mcp()).unwrap(),
+                    serde_json::to_string(
+                        &crate::commands::setup::get_installation_status(vec![env.wire()]).unwrap(),
+                    )
+                    .unwrap(),
+                ] {
+                    assert!(!shown.contains(SECRET), "{shown}");
+                }
                 assert!(!setup_transaction::mcp_entry_retiring(
                     &env.artifact(),
                     &env.ws,
@@ -2696,6 +2713,16 @@ mod tests {
                     )
                 );
                 assert_eq!(fs::read(&elsewhere).unwrap(), before);
+                let first = preview_setup(vec![env.wire()]).unwrap();
+                let second = preview_setup(vec![env.wire()]).unwrap();
+                assert_eq!(
+                    serde_json::to_string(&first).unwrap(),
+                    serde_json::to_string(&second).unwrap()
+                );
+                // A regular file again: the next preview takes the entry out.
+                fs::remove_file(env.dest()).unwrap();
+                fs::write(env.dest(), &before).unwrap();
+                assert!(preview_setup(vec![env.wire()]).unwrap().has_pending_changes);
             });
         }
 
@@ -3763,6 +3790,24 @@ mod tests {
                     );
                     assert!(!env.status_mcp().surfaces[0].detail.contains(SECRET));
                     assert_eq!(fs::read(&path).unwrap(), before, "{linked}");
+                    let again = preview_setup(vec![env.wire()]).unwrap();
+                    assert_eq!(
+                        serde_json::to_string(&plan).unwrap(),
+                        serde_json::to_string(&again).unwrap(),
+                        "{linked}"
+                    );
+                    // Editable again: the next preview takes the table out.
+                    if linked {
+                        fs::remove_file(env.dest()).unwrap();
+                        fs::write(env.dest(), &before).unwrap();
+                    } else {
+                        let text = String::from_utf8(before.clone()).unwrap();
+                        env.put(text.replacen("// not TOML\n", "", 1));
+                    }
+                    assert!(
+                        preview_setup(vec![env.wire()]).unwrap().has_pending_changes,
+                        "{linked}"
+                    );
                 }
             }
 

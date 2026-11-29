@@ -3849,7 +3849,65 @@ fn a_cursor_mcp_file_the_app_cannot_edit_is_left_with_a_note_while_off() {
             "left in place"
         );
         assert_eq!(fs::read(&file).unwrap(), before, "{linked}");
+        let first = preview_setup(vec!["cursor_mcp".into()]).unwrap();
+        let second = preview_setup(vec!["cursor_mcp".into()]).unwrap();
+        assert_eq!(
+            serde_json::to_string(&first).unwrap(),
+            serde_json::to_string(&second).unwrap(),
+            "{linked}"
+        );
+        // Editable again: the next preview takes the entry out.
+        if linked {
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, &before).unwrap();
+        } else {
+            let text = String::from_utf8(before.clone()).unwrap();
+            fs::write(&path, text.replacen("// mine\n", "", 1)).unwrap();
+        }
+        assert!(
+            preview_setup(vec!["cursor_mcp".into()])
+                .unwrap()
+                .has_pending_changes,
+            "{linked}"
+        );
     }
+}
+
+#[test]
+fn a_cursor_mcp_file_whose_servers_key_is_no_object_is_neither_planned_nor_noted_while_off() {
+    // Not a refusal the app can name: the file is strict JSON, but `mcpServers` is no object.
+    // With `cursor_setup` off nothing is planned, nothing retires and the status has no note.
+    let env = TempSetupEnv::new("cursor-mcp-servers-not-object");
+    let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+    assert!(apply_cursor_mcp().success);
+    fs::write(&path, "{\n  \"mcpServers\": \"mine\"\n}\n").unwrap();
+    let before = fs::read(&path).unwrap();
+    set_cursor_setup(false);
+    let plan = preview_setup(vec!["cursor_mcp".into()]).unwrap();
+    assert!(plan.operations.is_empty() && plan.conflicts.is_empty());
+    assert!(!plan.has_pending_changes && !plan.is_blocked);
+    assert!(!setup_transaction::mcp_entry_retiring(
+        &ArtifactId::CursorMcp,
+        &env.ws,
+        &env.home
+    ));
+    assert!(!setup_transaction::mcp_entry_noted(
+        &ArtifactId::CursorMcp,
+        &env.ws,
+        &env.home
+    ));
+    let planned = setup_transaction::plan_artifacts_for_surfaces(
+        &[SetupSurfaceId::CursorMcp],
+        &env.ws,
+        &env.home,
+    )
+    .unwrap();
+    assert_eq!(planned[0].kind, OperationKind::Unavailable);
+    assert!(get_installation_status(vec!["cursor_mcp".into()])
+        .unwrap()
+        .surfaces
+        .is_empty());
+    assert_eq!(fs::read(&path).unwrap(), before);
 }
 
 #[test]
