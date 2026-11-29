@@ -189,6 +189,14 @@ fn tui_digest_from_path(path: &Path) -> Result<String, String> {
     }
 }
 
+/// The source digest of `settings.json`: the digest of the two attribution values. A record whose
+/// `hash` is this owns both (see `claude_settings::owned_with_legacy`).
+pub fn claude_settings_attribution_digest() -> Result<String, String> {
+    hash_json_value(&serde_json::Value::Object(
+        crate::claude_settings::managed_values(),
+    ))
+}
+
 /// Digest of the managed values of a `settings.json`: [`ABSENT_DIGEST`] when there is no file,
 /// and a fixed digest per refusal for a file the app does not edit (nothing of its text goes in,
 /// and such a file is never written).
@@ -300,9 +308,7 @@ pub fn artifact_source_digest<R: SourceRoot + ?Sized>(
             ))
         }
         // The managed values are constants of the app: there is no bundled file.
-        ArtifactKind::ClaudeSettings => hash_json_value(&serde_json::Value::Object(
-            crate::claude_settings::managed_values(),
-        )),
+        ArtifactKind::ClaudeSettings => claude_settings_attribution_digest(),
         ArtifactKind::McpConfig if artifact == &ArtifactId::OpenCodePlaywrightMcp => {
             let source = require_source_path(artifact, sources)?;
             hash_file(&source)

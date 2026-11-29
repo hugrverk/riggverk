@@ -41,10 +41,11 @@ pub struct ManagedArtifactRecord {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub role_models: BTreeMap<String, String>,
     /// Claude's `settings.json` only: the leaves the app wrote, by JSON path
-    /// (`skillOverrides.retro`), each with the digest of the value written, never the value. A
-    /// leaf is the app's only while its value still has that digest; `skillOverrides` itself is
-    /// listed when the app created the object. `None` is a record of an older version: it owns
-    /// no such leaf (its `hash` still says whether it owns the attribution values).
+    /// (`attribution.commit`, `skillOverrides.retro`), each with the digest of the value written,
+    /// never the value. A leaf is the app's only while its value still has that digest;
+    /// `attribution` and `skillOverrides` themselves are listed when the app created the object.
+    /// A record without an attribution entry (`None` included: a record of an older version)
+    /// owns the attribution leaves while its `hash` says so (see [`claude_settings_owned`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owned_values: Option<BTreeMap<String, String>>,
 }
@@ -342,6 +343,7 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
     }
     record_claude_settings_values(&mut records, previous, operations, selected);
     end_claude_settings_ownership_of_changed_leaves(&mut records, runtime_root, home);
+    sync_claude_settings_hash(&mut records);
     refresh_records_matching_source(&mut records, bundled_root, runtime_root, home);
     record_opencode_role_models(&mut records, bundled_root, runtime_root, home);
     let mut artifacts: Vec<_> = records.into_values().collect();
@@ -400,12 +402,21 @@ fn refresh_records_matching_source<R: SourceRoot + ?Sized>(
     }
 }
 
-/// The record of `settings.json` after an apply that wrote it. The `hash` keeps saying whether the
-/// app owns the attribution values: an apply that did not write them leaves what the previous
-/// record said (`ABSENT_DIGEST` without one), so a user's own `""` is never adopted. The owned
-/// leaves are the previous ones with the apply's additions and removals (see
-/// [`end_claude_settings_ownership_of_changed_leaves`] for the ones the user changed). A record
-/// no override was ever written for keeps `None`.
+/// What the record of `settings.json` owns: its `owned_values`, and for a record without an
+/// attribution entry, both attribution leaves while its `hash` is the digest of the two values
+/// (versions before `owned_values` kept nothing else for them).
+pub fn claude_settings_owned(record: &ManagedArtifactRecord) -> crate::claude_settings::Owned {
+    let legacy_owner = setup_fingerprint::claude_settings_attribution_digest()
+        .is_ok_and(|digest| digest == record.hash);
+    crate::claude_settings::owned_with_legacy(record.owned_values.as_ref(), legacy_owner)
+}
+
+/// The record of `settings.json` after any apply. The leaves it owns are the previous record's
+/// (an older record's by its hash, carried forward into `owned_values`) with the additions and
+/// removals of an apply that wrote the file (see
+/// [`end_claude_settings_ownership_of_changed_leaves`] for the ones the user changed). A user's
+/// own value is never adopted: only a write adds a leaf. A record that never owned a leaf keeps
+/// `None`.
 fn record_claude_settings_values(
     records: &mut HashMap<String, ManagedArtifactRecord>,
     previous: Option<&ManagedState>,
@@ -422,29 +433,25 @@ fn record_claude_settings_values(
             )
     });
     let identity = artifact_identity(&artifact);
-    let (true, Some(record)) = (wrote, records.get_mut(&identity)) else {
-        return;
-    };
-    let Some(leaves) = selected
-        .iter()
-        .find(|planned| planned.artifact == artifact)
-        .and_then(|planned| planned.settings.as_ref())
-    else {
+    let Some(record) = records.get_mut(&identity) else {
         return;
     };
     let before = previous
         .into_iter()
         .flat_map(|state| state.artifacts.iter())
         .find(|record| record.identity == identity);
-    if !leaves.attribution {
-        record.hash = before.map_or_else(
-            || setup_fingerprint::ABSENT_DIGEST.to_string(),
-            |before| before.hash.clone(),
-        );
-    }
-    let owned_before = before.and_then(|before| before.owned_values.as_ref());
-    record.owned_values = (leaves.touches_overrides() || owned_before.is_some())
-        .then(|| crate::claude_settings::owned_after(owned_before, leaves));
+    let owned_before = before.map(claude_settings_owned);
+    let leaves = selected
+        .iter()
+        .find(|planned| planned.artifact == artifact)
+        .and_then(|planned| planned.settings.as_ref())
+        .filter(|_| wrote);
+    let owned = match leaves {
+        Some(leaves) => crate::claude_settings::owned_after(owned_before.as_ref(), leaves),
+        None => owned_before.unwrap_or_default(),
+    };
+    let had = before.is_some_and(|before| before.owned_values.is_some());
+    record.owned_values = (had || !owned.is_empty()).then_some(owned);
 }
 
 /// At every apply, whatever it wrote: an owned leaf of `settings.json` that no longer holds the
@@ -471,6 +478,21 @@ fn end_claude_settings_ownership_of_changed_leaves(
         return;
     };
     *owned = crate::claude_settings::still_owned(&installed.unwrap_or_default(), owned);
+}
+
+/// The `hash` of the record of `settings.json` follows `owned_values`: the digest of the two
+/// attribution values while it owns both, [`setup_fingerprint::ABSENT_DIGEST`] otherwise. Versions
+/// that know no `owned_values` decide from it alone, and so does [`claude_settings_owned`] for a
+/// record without an attribution entry: ownership that ended never comes back from the hash.
+fn sync_claude_settings_hash(records: &mut HashMap<String, ManagedArtifactRecord>) {
+    let Some(record) = records.get_mut(&artifact_identity(&ArtifactId::ClaudeSettings)) else {
+        return;
+    };
+    let owned = record.owned_values.clone().unwrap_or_default();
+    record.hash = match setup_fingerprint::claude_settings_attribution_digest() {
+        Ok(digest) if crate::claude_settings::owns_attribution(&owned) => digest,
+        _ => setup_fingerprint::ABSENT_DIGEST.to_string(),
+    };
 }
 
 /// While the installed `opencode.json` is what an install makes of it, the role models it holds

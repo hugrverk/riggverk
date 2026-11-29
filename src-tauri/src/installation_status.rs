@@ -410,7 +410,8 @@ fn mcp_detail(
 
 /// Status line for Claude's `settings.json`; `None` for every other artifact and for states the
 /// generic line already covers. Fixed phrases only, never text of the file. While only the
-/// attribution target is on, the lines are those from before the overrides existed.
+/// attribution target is on, the lines are those from before the overrides existed; a removal
+/// names the group whose target is off.
 fn claude_settings_detail(
     planned: &setup_transaction::PlannedArtifact,
     workspace_root: &Path,
@@ -444,20 +445,33 @@ fn claude_settings_detail(
             if leaves.attribution {
                 parts.push(ATTRIBUTION_WRITE.to_string());
             }
-            if !leaves.added.is_empty() {
+            let overrides = |paths: &[String]| {
+                paths
+                    .iter()
+                    .filter(|path| crate::claude_settings::is_override(path))
+                    .count()
+            };
+            let added = overrides(&leaves.added);
+            if added > 0 {
                 parts.push(format!(
                     "lists {} on-request skill{} by name only · sets skillOverrides in ~/.claude/settings.json · other settings stay",
-                    leaves.added.len(),
-                    if leaves.added.len() == 1 { "" } else { "s" }
+                    added,
+                    if added == 1 { "" } else { "s" }
                 ));
             }
+            // Only the group whose target is off loses values; with both off, the surface is off.
+            let group_off = if !(wanted.attribution || wanted.overrides) {
+                None
+            } else if overrides(&leaves.removed) > 0 {
+                Some("skill overrides off")
+            } else {
+                Some("attribution off")
+            };
             if !leaves.removed.is_empty() {
-                parts.push(if wanted.attribution || wanted.overrides {
-                    "skill overrides off · Riggverk's values are removed at the next update"
-                        .to_string()
-                } else {
-                    "off · Riggverk's values are removed at the next update".to_string()
-                });
+                parts.push(format!(
+                    "{} · Riggverk's values are removed at the next update",
+                    group_off.unwrap_or("off")
+                ));
             }
             (!parts.is_empty()).then(|| parts.join(" · "))
         }

@@ -1269,7 +1269,7 @@ struct McpPlan {
 }
 
 /// Plans the managed entry of a light harness's MCP file; `None` for any other artifact (Claude's
-/// `settings.json` is planned by [`plan_claude_settings`]).
+/// `settings.json` is planned by [`claude_settings_plan`]).
 ///
 /// A file without the entry is merged into (never created over, so a rollback cannot delete the
 /// user's file). An entry of that name that differs is the user's own unless a record proves the
@@ -1869,13 +1869,11 @@ pub(crate) fn claude_settings_wanted() -> Option<(crate::claude_settings::Wanted
     ))
 }
 
-/// How `settings.json` stands against `wanted` and the record of the app: whether the record
-/// owns the attribution values (only while they are the constant projection), and the leaves it
-/// owns (none while the Claude harness is off: turning it off never removes anything).
+/// How `settings.json` stands against `wanted` and the leaves the record of the app owns (none
+/// while the Claude harness is off: turning it off never removes anything).
 fn claude_settings_plan_with(
     workspace_root: &Path,
     home: &Path,
-    bundled_root: &Path,
     record: Option<&crate::managed_state::ManagedArtifactRecord>,
     wanted: crate::claude_settings::Wanted,
     harness: bool,
@@ -1889,37 +1887,23 @@ fn claude_settings_plan_with(
             crate::claude_settings::CONFIG_DIR_REASON.to_string(),
         ));
     }
-    let attribution_owned = record.is_some_and(|record| {
-        crate::setup_fingerprint::artifact_source_digest(
-            &artifact,
-            &crate::skill_sources::BundleOnly(bundled_root),
-            home,
-        )
-        .is_ok_and(|expected| expected == record.hash)
-    });
     let owned = record
         .filter(|_| harness)
-        .and_then(|record| record.owned_values.clone())
+        .map(crate::managed_state::claude_settings_owned)
         .unwrap_or_default();
-    Ok(crate::claude_settings::plan(
-        &dest,
-        wanted,
-        attribution_owned,
-        &owned,
-    ))
+    Ok(crate::claude_settings::plan(&dest, wanted, &owned))
 }
 
 /// [`claude_settings_plan_with`] for the targets as the settings have them now.
 fn claude_settings_plan(
     workspace_root: &Path,
     home: &Path,
-    bundled_root: &Path,
     records: &[crate::managed_state::ManagedArtifactRecord],
 ) -> Result<crate::claude_settings::Outcome, ()> {
     let (wanted, harness) = claude_settings_wanted().ok_or(())?;
     let identity = crate::managed_state::artifact_identity(&ArtifactId::ClaudeSettings);
     let record = records.iter().find(|record| record.identity == identity);
-    claude_settings_plan_with(workspace_root, home, bundled_root, record, wanted, harness)
+    claude_settings_plan_with(workspace_root, home, record, wanted, harness)
 }
 
 /// The plan of `settings.json` from the records on disk; `None` when it cannot be made.
@@ -1929,8 +1913,7 @@ fn claude_settings_plan_now(
 ) -> Option<crate::claude_settings::Outcome> {
     let managed = crate::managed_state::read_managed_state(workspace_root);
     let records = records_with_bootstrap(workspace_root, home, managed.as_ref());
-    let bundled_root = crate::setup_roots::bundled_root_for(workspace_root).ok()?;
-    claude_settings_plan(workspace_root, home, &bundled_root, &records).ok()
+    claude_settings_plan(workspace_root, home, &records).ok()
 }
 
 fn claude_settings_mcp_plan(outcome: Result<crate::claude_settings::Outcome, ()>) -> McpPlan {
@@ -1978,17 +1961,15 @@ fn claude_settings_mcp_plan(outcome: Result<crate::claude_settings::Outcome, ()>
     }
 }
 
-/// Whether the record of `settings.json` owns any override. Without one the file is not read for
-/// them: a user who never turned the target on sees nothing of this.
-fn claude_settings_owns_overrides(workspace_root: &Path) -> bool {
+/// Whether the record of `settings.json` owns any value (an older record by its hash). Without one
+/// the file is not read for a removal: a user whose values were never written sees nothing of
+/// this.
+fn claude_settings_owns_values(workspace_root: &Path) -> bool {
     let identity = crate::managed_state::artifact_identity(&ArtifactId::ClaudeSettings);
     crate::managed_state::read_managed_state(workspace_root).is_some_and(|state| {
         state.artifacts.iter().any(|record| {
             record.identity == identity
-                && record
-                    .owned_values
-                    .as_ref()
-                    .is_some_and(|owned| !owned.is_empty())
+                && !crate::managed_state::claude_settings_owned(record).is_empty()
         })
     })
 }
@@ -1999,7 +1980,7 @@ fn claude_settings_owns_overrides(workspace_root: &Path) -> bool {
 /// its reason). Such a surface is planned although its targets are off.
 pub(crate) fn claude_settings_retiring(workspace_root: &Path, home: &Path) -> bool {
     use crate::claude_settings::Outcome;
-    claude_settings_owns_overrides(workspace_root)
+    claude_settings_owns_values(workspace_root)
         && match claude_settings_plan_now(workspace_root, home) {
             Some(Outcome::Write { leaves, .. }) => !leaves.removed.is_empty(),
             Some(Outcome::Conflict(_)) => true,
@@ -2233,15 +2214,13 @@ pub fn plan_artifacts_for_uninstall(
                 .unwrap_or(false);
             if exists
                 && artifact == ArtifactId::ClaudeSettings
-                && claude_settings_owns_overrides(workspace_root)
+                && claude_settings_owns_values(workspace_root)
             {
-                // The overrides the app wrote go, whatever the targets say; the attribution
-                // values stay.
+                // The values the app wrote go, whatever the targets say.
                 let identity = crate::managed_state::artifact_identity(&artifact);
                 let plan = claude_settings_mcp_plan(claude_settings_plan_with(
                     workspace_root,
                     home,
-                    sources.bundle(),
                     records.iter().find(|record| record.identity == identity),
                     crate::claude_settings::Wanted::default(),
                     true,
@@ -2592,7 +2571,6 @@ pub fn plan_artifacts_for_surfaces_with(
             Some(claude_settings_mcp_plan(claude_settings_plan(
                 workspace_root,
                 home,
-                sources.bundle(),
                 &records,
             )))
         } else {

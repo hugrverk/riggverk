@@ -2824,8 +2824,8 @@ fn attach_mcp_details(plan: &mut SetupPlan, home: &Path) {
     }
 }
 
-/// The review of Claude's `settings.json` names the file and what changes in it: the attribution
-/// values, and one line per override added or removed.
+/// The review of Claude's `settings.json` names what changes in it: one line per attribution leaf
+/// and override added or removed, after a line for a new file.
 fn attach_claude_settings_details(plan: &mut SetupPlan, workspace_root: &Path, home: &Path) {
     let writes = |op: &PlannedOperation| {
         matches!(op.surface, SetupSurfaceId::ClaudeConfig)
@@ -2852,18 +2852,8 @@ fn claude_settings_lines(
     leaves: &crate::claude_settings::Leaves,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    match (kind, leaves.attribution) {
-        (OperationKind::Create, true) => lines.push(
-            "+ ~/.claude/settings.json (new file; hides commit and PR attribution)".to_string(),
-        ),
-        (OperationKind::Create, false) => {
-            lines.push("+ ~/.claude/settings.json (new file)".to_string())
-        }
-        (_, true) => lines.push(
-            "~ ~/.claude/settings.json (hides commit and PR attribution; other keys stay)"
-                .to_string(),
-        ),
-        (_, false) => {}
+    if kind == OperationKind::Create {
+        lines.push("+ ~/.claude/settings.json (new file)".to_string());
     }
     for (paths, note) in [(&leaves.added, "added"), (&leaves.removed, "removed")] {
         lines.extend(

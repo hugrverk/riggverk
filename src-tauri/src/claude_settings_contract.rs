@@ -146,6 +146,17 @@ mod tests {
             .expect("source digest")
         }
 
+        /// The review lines of the settings.json operation.
+        fn details(&self) -> Vec<String> {
+            preview_setup(vec![SURFACE.to_string()])
+                .expect("preview")
+                .operations
+                .into_iter()
+                .find(|op| op.surface == SetupSurfaceId::ClaudeConfig)
+                .map(|op| op.details)
+                .unwrap_or_default()
+        }
+
         fn plan_text(&self) -> String {
             serde_json::to_string(&preview_setup(vec![SURFACE.to_string()]).expect("preview"))
                 .unwrap()
@@ -169,6 +180,12 @@ mod tests {
         config.keys().map(String::as_str).collect()
     }
 
+    /// The review of an Update that adds the two attribution values to an existing file.
+    const ATTRIBUTION_ADDED: [&str; 2] = [
+        "~ settings.json attribution.commit (added)",
+        "~ settings.json attribution.pr (added)",
+    ];
+
     fn hidden() -> Value {
         serde_json::json!({"commit": "", "pr": ""})
     }
@@ -180,11 +197,13 @@ mod tests {
         assert_eq!(planned.kind, OperationKind::Create);
         assert_eq!(planned.previous_state, PreviousState::Absent);
         assert_eq!(planned.rollback_action, RollbackAction::RemoveCreatedFile);
-        let review = env.plan_text();
-        assert!(
-            review
-                .contains("+ ~/.claude/settings.json (new file; hides commit and PR attribution)"),
-            "{review}"
+        assert_eq!(
+            env.details(),
+            [
+                "+ ~/.claude/settings.json (new file)",
+                "~ settings.json attribution.commit (added)",
+                "~ settings.json attribution.pr (added)"
+            ]
         );
 
         let result = env.apply();
@@ -221,13 +240,7 @@ mod tests {
             planned.rollback_action,
             RollbackAction::RestoreManagedConfigFile
         );
-        let review = env.plan_text();
-        assert!(
-            review.contains(
-                "~ ~/.claude/settings.json (hides commit and PR attribution; other keys stay)"
-            ),
-            "{review}"
-        );
+        assert_eq!(env.details(), ATTRIBUTION_ADDED);
         let result = env.apply();
 
         let installed = parse(&env.read_settings());
@@ -489,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn uninstall_removes_the_overrides_and_keeps_attribution_and_the_users_keys() {
+    fn uninstall_removes_the_attribution_leaves_and_the_overrides_and_keeps_the_users_keys() {
         let env = Env::new("uninstall");
         env.write_settings(USER_FILE);
         env.set_target(OVERRIDES_TARGET, true);
@@ -509,16 +522,28 @@ mod tests {
         assert!(plan.removable.iter().all(|item| item.path != path));
         let result = apply_uninstall(plan.plan_fingerprint, plan.preview_token).expect("uninstall");
         assert!(result.success, "uninstall: {}", result.message);
-        let after = parse(&env.read_settings());
         assert_eq!(
-            keys(&after),
-            ["env", "permissions", "hooks", "model", "attribution"],
-            "the overrides go, the object the app created with them"
+            env.read_settings(),
+            serde_json::to_string_pretty(&parse(USER_FILE)).unwrap() + "\n",
+            "the leaves go, and the objects the app created with them"
         );
-        assert_eq!(after.get("attribution"), Some(&hidden()));
-        for (key, value) in &parse(USER_FILE) {
-            assert_eq!(after.get(key), Some(value), "{key} kept");
-        }
+    }
+
+    #[test]
+    fn uninstall_with_only_the_attribution_leaves_to_remove_still_runs() {
+        let env = Env::new("uninstall-attribution");
+        env.write_settings(USER_FILE);
+        env.apply();
+        let plan = preview_uninstall().expect("uninstall preview");
+        assert!(plan.plan_fingerprint.is_some(), "the edit alone is work");
+        let result = apply_uninstall(plan.plan_fingerprint, plan.preview_token).expect("uninstall");
+        assert!(result.success, "uninstall: {}", result.message);
+        assert_eq!(parse(&env.read_settings()), parse(USER_FILE));
+        let plan = preview_uninstall().expect("uninstall preview");
+        assert!(
+            plan.plan_fingerprint.is_none(),
+            "nothing of the app's is left"
+        );
     }
 
     #[test]
@@ -550,12 +575,20 @@ mod tests {
         let plan = preview_setup(vec![SURFACE.to_string()]).unwrap();
         assert!(plan.operations.is_empty() && !plan.has_pending_changes);
         assert_eq!(env.read_settings(), USER_FILE);
-        // A user who once had the attribution target on owns no override either.
+        // A user who once had the attribution target on: the next Update takes the values out,
+        // and then there is nothing left to plan.
         env.set_target(SURFACE, true);
         env.apply();
         env.set_target(SURFACE, false);
+        assert!(
+            preview_setup(vec![SURFACE.to_string()])
+                .unwrap()
+                .has_pending_changes
+        );
+        env.apply();
         let plan = preview_setup(vec![SURFACE.to_string()]).unwrap();
         assert!(plan.operations.is_empty() && !plan.has_pending_changes);
+        assert_eq!(parse(&env.read_settings()), parse(USER_FILE));
     }
 
     const OVERRIDES_TARGET: &str = "claude_skill_overrides";
@@ -638,12 +671,9 @@ mod tests {
         env.set_target(OVERRIDES_TARGET, true);
         env.write_settings(USER_FILE);
         let review = env.plan_text();
-        assert!(
-            review.contains(
-                "~ ~/.claude/settings.json (hides commit and PR attribution; other keys stay)"
-            ),
-            "{review}"
-        );
+        for line in ATTRIBUTION_ADDED {
+            assert!(review.contains(line), "{line}: {review}");
+        }
         for name in ON_REQUEST {
             let line = format!("~ settings.json skillOverrides.{name} (added)");
             assert!(review.contains(&line), "{line}: {review}");
@@ -672,7 +702,15 @@ mod tests {
             .iter()
             .map(|name| format!("skillOverrides.{name}"))
             .collect();
-        expected.push("skillOverrides".into());
+        expected.extend(
+            [
+                "skillOverrides",
+                "attribution",
+                "attribution.commit",
+                "attribution.pr",
+            ]
+            .map(String::from),
+        );
         expected.sort();
         assert_eq!(env.owned_paths(), expected);
         let state = fs::read_to_string(crate::managed_state::managed_state_path(&env.ws)).unwrap();
@@ -792,7 +830,7 @@ mod tests {
             assert!(review.contains(&line), "{line}: {review}");
         }
         assert!(!review.contains("skillOverrides.retro"), "{review}");
-        assert!(!review.contains("hides commit"), "{review}");
+        assert!(!review.contains("attribution."), "{review}");
         let result = env.apply();
         let after = parse(&env.read_settings());
         assert_eq!(after.get("attribution"), Some(&hidden()));
@@ -1068,26 +1106,18 @@ mod tests {
     }
 
     #[test]
-    fn an_attribution_write_shows_exactly_its_one_line() {
+    fn an_attribution_write_shows_exactly_one_line_per_leaf() {
         let env = Env::new("attribution-lines");
-        let details = || {
-            preview_setup(vec![SURFACE.to_string()])
-                .expect("preview")
-                .operations
-                .into_iter()
-                .find(|op| op.surface == SetupSurfaceId::ClaudeConfig)
-                .expect("operation")
-                .details
-        };
         assert_eq!(
-            details(),
-            ["+ ~/.claude/settings.json (new file; hides commit and PR attribution)"]
+            env.details(),
+            [
+                "+ ~/.claude/settings.json (new file)",
+                "~ settings.json attribution.commit (added)",
+                "~ settings.json attribution.pr (added)"
+            ]
         );
         env.write_settings(USER_FILE);
-        assert_eq!(
-            details(),
-            ["~ ~/.claude/settings.json (hides commit and PR attribution; other keys stay)"]
-        );
+        assert_eq!(env.details(), ATTRIBUTION_ADDED);
     }
 
     #[test]
@@ -1110,6 +1140,7 @@ mod tests {
         env.apply();
         // The user writes one of the seven values by hand; the record is as an older version
         // wrote it.
+        env.make_legacy();
         let mut config = parse(&env.read_settings());
         config.insert(
             "skillOverrides".into(),
@@ -1168,5 +1199,398 @@ mod tests {
         assert!(!shown.contains("SECRET-MARKER"), "{shown}");
         env.assert_nothing_to_apply();
         assert_eq!(env.read_settings(), text);
+    }
+
+    impl Env {
+        /// Rewrites the record of settings.json with `edit`, as another version could have
+        /// written it.
+        fn edit_record(&self, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+            let identity = artifact_identity(&ArtifactId::ClaudeSettings);
+            let path = crate::managed_state::managed_state_path(&self.ws);
+            let mut state: Value =
+                serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            let record = state["artifacts"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|record| record["identity"] == identity.as_str())
+                .and_then(Value::as_object_mut)
+                .expect("record");
+            edit(record);
+            crate::managed_state::write_managed_state_raw_atomic(
+                &self.ws,
+                &serde_json::to_vec_pretty(&state).unwrap(),
+            )
+            .unwrap();
+        }
+
+        /// The record as 2026.11.14 writes it: the hash alone, no `owned_values`.
+        fn make_legacy(&self) {
+            self.edit_record(|record| {
+                record.remove("owned_values");
+            });
+        }
+
+        /// The record as the version with the overrides alone writes it: the hash says whether
+        /// the attribution values are owned, `owned_values` holds the overrides only.
+        fn drop_attribution_entries(&self) {
+            self.edit_record(|record| {
+                if let Some(Value::Object(owned)) = record.get_mut("owned_values") {
+                    owned.retain(|path, _| path.starts_with("skillOverrides"));
+                }
+            });
+        }
+
+        fn attribution_paths(&self) -> Vec<String> {
+            self.owned_paths()
+                .into_iter()
+                .filter(|path| path.starts_with("attribution"))
+                .collect()
+        }
+
+        fn edit_settings(&self, edit: impl FnOnce(&mut Map<String, Value>)) {
+            let mut config = parse(&self.read_settings());
+            edit(&mut config);
+            self.write_settings(&serde_json::to_string_pretty(&Value::Object(config)).unwrap());
+        }
+    }
+
+    const ALL_ATTRIBUTION: [&str; 3] = ["attribution", "attribution.commit", "attribution.pr"];
+    const ATTRIBUTION_LEAVES: [&str; 2] = ["attribution.commit", "attribution.pr"];
+    const ATTRIBUTION_REMOVED: [&str; 2] = [
+        "~ settings.json attribution.commit (removed)",
+        "~ settings.json attribution.pr (removed)",
+    ];
+
+    #[test]
+    fn install_records_both_attribution_leaves_and_the_object_it_created() {
+        let env = Env::new("attribution-record");
+        env.write_settings(USER_FILE);
+        env.apply();
+        assert_eq!(env.attribution_paths(), ALL_ATTRIBUTION);
+        assert_eq!(env.record(), Some(env.source_digest()));
+        assert_eq!(env.planned().kind, OperationKind::NoChange);
+
+        // An object that was there before is the user's; only the leaves are recorded.
+        drop(env);
+        let env = Env::new("attribution-record-object");
+        env.write_settings("{\"attribution\": {\"sessionUrl\": true}}\n");
+        env.apply();
+        assert_eq!(env.attribution_paths(), ATTRIBUTION_LEAVES);
+    }
+
+    #[test]
+    fn turning_claude_config_off_removes_both_leaves_and_the_object_it_created() {
+        for overrides_on in [false, true] {
+            let env = Env::new("attribution-off");
+            env.set_target(OVERRIDES_TARGET, overrides_on);
+            env.write_settings(USER_FILE);
+            env.apply();
+            env.set_target(SURFACE, false);
+
+            assert_eq!(
+                env.status_detail(),
+                if overrides_on {
+                    "attribution off · Riggverk's values are removed at the next update"
+                } else {
+                    "off · Riggverk's values are removed at the next update"
+                }
+            );
+            assert_eq!(
+                env.details(),
+                ATTRIBUTION_REMOVED,
+                "overrides on: {overrides_on}"
+            );
+            env.apply();
+            let after = parse(&env.read_settings());
+            assert_eq!(
+                after.get("attribution"),
+                None,
+                "overrides on: {overrides_on}"
+            );
+            for (key, value) in &parse(USER_FILE) {
+                assert_eq!(after.get(key), Some(value), "{key} kept");
+            }
+            if overrides_on {
+                assert_eq!(after.get("skillOverrides"), Some(&all_overrides()));
+                assert_eq!(env.planned().kind, OperationKind::NoChange);
+            } else {
+                assert_eq!(after, parse(USER_FILE));
+                let plan = preview_setup(vec![SURFACE.to_string()]).unwrap();
+                assert!(plan.operations.is_empty() && !plan.has_pending_changes);
+            }
+            assert!(env.attribution_paths().is_empty());
+            assert_ne!(env.record(), Some(env.source_digest()));
+        }
+    }
+
+    #[test]
+    fn a_leaf_the_user_changed_is_kept_and_the_other_is_removed_alone() {
+        let env = Env::new("attribution-one-leaf");
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.edit_settings(|config| {
+            config["attribution"]["commit"] = Value::String("mine".into());
+        });
+        env.set_target(SURFACE, false);
+        assert_eq!(env.details(), ["~ settings.json attribution.pr (removed)"]);
+        env.apply();
+        assert_eq!(
+            parse(&env.read_settings()).get("attribution"),
+            Some(&serde_json::json!({"commit": "mine"}))
+        );
+        // The object the app created is still its own; no leaf is.
+        assert_eq!(env.attribution_paths(), ["attribution"]);
+    }
+
+    #[test]
+    fn an_attribution_object_that_was_there_before_stays_also_when_empty() {
+        for (before, after) in [
+            (
+                "{\"attribution\": {}, \"model\": \"x\"}\n",
+                serde_json::json!({}),
+            ),
+            (
+                "{\"attribution\": {\"sessionUrl\": true}, \"model\": \"x\"}\n",
+                serde_json::json!({"sessionUrl": true}),
+            ),
+        ] {
+            let env = Env::new("attribution-users-object");
+            env.write_settings(before);
+            env.apply();
+            env.set_target(SURFACE, false);
+            env.apply();
+            let installed = parse(&env.read_settings());
+            assert_eq!(installed.get("attribution"), Some(&after), "{before}");
+            assert_eq!(keys(&installed), ["attribution", "model"]);
+        }
+    }
+
+    #[test]
+    fn hidden_attribution_from_before_any_record_is_never_recorded_or_removed() {
+        let env = Env::new("attribution-users-hidden");
+        env.set_target(SURFACE, false);
+        env.set_target(OVERRIDES_TARGET, true);
+        let text = "{\"attribution\":{\"commit\":\"\",\"pr\":\"\"},\"model\":\"x\"}\n";
+        env.write_settings(text);
+        env.apply();
+        assert!(env.attribution_paths().is_empty());
+        env.set_target(OVERRIDES_TARGET, false);
+        env.apply();
+        assert_eq!(parse(&env.read_settings()), parse(text));
+        let plan = preview_setup(vec![SURFACE.to_string()]).unwrap();
+        assert!(plan.operations.is_empty() && !plan.has_pending_changes);
+    }
+
+    #[test]
+    fn a_record_from_2026_11_14_owns_both_leaves_and_moves_into_owned_values() {
+        let env = Env::new("attribution-legacy");
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.make_legacy();
+        assert_eq!(
+            env.planned().kind,
+            OperationKind::NoChange,
+            "owned by its hash"
+        );
+        // Any apply moves the ownership into the record: the leaves, never the object.
+        env.apply_rules();
+        assert_eq!(env.attribution_paths(), ATTRIBUTION_LEAVES);
+        assert_eq!(env.record(), Some(env.source_digest()));
+        assert_eq!(env.planned().kind, OperationKind::NoChange);
+    }
+
+    #[test]
+    fn an_override_only_update_carries_the_attribution_ownership_forward() {
+        // A record of 2026.11.14 that owns attribution.
+        let env = Env::new("attribution-carry-legacy");
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.make_legacy();
+        env.set_target(OVERRIDES_TARGET, true);
+        env.apply();
+        assert_eq!(env.attribution_paths(), ATTRIBUTION_LEAVES);
+        assert_eq!(env.owned_paths().len(), 10);
+        assert_eq!(env.record(), Some(env.source_digest()));
+
+        // A record of 2026.11.14 whose hash no longer says it owns attribution.
+        drop(env);
+        let env = Env::new("attribution-carry-stale");
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.make_legacy();
+        env.edit_record(|record| {
+            record.insert(
+                "hash".into(),
+                Value::String(crate::stable_digest::bytes(b"other")),
+            );
+        });
+        env.set_target(SURFACE, false);
+        env.set_target(OVERRIDES_TARGET, true);
+        env.apply();
+        assert!(env.attribution_paths().is_empty());
+        assert_eq!(
+            parse(&env.read_settings()).get("attribution"),
+            Some(&hidden()),
+            "not owned, not removed"
+        );
+
+        // A record of the version with the overrides alone: owned_values holds the overrides.
+        drop(env);
+        let env = Env::new("attribution-carry-overrides");
+        env.set_target(OVERRIDES_TARGET, true);
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.drop_attribution_entries();
+        assert!(env.attribution_paths().is_empty());
+        env.apply_rules();
+        assert_eq!(env.attribution_paths(), ATTRIBUTION_LEAVES);
+        assert_eq!(env.owned_paths().len(), 10);
+    }
+
+    #[test]
+    fn an_update_from_2026_11_14_with_claude_config_already_off_strips_both_leaves() {
+        let env = Env::new("attribution-legacy-off");
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.make_legacy();
+        env.set_target(SURFACE, false);
+        assert_eq!(
+            env.status_detail(),
+            "off · Riggverk's values are removed at the next update"
+        );
+        assert_eq!(env.details(), ATTRIBUTION_REMOVED);
+        env.apply();
+        let after = parse(&env.read_settings());
+        assert_eq!(
+            after.get("attribution"),
+            Some(&serde_json::json!({})),
+            "the object was never recorded as the app's"
+        );
+        for (key, value) in &parse(USER_FILE) {
+            assert_eq!(after.get(key), Some(value), "{key} kept");
+        }
+        let plan = preview_setup(vec![SURFACE.to_string()]).unwrap();
+        assert!(plan.operations.is_empty() && !plan.has_pending_changes);
+    }
+
+    #[test]
+    fn ownership_that_ended_never_comes_back_from_the_hash() {
+        // After a strip the user writes both values back by hand.
+        let env = Env::new("attribution-one-shot-strip");
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.set_target(SURFACE, false);
+        env.apply();
+        env.edit_settings(|config| {
+            config.insert("attribution".into(), hidden());
+        });
+        let text = env.read_settings();
+        env.apply_rules();
+        assert!(env.attribution_paths().is_empty());
+        let plan = preview_setup(vec![SURFACE.to_string()]).unwrap();
+        assert!(plan.operations.is_empty() && !plan.has_pending_changes);
+        assert_eq!(env.read_settings(), text);
+
+        // The user changes both values, an apply sees it, then they set both back.
+        drop(env);
+        let env = Env::new("attribution-one-shot-changed");
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.edit_settings(|config| {
+            config.insert(
+                "attribution".into(),
+                serde_json::json!({"commit": "x", "pr": "y"}),
+            );
+        });
+        env.apply_rules();
+        assert_eq!(env.attribution_paths(), ["attribution"], "no leaf is owned");
+        env.edit_settings(|config| {
+            config.insert("attribution".into(), hidden());
+        });
+        let text = env.read_settings();
+        // Another apply of another surface: the rules file is written anew.
+        fs::remove_file(env.home.join(".claude/CLAUDE.md")).expect("rules file");
+        env.apply_rules();
+        assert_eq!(env.attribution_paths(), ["attribution"]);
+        env.set_target(SURFACE, false);
+        let plan = preview_setup(vec![SURFACE.to_string()]).unwrap();
+        assert!(plan.operations.is_empty() && !plan.has_pending_changes);
+        assert_eq!(env.read_settings(), text);
+    }
+
+    #[test]
+    fn undo_of_an_attribution_strip_puts_the_leaves_and_the_object_back() {
+        let env = Env::new("attribution-undo-strip");
+        env.write_settings(USER_FILE);
+        env.apply();
+        let installed = env.read_settings();
+        env.set_target(SURFACE, false);
+        let result = env.apply();
+        // An edit elsewhere in the file since stays.
+        env.edit_settings(|config| {
+            config.insert("theme".into(), Value::String("dark".into()));
+        });
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        let restored = parse(&env.read_settings());
+        assert_eq!(restored.get("attribution"), Some(&hidden()));
+        assert_eq!(restored.get("theme"), Some(&Value::String("dark".into())));
+        assert_eq!(env.attribution_paths(), ALL_ATTRIBUTION);
+        let mut without_theme = restored.clone();
+        without_theme.shift_remove("theme");
+        assert_eq!(without_theme, parse(&installed));
+    }
+
+    #[test]
+    fn undo_of_an_attribution_add_takes_the_leaves_out() {
+        let env = Env::new("attribution-undo-add");
+        env.write_settings("{\"attribution\": {\"sessionUrl\": true}, \"model\": \"x\"}\n");
+        let result = env.apply();
+        env.edit_settings(|config| {
+            config.insert("theme".into(), Value::String("dark".into()));
+        });
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        let restored = parse(&env.read_settings());
+        assert_eq!(
+            restored.get("attribution"),
+            Some(&serde_json::json!({"sessionUrl": true}))
+        );
+        assert_eq!(keys(&restored), ["attribution", "model", "theme"]);
+    }
+
+    #[test]
+    fn undo_of_an_add_from_a_manifest_without_settings_leaves_restores_as_before() {
+        let env = Env::new("attribution-undo-old-manifest");
+        env.write_settings(USER_FILE);
+        let result = env.apply();
+        let manifest = env
+            .base
+            .join("backups/setup")
+            .join(&result.transaction_id)
+            .join("manifest.json");
+        let mut raw: Value = serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+        let mut found = false;
+        for op in raw["operations"].as_array_mut().unwrap() {
+            found |= op
+                .as_object_mut()
+                .unwrap()
+                .remove("settings_leaves")
+                .is_some();
+        }
+        assert!(found, "the manifest records the leaves");
+        fs::write(&manifest, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+        env.edit_settings(|config| {
+            config.insert("theme".into(), Value::String("dark".into()));
+        });
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        let restored = parse(&env.read_settings());
+        assert_eq!(restored.get("attribution"), None);
+        assert_eq!(
+            keys(&restored),
+            ["env", "permissions", "hooks", "model", "theme"]
+        );
     }
 }
