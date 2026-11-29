@@ -3538,74 +3538,6 @@ mod removal {
     }
 
     #[test]
-    fn a_file_the_app_does_not_edit_is_a_conflict_only_while_the_record_may_own_something() {
-        for (file, linked) in [
-            ("opencode.json", false),
-            ("opencode.json", true),
-            ("tui.json", false),
-            ("tui.json", true),
-        ] {
-            if linked && !cfg!(unix) {
-                continue;
-            }
-            let env = Env::new("off-refused");
-            env.apply();
-            let path = if file == "tui.json" {
-                tui(&env)
-            } else {
-                env.config()
-            };
-            if linked {
-                let target = env.base.join("elsewhere.json");
-                fs::copy(&path, &target).unwrap();
-                fs::remove_file(&path).unwrap();
-                #[cfg(unix)]
-                std::os::unix::fs::symlink(&target, &path).unwrap();
-            } else {
-                fs::write(&path, "{\n  // DUMMY-JSONC-3\n  \"share\": \"x\"\n}\n").unwrap();
-            }
-            let bytes = fs::read(&path).unwrap();
-            set_target(false);
-            let artifact = if file == "tui.json" {
-                ArtifactId::OpenCodeTui
-            } else {
-                ArtifactId::OpenCodeConfig
-            };
-            // While the other file still has values to take out, the surface is an update of that
-            // file: the refused one is a conflict among its artifacts and is never written.
-            assert_eq!(
-                kind_of(&env, &artifact),
-                OperationKind::Conflict,
-                "{file} {linked}"
-            );
-            let other = if file == "tui.json" {
-                env.config()
-            } else {
-                tui(&env)
-            };
-            fs::remove_file(other).unwrap();
-            let plan = preview();
-            let text = serde_json::to_string(&plan).unwrap();
-            assert!(!plan.conflicts.is_empty(), "{file} {linked}: {text}");
-            let reason = if linked {
-                "not a regular file"
-            } else if file == "tui.json" {
-                "the file has comments"
-            } else {
-                "comments"
-            };
-            assert!(text.contains(reason), "{file} {linked}: {text}");
-            assert!(!text.contains("DUMMY-JSONC-3"));
-            assert_eq!(
-                kind_of(&env, &artifact),
-                OperationKind::Conflict,
-                "{file} {linked}"
-            );
-            assert_eq!(fs::read(&path).unwrap(), bytes);
-        }
-    }
-
-    #[test]
     fn with_the_target_off_no_record_form_ever_plans_a_write() {
         let forms = ["none", "adopted", "per-path", "older", "stripped"];
         for form in forms {
@@ -3646,8 +3578,7 @@ mod removal {
                         && p.rules_rewrite.is_some()
                         && p.settings.is_some();
                     assert!(
-                        matches!(p.kind, OperationKind::NoChange | OperationKind::Conflict)
-                            || removal,
+                        p.kind == OperationKind::NoChange || removal,
                         "{form} {files}: {:?} {:?}",
                         p.artifact,
                         p.kind
@@ -4402,29 +4333,6 @@ mod removal {
     }
 
     #[test]
-    fn a_refused_file_beside_a_removal_is_left_and_shown_once_alone() {
-        let env = Env::new("off-mixed");
-        env.apply();
-        let record = env.record_text(&ArtifactId::OpenCodeConfig);
-        fs::write(
-            env.config(),
-            "{\n  // DUMMY-JSONC-5\n  \"share\": \"x\"\n}\n",
-        )
-        .unwrap();
-        let bytes = fs::read(env.config()).unwrap();
-        set_target(false);
-        env.apply();
-        assert_eq!(fs::read_to_string(tui(&env)).unwrap(), "{}\n");
-        assert_eq!(fs::read(env.config()).unwrap(), bytes);
-        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), record);
-        let plan = preview();
-        let text = serde_json::to_string(&plan).unwrap();
-        assert!(!plan.conflicts.is_empty(), "{text}");
-        assert!(text.contains("comments"), "{text}");
-        assert!(!text.contains("DUMMY-JSONC-5"));
-    }
-
-    #[test]
     fn with_unreadable_settings_the_planner_falls_back_to_the_regular_plan() {
         let env = Env::new("off-settings-unreadable");
         env.apply();
@@ -4452,5 +4360,141 @@ mod removal {
                     && *kind == OperationKind::Update),
             "{kinds:?}"
         );
+    }
+
+    /// Makes the file at `path` one the app does not edit: a link, or a file with comments.
+    pub(super) fn refuse(env: &Env, path: &std::path::Path, linked: bool) {
+        if linked {
+            let target = env.base.join(format!(
+                "elsewhere-{}",
+                path.file_name().unwrap().to_string_lossy()
+            ));
+            fs::copy(path, &target).unwrap();
+            fs::remove_file(path).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&target, path).unwrap();
+        } else {
+            let text = fs::read_to_string(path).unwrap();
+            fs::write(path, format!("// DUMMY-JSONC-3\n{text}")).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_the_app_cannot_edit_while_the_target_is_off_is_left_with_a_note() {
+        for (file, linked) in [
+            ("opencode.json", false),
+            ("opencode.json", true),
+            ("tui.json", false),
+            ("tui.json", true),
+        ] {
+            if linked && !cfg!(unix) {
+                continue;
+            }
+            let env = Env::new("off-refused");
+            env.apply();
+            let (artifact, path, other) = if file == "tui.json" {
+                (ArtifactId::OpenCodeTui, tui(&env), env.config())
+            } else {
+                (ArtifactId::OpenCodeConfig, env.config(), tui(&env))
+            };
+            refuse(&env, &path, linked);
+            let bytes = fs::read(&path).unwrap();
+            fs::remove_file(&other).unwrap();
+            set_target(false);
+            assert_eq!(
+                kind_of(&env, &artifact),
+                OperationKind::NoChange,
+                "{file} {linked}"
+            );
+            assert!(
+                !crate::setup_transaction::opencode_retiring(&env.ws, &env.home),
+                "{file} {linked}"
+            );
+            let plan = preview();
+            assert!(
+                plan.operations.is_empty(),
+                "{file} {linked}: {:?}",
+                plan.operations
+            );
+            assert!(plan.conflicts.is_empty(), "{file} {linked}");
+            let reason = if linked {
+                "the file is a link or not a regular file"
+            } else {
+                "the file has comments"
+            };
+            let note = format!("off · Riggverk's values stay in {file}: {reason}");
+            assert_eq!(status_detail(&env), note, "{file} {linked}");
+            // The status a harness page asks for names the surface for its note.
+            let status = crate::commands::setup::get_installation_status(vec![SURFACE.to_string()])
+                .expect("status");
+            let details: Vec<&String> = status
+                .surfaces
+                .iter()
+                .filter(|surface| surface.surface == SetupSurfaceId::OpenCodeConfig)
+                .map(|surface| &surface.detail)
+                .collect();
+            assert_eq!(details, [&note], "{file} {linked}");
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{file} {linked}");
+        }
+    }
+
+    #[test]
+    fn a_file_the_app_cannot_edit_beside_a_removal_is_left_while_the_other_goes() {
+        for file in ["opencode.json", "tui.json"] {
+            let env = Env::new("off-refused-beside");
+            env.apply();
+            let (artifact, path, other) = if file == "tui.json" {
+                (ArtifactId::OpenCodeTui, tui(&env), "opencode.json")
+            } else {
+                (ArtifactId::OpenCodeConfig, env.config(), "tui.json")
+            };
+            refuse(&env, &path, false);
+            let bytes = fs::read(&path).unwrap();
+            let record = env.record_text(&artifact);
+            set_target(false);
+            assert_eq!(kind_of(&env, &artifact), OperationKind::NoChange, "{file}");
+            let first = preview();
+            let second = preview();
+            assert!(first.plan_fingerprint.is_some(), "{file}");
+            assert_eq!(first.plan_fingerprint, second.plan_fingerprint, "{file}");
+            let lines = review(&first);
+            assert!(!lines.is_empty(), "{file}");
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| line.starts_with(&format!("~ {other} "))),
+                "{file}: {lines:?}"
+            );
+            assert!(first.conflicts.is_empty(), "{file}");
+            assert!(
+                status_detail(&env).ends_with(&format!(
+                    " · Riggverk's values stay in {file}: the file has comments"
+                )),
+                "{file}: {}",
+                status_detail(&env)
+            );
+            env.apply();
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{file}");
+            assert_eq!(env.record_text(&artifact), record, "{file}");
+            let other_path = if file == "tui.json" {
+                env.config()
+            } else {
+                tui(&env)
+            };
+            let after = fs::read_to_string(other_path).unwrap();
+            assert_eq!(after, "{}\n", "{file}: the other file's removal landed");
+            // Strict JSON again: the next preview takes the values out.
+            let strict = String::from_utf8(bytes)
+                .unwrap()
+                .replacen("// DUMMY-JSONC-3\n", "", 1);
+            fs::write(&path, strict).unwrap();
+            let lines = review(&preview());
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.starts_with(&format!("~ {file} "))),
+                "{file}: {lines:?}"
+            );
+        }
     }
 }

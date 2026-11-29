@@ -424,48 +424,67 @@ fn mcp_removal_detail(planned: &setup_transaction::PlannedArtifact) -> Option<St
     })
 }
 
-/// Status line of the OpenCode config while its target is off and the next update takes the app's
-/// values out of `opencode.json` or `tui.json`: the files, and how many earlier values of the user's
-/// it puts back. Counts only, never a path of a value or a value; `None` for every other plan.
+/// Status line of the OpenCode config while its target is off: the files the next update takes
+/// the app's values out of, how many earlier values of the user's it puts back, and each file the
+/// app's values stay in because the app does not edit it, with why. Fixed phrases and counts only,
+/// never a path of a value or a value; `None` for every other plan.
 fn opencode_removal_detail(own: &[setup_transaction::PlannedArtifact]) -> Option<String> {
+    use crate::artifact_registry::ArtifactId;
+    let file = |p: &setup_transaction::PlannedArtifact| match p.artifact {
+        ArtifactId::OpenCodeConfig => Some("opencode.json"),
+        ArtifactId::OpenCodeTui => Some("tui.json"),
+        _ => None,
+    };
     let removals: Vec<_> = own
         .iter()
-        .filter(|p| {
-            p.kind == OperationKind::Update
-                && p.rules_rewrite.is_some()
-                && matches!(
-                    p.artifact,
-                    crate::artifact_registry::ArtifactId::OpenCodeConfig
-                        | crate::artifact_registry::ArtifactId::OpenCodeTui
-                )
-        })
+        .filter(|p| p.kind == OperationKind::Update && p.rules_rewrite.is_some())
+        .filter(|p| file(p).is_some())
         .collect();
-    if removals.is_empty() {
-        return None;
+    let mut parts = Vec::new();
+    if !removals.is_empty() {
+        let files = removals
+            .iter()
+            .filter_map(|p| file(p))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        parts.push(format!(
+            "off · Riggverk's values are taken out of {files} at the next update"
+        ));
+        let restored: usize = removals
+            .iter()
+            .filter_map(|p| p.settings.as_ref())
+            .map(|leaves| leaves.restored.len())
+            .sum();
+        match restored {
+            0 => {}
+            1 => parts.push("1 of your earlier values is put back".to_string()),
+            n => parts.push(format!("{n} of your earlier values are put back")),
+        }
     }
-    let files = removals
-        .iter()
-        .map(|p| {
-            if p.artifact == crate::artifact_registry::ArtifactId::OpenCodeConfig {
-                "opencode.json"
+    for p in own.iter().filter(|p| p.kind == OperationKind::NoChange) {
+        if let (Some(name), Some(crate::light_mcp::EntryState::Refused(refusal))) = (file(p), p.mcp)
+        {
+            let note = format!(
+                "Riggverk's values stay in {name}: {}",
+                refusal_phrase(refusal)
+            );
+            parts.push(if parts.is_empty() {
+                format!("off · {note}")
             } else {
-                "tui.json"
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" and ");
-    let restored: usize = removals
-        .iter()
-        .filter_map(|p| p.settings.as_ref())
-        .map(|leaves| leaves.restored.len())
-        .sum();
-    let mut detail = format!("off · Riggverk's values are taken out of {files} at the next update");
-    match restored {
-        0 => {}
-        1 => detail.push_str(" · 1 of your earlier values is put back"),
-        n => detail.push_str(&format!(" · {n} of your earlier values are put back")),
+                note
+            });
+        }
     }
-    Some(detail)
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Why the app leaves a file it does not edit, as the status says it: the reader's phrase, a link
+/// named as such.
+fn refusal_phrase(refusal: crate::light_mcp::Refusal) -> &'static str {
+    match refusal {
+        crate::light_mcp::Refusal::NotRegularFile => "the file is a link or not a regular file",
+        other => other.message(),
+    }
 }
 
 /// Status line for Claude's `settings.json`; `None` for every other artifact and for states the

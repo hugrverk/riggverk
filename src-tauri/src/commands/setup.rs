@@ -2807,9 +2807,45 @@ pub fn get_installation_status(
         .collect::<Result<_, _>>()?;
     let ws_root = setup_workspace_target_path()?;
     let home = user_home()?;
-    let surface_ids =
-        requested_or_retiring_surfaces(canonical_surfaces(parsed), &settings, &ws_root, &home)?;
+    let requested = canonical_surfaces(parsed);
+    let candidates = if requested.is_empty() {
+        SetupSurfaceId::ALL.to_vec()
+    } else {
+        requested.clone()
+    };
+    let mut surface_ids = requested_or_retiring_surfaces(requested, &settings, &ws_root, &home)?;
+    let unnamed: Vec<SetupSurfaceId> = candidates
+        .into_iter()
+        .filter(|surface| !surface_ids.contains(surface))
+        .collect();
+    surface_ids.extend(noted_surfaces(&unnamed, &settings, &ws_root, &home));
     crate::installation_status::status_for_surfaces(&surface_ids, &ws_root, &home)
+}
+
+/// The surfaces of `requested` the target gate drops whose status still has a note to give: every
+/// target of the surface is off, its harness is on, and the app's values stay in a file it does not
+/// edit (see `setup_transaction::opencode_noted`). The status names them; a preview or an apply
+/// never does.
+fn noted_surfaces(
+    requested: &[SetupSurfaceId],
+    settings: &crate::settings::AppSettings,
+    ws_root: &Path,
+    home: &Path,
+) -> Vec<SetupSurfaceId> {
+    requested
+        .iter()
+        .copied()
+        .filter(|surface| {
+            !crate::settings::surface_enabled(settings, *surface)
+                && surface
+                    .harness()
+                    .is_some_and(|harness| crate::settings::harness_enabled(settings, harness))
+        })
+        .filter(|surface| {
+            *surface == SetupSurfaceId::OpenCodeConfig
+                && setup_transaction::opencode_noted(ws_root, home)
+        })
+        .collect()
 }
 
 fn reject_disabled_surfaces(

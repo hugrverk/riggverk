@@ -729,19 +729,17 @@ pub fn detect_surface_state_with(
                     .iter()
                     .filter(|p| p.kind == OperationKind::Conflict)
                     .find_map(|p| {
-                        // An OpenCode file names itself; the reader's phrase is the fallback for
-                        // a file the removal of the app's values refuses.
-                        (p.artifact == ArtifactId::OpenCodeTui)
-                            .then(|| tui_conflict_reason(workspace_root, home))
-                            .flatten()
+                        p.mcp
+                            .and_then(|state| mcp_conflict_reason(state, &p.artifact))
+                            .or_else(|| {
+                                (p.artifact == ArtifactId::OpenCodeTui)
+                                    .then(|| tui_conflict_reason(workspace_root, home))
+                                    .flatten()
+                            })
                             .or_else(|| {
                                 (p.artifact == ArtifactId::OpenCodeConfig)
                                     .then(|| opencode_config_conflict_reason(workspace_root, home))
                                     .flatten()
-                            })
-                            .or_else(|| {
-                                p.mcp
-                                    .and_then(|state| mcp_conflict_reason(state, &p.artifact))
                             })
                             .or_else(|| {
                                 (p.artifact == ArtifactId::ClaudeSettings)
@@ -961,11 +959,12 @@ pub fn compute_plan_fingerprint_with(
         parts.push(format!("source:{source_digest}"));
         // An old workspace copy left in place is never written, and may be a link the digest
         // refuses to follow. Its kind is fingerprinted: a copy that turns removable changes it.
-        // So is an OpenCode file the removal of the app's values refuses (linked, not strict
-        // JSON): its managed digest cannot be read, and it is never written.
+        // So is an OpenCode file the removal of the app's values leaves because the app does not
+        // edit it (linked, not strict JSON): its managed digest may not be readable, and it is
+        // never written.
         let refused_by_removal = artifact_ops.iter().any(|op| {
             op.artifact == *artifact
-                && op.kind == OperationKind::Conflict
+                && op.kind == OperationKind::NoChange
                 && is_opencode_file(artifact)
                 && matches!(op.mcp, Some(crate::light_mcp::EntryState::Refused(_)))
         });
@@ -2374,11 +2373,11 @@ fn opencode_plan_when_off(
     };
     Some(match plan_removal(artifact, workspace_root, home, record) {
         RemovalPlan::Nothing => no_change(),
-        // The review names why: the file's own phrases first (see `detect_surface_state_with`),
-        // the reader's for a linked `opencode.json`.
+        // A target that is off never nags: the app's values stay in a file it does not edit, and
+        // the status says why (`installation_status::opencode_removal_detail`).
         RemovalPlan::Refused(refusal) => plan(
-            OperationKind::Conflict,
-            PreviousState::Conflict,
+            OperationKind::NoChange,
+            PreviousState::MergeableConfigFile,
             Some(crate::light_mcp::EntryState::Refused(refusal)),
             None,
         ),
@@ -2412,9 +2411,8 @@ pub(crate) fn opencode_planned_while_off(artifact: &ArtifactId) -> bool {
 
 /// Whether the next Update still has to take the app's values out of `opencode.json` or
 /// `tui.json` while the target of the OpenCode config is off: a removal would remove or put back a
-/// value, or the record may own one in a file the app does not edit (a conflict, shown with its
-/// reason). A file whose values are all left (changed, of unknown origin, not provable, a model)
-/// does not retire. Such a surface is planned although its target is off.
+/// value. A file whose values are all left (changed, of unknown origin, not provable, a model), and
+/// one the app does not edit, do not retire. Such a surface is planned although its target is off.
 pub(crate) fn opencode_retiring(workspace_root: &Path, home: &Path) -> bool {
     let records = crate::managed_state::read_managed_state(workspace_root)
         .map(|state| state.artifacts)
@@ -2423,7 +2421,24 @@ pub(crate) fn opencode_retiring(workspace_root: &Path, home: &Path) -> bool {
         .iter()
         .any(|artifact| {
             opencode_plan_when_off(artifact, workspace_root, home, &records)
-                .is_some_and(|plan| plan.kind == OperationKind::Conflict || plan.settings.is_some())
+                .is_some_and(|plan| plan.settings.is_some())
+        })
+}
+
+/// Whether the status of the OpenCode config has a note to give while its target is off: the
+/// app's values stay in `opencode.json` or `tui.json` because the app does not edit the file (see
+/// [`opencode_plan_when_off`]). Such a surface is in the status, never in a preview or an apply.
+pub(crate) fn opencode_noted(workspace_root: &Path, home: &Path) -> bool {
+    let records = crate::managed_state::read_managed_state(workspace_root)
+        .map(|state| state.artifacts)
+        .unwrap_or_default();
+    [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui]
+        .iter()
+        .any(|artifact| {
+            opencode_plan_when_off(artifact, workspace_root, home, &records).is_some_and(|plan| {
+                plan.kind == OperationKind::NoChange
+                    && matches!(plan.state, Some(crate::light_mcp::EntryState::Refused(_)))
+            })
         })
 }
 
