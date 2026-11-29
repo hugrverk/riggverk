@@ -954,11 +954,27 @@ pub fn compute_plan_fingerprint_with(
         {
             "left-in-place".to_string()
         } else {
-            crate::setup_fingerprint::artifact_installed_managed_digest(
+            match crate::setup_fingerprint::artifact_installed_managed_digest(
                 artifact,
                 workspace_root,
                 home,
-            )?
+            ) {
+                Ok(digest) => digest,
+                // A conflict is never written. One whose managed keys cannot be read (a commented
+                // `opencode.json`) is fingerprinted by its bytes, so an edit after the preview
+                // still makes the plan stale.
+                Err(_) if planned_kind == Some(OperationKind::Conflict) => {
+                    match crate::setup_fingerprint::artifact_installed_full_digest(
+                        artifact,
+                        workspace_root,
+                        home,
+                    ) {
+                        Ok(digest) => format!("unreadable-conflict:{digest}"),
+                        Err(_) => "unreadable-conflict".to_string(),
+                    }
+                }
+                Err(error) => return Err(error),
+            }
         };
         parts.push(format!("installed:{installed_digest}"));
         if let Some(op) = artifact_ops.iter().find(|o| o.artifact == *artifact) {
