@@ -1789,4 +1789,21 @@ mod replaced_values {
         assert_eq!(record.role_models, first.role_models);
         assert_owns_only_what_the_file_holds(&env);
     }
+
+    #[test]
+    fn a_file_adopted_without_a_write_owns_nothing() {
+        let env = Env::new("adopted");
+        env.write_config(&json!({}));
+        env.apply();
+        // The record is lost; the file is still what an install makes of it.
+        let identity = artifact_identity(&ArtifactId::OpenCodeConfig);
+        let mut state = read_managed_state(&env.ws).unwrap();
+        state.artifacts.retain(|record| record.identity != identity);
+        crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+        env.remove_playwright_sidecar();
+        env.apply();
+        let record = env.record();
+        assert_eq!(record.owned_values, Some(Default::default()));
+        assert!(record.replaced.is_empty() && record.origin_unknown.is_empty());
+    }
 }
