@@ -3727,6 +3727,37 @@ fn an_equal_cursor_entry_without_a_record_is_never_owned_through_a_real_apply() 
 
 #[cfg(unix)]
 #[test]
+fn a_linked_cursor_mcp_file_never_changes_what_the_record_owns() {
+    let env = TempSetupEnv::new("cursor-mcp-linked-record");
+    let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+    assert!(apply_cursor_mcp().success);
+    let identity = crate::managed_state::artifact_identity(&ArtifactId::CursorMcp);
+    let record = || {
+        crate::managed_state::read_managed_state(&env.ws)
+            .unwrap()
+            .artifacts
+            .into_iter()
+            .find(|record| record.identity == identity)
+            .unwrap()
+    };
+    let before = record();
+    // The file becomes a link to one with another `playwright` entry.
+    let mut other = read_json(&path);
+    other["mcpServers"]["playwright"] = serde_json::json!({"command": "elsewhere"});
+    let elsewhere = env.base.join("dotfiles-mcp.json");
+    fs::write(&elsewhere, serde_json::to_string_pretty(&other).unwrap()).unwrap();
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+    // Any apply rewrites the records.
+    let result = apply_surfaces(&["cursor_agents"]);
+    assert!(result.success, "{}", result.message);
+    let after = record();
+    assert_eq!(after.owned_values, before.owned_values);
+    assert_eq!(after.hash, before.hash);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_linked_cursor_mcp_file_is_never_planned_for_a_removal() {
     // `stable_digest::file` refuses a link: the removal cannot carry the digest of the file it
     // would write over, so it is never planned.

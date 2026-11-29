@@ -2049,9 +2049,14 @@ pub(crate) fn mcp_entry_presence(
 ) -> Option<(bool, String)> {
     let dest = artifact.resolve_dest(home, workspace_root).ok()?;
     let servers = match artifact {
-        ArtifactId::CursorMcp => crate::cursor_profile_ops::read_playwright_presence(&dest)
-            .ok()?
-            .is_some_and(|(servers, _)| servers),
+        // The merge reads through a link; a linked file gives no presence, so nothing is
+        // decided from the file it points to.
+        ArtifactId::CursorMcp => {
+            reject_symlink(&dest, "destination").ok()?;
+            crate::cursor_profile_ops::read_playwright_presence(&dest)
+                .ok()?
+                .is_some_and(|(servers, _)| servers)
+        }
         ArtifactId::HarnessMcp(harness) => {
             let spec = harness.mcp()?;
             crate::light_mcp::read(&dest, spec)
