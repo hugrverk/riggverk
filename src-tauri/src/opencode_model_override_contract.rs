@@ -2346,4 +2346,131 @@ pub(crate) mod replaced_values {
         assert_eq!(installed["agent"], 5);
         assert!(env.record_of(&ArtifactId::OpenCodeConfig).is_none());
     }
+
+    /// The recovery of transaction `result` as a crash after its record was written leaves it:
+    /// the next apply rolls it back, and keeps the current `opencode.json` when the user changed
+    /// a managed key since (an explicit Undo refuses such a file before anything is touched).
+    fn recover_kept_in_place(env: &Env, result: &SetupResult) {
+        let path = crate::commands::backups::backup_root()
+            .unwrap()
+            .join("setup")
+            .join(&result.transaction_id)
+            .join("manifest.json");
+        let mut manifest: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        manifest["transaction_status"] = json!("applying");
+        fs::write(&path, manifest.to_string()).unwrap();
+        // An apply reconciles interrupted transactions before it checks its preview.
+        let _ = apply_setup(vec![SURFACE.to_string()], false, None, None);
+        let manifest: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let artifact = serde_json::to_value(ArtifactId::OpenCodeConfig).unwrap();
+        let op = manifest["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["artifact"] == artifact)
+            .unwrap();
+        assert_eq!(op["rollback_status"], "failed", "{manifest}");
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn a_rollback_that_keeps_the_file_keeps_the_record_of_what_it_holds() {
+        let mut env = Env::new("undo-kept");
+        // The version that wrote first shipped no `lsp`.
+        env.ship_template(|template| {
+            template.shift_remove("lsp");
+        });
+        env.write_config(&json!({"share": "DUMMY-USER-SHARE-1a"}));
+        let first = env.apply();
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+            template.insert("lsp".into(), real_template()["lsp"].clone());
+        });
+        let second = env.apply();
+        let written = env.record();
+        // The user changes another managed key; then the interrupted second write is rolled back.
+        let mut edited = env.read_config();
+        edited["snapshot"] = json!(false);
+        env.write_config(&edited);
+        recover_kept_in_place(&env, &second);
+        assert_eq!(env.read_config()["share"], "auto", "the file is kept");
+        let record = env.record();
+        let owned = record.owned_values.clone().unwrap();
+        assert_eq!(owned["share"], digest(&json!("auto")));
+        assert!(
+            owned.contains_key("lsp"),
+            "the path the rolled-back write created"
+        );
+        assert!(!owned.contains_key("snapshot"), "the user's change");
+        let entry = record.replaced["share"].clone();
+        assert_eq!(entry.transaction, first.transaction_id);
+        assert_eq!(entry.digest, digest(&json!("DUMMY-USER-SHARE-1a")));
+        assert_eq!(record.replaced, written.replaced);
+        // A rollback that stopped before it finished runs again at the next apply and puts the
+        // same record back.
+        let text = env.record_text(&ArtifactId::OpenCodeConfig);
+        let path = crate::commands::backups::backup_root()
+            .unwrap()
+            .join("setup")
+            .join(&second.transaction_id)
+            .join("manifest.json");
+        let mut manifest: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        manifest["transaction_status"] = json!("rolling_back");
+        fs::write(&path, manifest.to_string()).unwrap();
+        let _ = apply_setup(vec![SURFACE.to_string()], false, None, None);
+        let manifest: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(manifest["transaction_status"], "rollback_failed");
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), text);
+        // An explicit Undo of it is refused: the file changed since the apply.
+        let retry =
+            rollback_setup_transaction(second.transaction_id.clone(), false).expect("retry");
+        assert!(
+            retry.message.contains("Rollback preflight failed"),
+            "{}",
+            retry.message
+        );
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), text);
+        // The record hash is the snapshot's: a write of the file is a conflict until the file is
+        // what that record describes; an apply of another surface keeps the entry.
+        let plan = preview_setup(vec![SURFACE.to_string()]).expect("preview");
+        assert!(!plan.conflicts.is_empty(), "{}", plan.summary);
+        env.apply_surfaces(&["open_code_rules"]);
+        assert_eq!(env.record().replaced["share"], entry);
+    }
+
+    #[test]
+    fn a_rollback_that_keeps_the_file_of_the_first_write_leaves_no_record() {
+        let env = Env::new("undo-kept-first");
+        // Another surface first, so the snapshot is a state without the record.
+        env.apply_surfaces(&["open_code_rules"]);
+        env.write_config(&json!({"share": "DUMMY-USER-SHARE-2b"}));
+        let first = env.apply();
+        let mut edited = env.read_config();
+        edited["snapshot"] = json!(false);
+        env.write_config(&edited);
+        recover_kept_in_place(&env, &first);
+        assert!(env.record_of(&ArtifactId::OpenCodeConfig).is_none());
+        assert_eq!(env.read_config()["share"], "disabled");
+    }
+
+    #[test]
+    fn an_explicit_undo_refuses_a_file_changed_since_the_apply() {
+        let env = Env::new("undo-refused");
+        env.write_config(&json!({"share": "DUMMY-USER-SHARE-3c"}));
+        let first = env.apply();
+        let recorded = env.state_text();
+        let mut edited = env.read_config();
+        edited["snapshot"] = json!(false);
+        env.write_config(&edited);
+        let rolled = rollback_setup_transaction(first.transaction_id.clone(), false).expect("undo");
+        assert!(!rolled.success);
+        assert!(
+            rolled.message.contains("Rollback preflight failed"),
+            "{}",
+            rolled.message
+        );
+        assert_eq!(env.state_text(), recorded);
+    }
 }

@@ -395,8 +395,29 @@ fn restore_previous_managed_state(
             &put_back,
         )
         .unwrap_or(raw);
-        // The records of the OpenCode files own only what those files, as this undo left them,
-        // hold with the owned digest.
+        // An OpenCode file whose write this undo left in place keeps the per-path fields that
+        // write recorded; then the records of the OpenCode files own only what those files, as
+        // this undo left them, hold with the owned digest.
+        let left_in_place: std::collections::BTreeSet<String> = manifest
+            .operations
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op.artifact,
+                    crate::artifact_registry::ArtifactId::OpenCodeConfig
+                        | crate::artifact_registry::ArtifactId::OpenCodeTui
+                ) && matches!(op.kind, OperationKind::Create | OperationKind::Update)
+                    && op.apply_status == setup_transaction::ApplyStatus::Applied
+                    && op.rollback_status != setup_transaction::RollbackStatus::Restored
+            })
+            .map(|op| crate::managed_state::artifact_identity(&op.artifact))
+            .collect();
+        let raw = crate::managed_state::keep_opencode_values_left_in_place(
+            &raw,
+            crate::managed_state::read_managed_state(workspace_root).as_ref(),
+            &left_in_place,
+        )
+        .unwrap_or(raw);
         let raw =
             crate::managed_state::end_opencode_ownership_the_files_lack(&raw, workspace_root, home)
                 .unwrap_or(raw);

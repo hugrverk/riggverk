@@ -798,6 +798,56 @@ fn put_earlier_values(entry: &mut serde_json::Value, values: &EarlierValues) -> 
     Some(())
 }
 
+/// The state `raw` an undo puts back, with the per-path fields of each record of `opencode.json`
+/// and `tui.json` whose write the undo left in place (`left_in_place`, by record identity: the
+/// file changed since and was kept) taken from the record that write left (`current`): they
+/// describe the file as it is, the snapshot's describe a file the undo did not restore. Every
+/// other field, `hash` included, stays the snapshot's. A record the snapshot does not have is not
+/// added. `None` when nothing changes.
+pub fn keep_opencode_values_left_in_place(
+    raw: &[u8],
+    current: Option<&ManagedState>,
+    left_in_place: &BTreeSet<String>,
+) -> Option<Vec<u8>> {
+    if left_in_place.is_empty() {
+        return None;
+    }
+    let mut state: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let mut changed = false;
+    for entry in state.get_mut("artifacts")?.as_array_mut()? {
+        let Ok(record) = serde_json::from_value::<ManagedArtifactRecord>(entry.clone()) else {
+            continue;
+        };
+        if !left_in_place.contains(&record.identity) || !is_opencode_record(&record) {
+            continue;
+        }
+        let now = current.and_then(|state| {
+            state
+                .artifacts
+                .iter()
+                .find(|now| now.identity == record.identity)
+        });
+        let values = now.and_then(EarlierValues::of);
+        if values == EarlierValues::of(&record) {
+            continue;
+        }
+        match values {
+            Some(values) => put_earlier_values(entry, &values)?,
+            None => {
+                let object = entry.as_object_mut()?;
+                for key in ["owned_values", "replaced", "origin_unknown"] {
+                    object.remove(key);
+                }
+            }
+        }
+        changed = true;
+    }
+    if !changed {
+        return None;
+    }
+    serde_json::to_vec_pretty(&state).ok()
+}
+
 /// The state `raw` an undo puts back (after [`keep_ended_ownership`]), with each record of
 /// `opencode.json` and `tui.json` owning only what the file, as the undo left it, holds with the
 /// owned digest (see [`end_changed_paths`]): a path the undo took out is not the app's, and its
