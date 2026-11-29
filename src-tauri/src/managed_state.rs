@@ -1235,6 +1235,13 @@ pub(crate) fn assert_earlier_values_invariant(workspace_root: &Path, home: &Path
             Err(_) => continue,
         };
         let owned = record.owned_values.clone().unwrap_or_default();
+        for (path, digest) in &owned {
+            assert_eq!(
+                file.values.get(path),
+                Some(digest),
+                "{identity}: {path} is owned with a digest the file does not hold"
+            );
+        }
         for path in record.replaced.keys() {
             assert!(
                 owned.contains_key(path) || !file.values.contains_key(path),
@@ -1884,6 +1891,83 @@ mod tests {
             ["permission".to_string(), "share".to_string()].into()
         );
         assert!(second.replaced.is_empty(), "{:?}", second.replaced);
+    }
+
+    #[test]
+    fn a_later_value_of_the_users_the_app_writes_over_replaces_the_earlier_entry() {
+        use serde_json::json;
+        // The app wrote over `mine/one` and took its value out again (the entry stays); the user
+        // then wrote `mine/two` there, and the app writes over that.
+        let mut previous = after_write(
+            None,
+            &config_paths(json!({"agent": {"inspector": {"model": "mine/one"}}})),
+            &config_paths(json!({"agent": {"inspector": {"model": "strong/one"}}})),
+            "1",
+        );
+        end_changed_paths(
+            &mut previous,
+            &config_paths(json!({"agent": {"inspector": {}}})),
+        );
+        assert_eq!(
+            previous.replaced["agent.inspector.model"],
+            earlier(json!("mine/one"), "1")
+        );
+        let written = after_write(
+            Some(previous),
+            &config_paths(json!({"agent": {"inspector": {"model": "mine/two"}}})),
+            &config_paths(json!({"agent": {"inspector": {"model": "strong/two"}}})),
+            "2",
+        );
+        assert_eq!(
+            written.replaced["agent.inspector.model"],
+            earlier(json!("mine/two"), "2")
+        );
+    }
+
+    #[test]
+    fn the_undo_of_a_write_never_puts_back_a_model_it_did_not_take_out() {
+        let base = temp_dir("put-back");
+        let backups = base.join("backups");
+        fs::create_dir_all(backups.join("artifacts")).unwrap();
+        crate::safe_filesystem::create_private_leaf_directory(&backups).ok();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for dir in [&backups, &backups.join("artifacts")] {
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        let _guard = crate::test_env::guard::lock();
+        let _restore = crate::test_env::guard::EnvRestore::capture();
+        let home = base.join("home");
+        crate::test_env::set_test_user_dirs(&home);
+        let artifact = ArtifactId::OpenCodeConfig;
+        let dest = artifact.resolve_dest(&home, &base).unwrap();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, r#"{"share":"auto"}"#).unwrap();
+        let backup = backups.join("artifacts/opencode-config");
+        fs::write(
+            &backup,
+            r#"{"share":"auto","model":"a/b","small_model":"c/d","lsp":true,"agent":{"inspector":{"model":"e/f"}}}"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&backup, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let put_back = opencode_put_back_by_undo(
+            &artifact,
+            Some("artifacts/opencode-config"),
+            &backups,
+            &base,
+            &home,
+        );
+        assert_eq!(
+            put_back,
+            ["agent", "agent.inspector", "agent.inspector.model", "lsp"]
+        );
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]

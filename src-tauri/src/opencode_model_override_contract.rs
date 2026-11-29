@@ -1114,6 +1114,7 @@ pub(crate) mod replaced_values {
             let result = apply_setup(surfaces, false, plan.plan_fingerprint, plan.preview_token)
                 .expect("apply");
             assert!(result.success, "apply: {}", result.message);
+            self.assert_invariant();
             result
         }
 
@@ -1362,9 +1363,29 @@ pub(crate) mod replaced_values {
         env.assert_invariant();
     }
 
+    /// The backup of `opencode.json` transaction `id` names in its manifest.
+    fn backup_named_by_manifest(id: &str) -> PathBuf {
+        let folder = crate::commands::backups::backup_root()
+            .unwrap()
+            .join("setup")
+            .join(id);
+        let manifest: Value =
+            serde_json::from_str(&fs::read_to_string(folder.join("manifest.json")).unwrap())
+                .unwrap();
+        let artifact = serde_json::to_value(ArtifactId::OpenCodeConfig).unwrap();
+        let rel = manifest["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["artifact"] == artifact)
+            .and_then(|op| op["backup_rel"].as_str())
+            .expect("backup_rel of opencode.json");
+        folder.join(rel)
+    }
+
     #[test]
     fn every_replaced_entry_resolves_to_its_earlier_value() {
-        let env = Env::new("resolve");
+        let mut env = Env::new("resolve");
         let mut users = users_config();
         users["agent"] = json!({"inspector": {"model": "mine/pin"}});
         env.write_config(&users);
@@ -1375,12 +1396,18 @@ pub(crate) mod replaced_values {
             None,
         )
         .expect("override");
+        let first = env.apply();
+        // A later write carries the entries forward; the first backup still holds the values.
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
         env.apply();
         let record = env.record();
         assert!(record.replaced.contains_key("agent.inspector.model"));
         for (path, entry) in &record.replaced {
+            assert_eq!(entry.transaction, first.transaction_id, "{path}");
             let backup: Value = serde_json::from_str(
-                &fs::read_to_string(env.backup(&entry.transaction)).expect("backup"),
+                &fs::read_to_string(backup_named_by_manifest(&entry.transaction)).expect("backup"),
             )
             .unwrap();
             let earlier = at(&backup, path).unwrap_or_else(|| panic!("{path} in the backup"));
@@ -1600,13 +1627,34 @@ pub(crate) mod replaced_values {
         env.apply();
         env.make_records_older();
         let older = env.record_text(&ArtifactId::OpenCodeConfig);
-        // A NoChange plan of the file, beside a write of the sidecar.
+        let older_tui = env.record_text(&ArtifactId::OpenCodeTui);
+        // A NoChange plan of both files, beside a write of the sidecar.
         env.remove_playwright_sidecar();
+        let planned = crate::setup_transaction::plan_artifacts_for_surfaces(
+            &[crate::setup_lifecycle::SetupSurfaceId::OpenCodeConfig],
+            &env.ws,
+            &env.home,
+        )
+        .unwrap();
+        for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
+            let kind = planned
+                .iter()
+                .find(|p| p.artifact == artifact)
+                .unwrap()
+                .kind;
+            assert_eq!(
+                kind,
+                crate::setup_lifecycle::OperationKind::NoChange,
+                "{artifact:?}"
+            );
+        }
         env.apply();
         assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), older);
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeTui), older_tui);
         // An apply of another surface.
         env.apply_surfaces(&["open_code_rules"]);
         assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), older);
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeTui), older_tui);
         assert!(env.record().owned_values.is_none());
     }
 
@@ -1634,11 +1682,21 @@ pub(crate) mod replaced_values {
         env.write_config(&json!({}));
         env.apply();
         let recorded = env.record_text(&ArtifactId::OpenCodeConfig);
-        let text = "{\n  // DUMMY-COMMENT-a1b2\n  \"share\": \"DUMMY-SHARE-e5f6\"\n}\n";
-        fs::write(env.config(), text).unwrap();
-        env.apply_surfaces(&["open_code_rules"]);
-        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), recorded);
-        assert_eq!(fs::read_to_string(env.config()).unwrap(), text);
+        for text in [
+            "{\n  // DUMMY-COMMENT-a1b2\n  \"share\": \"DUMMY-SHARE-e5f6\"\n}\n",
+            "[\"DUMMY-ARRAY-c3d4\"]\n",
+        ] {
+            fs::write(env.config(), text).unwrap();
+            // The rules file is created again, so the apply writes the record.
+            let _ = fs::remove_file(env.home.join(".config/opencode/AGENTS.md"));
+            env.apply_surfaces(&["open_code_rules"]);
+            assert_eq!(
+                env.record_text(&ArtifactId::OpenCodeConfig),
+                recorded,
+                "{text}"
+            );
+            assert_eq!(fs::read_to_string(env.config()).unwrap(), text);
+        }
         assert!(!env.state_text().contains("DUMMY"));
     }
 
@@ -2071,5 +2129,221 @@ pub(crate) mod replaced_values {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_pin_the_user_edits_after_the_reset_is_not_claimed_by_the_next_write() {
+        let env = Env::new("edited-after-reset");
+        env.write_config(&json!({}));
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            Some("cheap/fast".into()),
+            None,
+        )
+        .expect("override");
+        env.apply();
+        assert!(env.owned().contains(&"agent.inspector.model".to_string()));
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        let mut edited = env.read_config();
+        edited["agent"]["inspector"]["model"] = json!("mine/DUMMY-HAND-5e6f");
+        env.write_config(&edited);
+        env.apply();
+        let installed = env.read_config();
+        assert_eq!(
+            installed["agent"]["inspector"]["model"],
+            "mine/DUMMY-HAND-5e6f"
+        );
+        assert!(installed["agent"].get("sentinel").is_none(), "{installed}");
+        let record = env.record();
+        assert!(!record
+            .owned_values
+            .unwrap()
+            .contains_key("agent.inspector.model"));
+        assert!(!record.replaced.contains_key("agent.inspector.model"));
+    }
+
+    #[test]
+    fn an_absent_path_written_again_keeps_its_earlier_value() {
+        let env = Env::new("written-again");
+        env.write_config(&json!({"agent": {"inspector": {"model": "mine/DUMMY-PIN-1a2b"}}}));
+        // The main models follow the bundled default, so only the role model changes.
+        let critic = |model: &str| {
+            crate::commands::update_opencode_model_selection(
+                String::new(),
+                String::new(),
+                None,
+                Some(model.into()),
+            )
+            .expect("override")
+        };
+        critic("strong/one");
+        let first = env.apply();
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        env.apply();
+        assert!(at(&env.read_config(), "agent.inspector.model").is_none());
+        critic("strong/two");
+        env.apply();
+        let record = env.record();
+        assert_eq!(
+            record.owned_values.unwrap()["agent.inspector.model"],
+            digest(&json!("strong/two"))
+        );
+        let entry = &record.replaced["agent.inspector.model"];
+        assert_eq!(entry.transaction, first.transaction_id);
+        assert_eq!(entry.digest, digest(&json!("mine/DUMMY-PIN-1a2b")));
+    }
+
+    #[test]
+    fn a_value_of_unknown_origin_the_user_changes_is_theirs() {
+        let mut env = Env::new("unknown-changed");
+        env.write_config(&json!({}));
+        env.apply();
+        env.make_records_older();
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
+        env.apply();
+        assert!(env.record().origin_unknown.contains("share"));
+        let mut edited = env.read_config();
+        edited["share"] = json!("manual");
+        env.write_config(&edited);
+        env.apply_surfaces(&["open_code_rules"]);
+        let record = env.record();
+        assert!(!record.owned_values.unwrap().contains_key("share"));
+        assert!(!record.origin_unknown.contains("share"));
+    }
+
+    #[test]
+    fn the_undo_of_another_apply_keeps_the_earlier_value_of_an_absent_path() {
+        let env = Env::new("undo-absent");
+        env.write_config(&json!({"agent": {"inspector": {"model": "mine/DUMMY-PIN-3c4d"}}}));
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            None,
+            Some("strong/one".into()),
+        )
+        .expect("override");
+        let set = env.apply();
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        env.apply();
+        let other = env.apply_surfaces(&["open_code_rules"]);
+        undo(&env, &other);
+        let record = env.record();
+        assert_eq!(
+            record.replaced["agent.inspector.model"].transaction,
+            set.transaction_id
+        );
+        assert!(!record
+            .owned_values
+            .unwrap()
+            .contains_key("agent.inspector.model"));
+    }
+
+    #[test]
+    fn the_undo_of_another_apply_keeps_a_mark_of_unknown_origin() {
+        let mut env = Env::new("undo-unknown");
+        env.write_config(&json!({}));
+        env.apply();
+        env.make_records_older();
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
+        env.apply();
+        // The user changes another owned path; the next apply ends it, its undo keeps that end.
+        let mut edited = env.read_config();
+        edited["snapshot"] = json!(false);
+        env.write_config(&edited);
+        let other = env.apply_surfaces(&["open_code_rules"]);
+        assert!(!env.owned().contains(&"snapshot".to_string()));
+        undo(&env, &other);
+        let record = env.record();
+        assert!(record.origin_unknown.contains("share"));
+        assert!(record.origin_unknown.contains("permission"));
+        assert!(!record.origin_unknown.contains("snapshot"));
+        assert!(!record.owned_values.unwrap().contains_key("snapshot"));
+    }
+
+    #[test]
+    fn the_undo_of_the_first_write_over_a_users_file_leaves_no_record_of_it() {
+        let env = Env::new("undo-first");
+        // Another surface first, so there is a state to put back.
+        env.apply_surfaces(&["open_code_rules"]);
+        env.write_config(&users_config());
+        let before = fs::read(env.config()).unwrap();
+        let first = env.apply();
+        assert!(!env.record().replaced.is_empty());
+        undo(&env, &first);
+        assert!(env.record_of(&ArtifactId::OpenCodeConfig).is_none());
+        assert_eq!(fs::read(env.config()).unwrap(), before);
+    }
+
+    #[test]
+    fn no_earlier_value_reaches_the_state_the_manifests_or_the_results() {
+        let env = Env::new("secrecy");
+        let mut users = users_config();
+        users["share"] = json!("DUMMY-SHARE-0f1e");
+        users["model"] = json!("mine/DUMMY-MODEL-2d3c");
+        users["small_model"] = json!("mine/DUMMY-SMALL-4b5a");
+        users["agent"] = json!({"inspector": {"model": "mine/DUMMY-PIN-6978"}});
+        env.write_config(&users);
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            None,
+            Some("strong/critic".into()),
+        )
+        .expect("override");
+        let set = env.apply();
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        let cleared = env.apply();
+        let rolled =
+            rollback_setup_transaction(cleared.transaction_id.clone(), false).expect("undo");
+        assert!(rolled.success, "undo: {}", rolled.message);
+        let manifest = |id: &str| {
+            fs::read_to_string(
+                crate::commands::backups::backup_root()
+                    .unwrap()
+                    .join("setup")
+                    .join(id)
+                    .join("manifest.json"),
+            )
+            .unwrap()
+        };
+        let undone = manifest(&cleared.transaction_id);
+        assert!(
+            undone.contains("settings_put_back"),
+            "the undo saved what it put back"
+        );
+        let shown = [
+            env.state_text(),
+            manifest(&set.transaction_id),
+            undone,
+            serde_json::to_string(&set).unwrap(),
+            serde_json::to_string(&cleared).unwrap(),
+            serde_json::to_string(&rolled).unwrap(),
+        ];
+        for text in &shown {
+            assert!(!text.contains("DUMMY"), "an earlier value in {text}");
+        }
+    }
+
+    #[test]
+    fn a_user_value_in_mcp_or_agent_that_is_no_object_is_never_recorded_as_created() {
+        let env = Env::new("not-objects");
+        env.write_config(&json!({"mcp": "DUMMY-MCP-7a8b", "agent": 5}));
+        // The merge writes no object over them, so the written file never validates and the
+        // apply fails; nothing is recorded. (The failed apply leaves the merged file in place:
+        // its rollback finds the file changed since the apply.)
+        let surfaces = vec![SURFACE.to_string()];
+        let plan = preview_setup(surfaces.clone()).expect("preview");
+        let result =
+            apply_setup(surfaces, false, plan.plan_fingerprint, plan.preview_token).expect("apply");
+        assert!(!result.success);
+        let installed = env.read_config();
+        assert_eq!(installed["mcp"], "DUMMY-MCP-7a8b");
+        assert_eq!(installed["agent"], 5);
+        assert!(env.record_of(&ArtifactId::OpenCodeConfig).is_none());
     }
 }

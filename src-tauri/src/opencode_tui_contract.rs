@@ -109,6 +109,7 @@ mod tests {
             let result = apply_setup(surfaces, false, plan.plan_fingerprint, plan.preview_token)
                 .expect("apply");
             assert!(result.success, "apply: {}", result.message);
+            crate::managed_state::assert_earlier_values_invariant(&self.ws, &self.home);
             result
         }
 
@@ -629,5 +630,24 @@ mod tests {
         }
         write_managed_state_atomic(&env.ws, &state).unwrap();
         assert_eq!(with_fields, run());
+    }
+
+    #[test]
+    fn the_undo_of_another_apply_keeps_the_end_of_a_tui_ownership() {
+        let env = Env::new("undo-tui");
+        env.write_tui(&format!("{{{USER_KEYS}, \"theme\": \"dark\"}}"));
+        env.apply();
+        let mut edited = parse(&env.read_tui());
+        edited.insert("mouse".into(), Value::Bool(false));
+        env.write_tui(&serde_json::to_string_pretty(&Value::Object(edited)).unwrap());
+        let other = env.apply_surfaces(&["open_code_rules"]);
+        let rolled = rollback_setup_transaction(other.transaction_id, false).expect("undo");
+        assert!(rolled.success, "undo: {}", rolled.message);
+        let record = full_record(&env);
+        let owned = record.owned_values.unwrap();
+        assert!(!owned.contains_key("mouse"));
+        assert!(owned.contains_key("theme"));
+        assert!(record.replaced.contains_key("theme"));
+        crate::managed_state::assert_earlier_values_invariant(&env.ws, &env.home);
     }
 }
