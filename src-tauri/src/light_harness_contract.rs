@@ -2699,6 +2699,7 @@ mod tests {
                     &crate::setup_roots::bundled_root().unwrap(),
                     &env.ws,
                     &env.home,
+                    None,
                     &[],
                     &planned,
                 )

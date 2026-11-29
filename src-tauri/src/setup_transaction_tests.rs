@@ -978,6 +978,7 @@ fn refreshed_record_turns_the_next_source_change_into_update_not_conflict() {
         &bundled,
         &ws,
         &home,
+        None,
         &[],
         &[],
     )

@@ -1915,6 +1915,10 @@ fn run_planned_artifacts(
         &roots.sources,
         &roots.runtime_root,
         &roots.home,
+        Some(crate::managed_state::Transaction {
+            id: &transaction_id,
+            backup_dir: &backup_dir,
+        }),
         &manifest.operations,
         selected,
     ) {

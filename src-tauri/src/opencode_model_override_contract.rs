@@ -1022,3 +1022,447 @@ fn pins_from_a_record_without_role_models_stay_after_a_reset_and_are_no_conflict
         assert_config_synced();
     });
 }
+
+/// What the ownership record of `opencode.json` says the app added and replaced, through real
+/// previews and applies against a temp HOME. The values are dummies; none may reach the record.
+mod replaced_values {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use serde_json::{json, Value};
+
+    use crate::artifact_registry::ArtifactId;
+    use crate::commands::setup::{apply_setup, preview_setup, SetupResult};
+    use crate::managed_state::{artifact_identity, read_managed_state, ManagedArtifactRecord};
+    use crate::test_env::guard;
+
+    const SURFACE: &str = "open_code_config";
+
+    pub(super) struct Env {
+        pub(super) base: PathBuf,
+        pub(super) home: PathBuf,
+        pub(super) ws: PathBuf,
+        // Drop order matters: the bundle override and the environment go before the lock.
+        bundle: Option<crate::setup_roots::test_bundle::Guard>,
+        _restore: guard::EnvRestore,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Env {
+        pub(super) fn new(label: &str) -> Self {
+            let lock = guard::lock();
+            let restore = guard::EnvRestore::capture();
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let base = std::env::temp_dir().join(format!("aw-replaced-{label}-{nanos}"));
+            fs::create_dir_all(base.join("home")).expect("home");
+            fs::create_dir_all(base.join("workspace")).expect("workspace");
+            crate::test_env::set_test_user_dirs(&base.join("home"));
+            let ws = base.join("workspace").canonicalize().expect("workspace");
+            unsafe {
+                std::env::set_var("RIGGVERK_WORKSPACE_PATH", &ws);
+                std::env::set_var("RIGGVERK_BACKUP_DIR", base.join("backups"));
+                std::env::remove_var("CODEX_HOME");
+                std::env::remove_var("PLAYWRIGHT_MCP_CONFIG_PATH");
+                std::env::remove_var("PLAYWRIGHT_BROWSERS_PATH");
+                std::env::remove_var("PLAYWRIGHT_MCP_VERSION");
+            }
+            let home = crate::agent_targets::home_dir().expect("resolved home");
+            Self {
+                base,
+                home,
+                ws,
+                bundle: None,
+                _restore: restore,
+                _lock: lock,
+            }
+        }
+
+        pub(super) fn config(&self) -> PathBuf {
+            self.home.join(".config/opencode/opencode.json")
+        }
+
+        pub(super) fn write_config(&self, config: &Value) {
+            fs::create_dir_all(self.config().parent().unwrap()).unwrap();
+            fs::write(self.config(), serde_json::to_string_pretty(config).unwrap()).unwrap();
+        }
+
+        pub(super) fn read_config(&self) -> Value {
+            serde_json::from_str(&fs::read_to_string(self.config()).expect("opencode.json"))
+                .expect("strict JSON")
+        }
+
+        pub(super) fn apply(&self) -> SetupResult {
+            self.apply_surfaces(&[SURFACE])
+        }
+
+        pub(super) fn apply_surfaces(&self, surfaces: &[&str]) -> SetupResult {
+            let surfaces: Vec<String> = surfaces.iter().map(|s| s.to_string()).collect();
+            let plan = preview_setup(surfaces.clone()).expect("preview");
+            assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+            let result = apply_setup(surfaces, false, plan.plan_fingerprint, plan.preview_token)
+                .expect("apply");
+            assert!(result.success, "apply: {}", result.message);
+            result
+        }
+
+        pub(super) fn record_of(&self, artifact: &ArtifactId) -> Option<ManagedArtifactRecord> {
+            let identity = artifact_identity(artifact);
+            read_managed_state(&self.ws)?
+                .artifacts
+                .into_iter()
+                .find(|record| record.identity == identity)
+        }
+
+        pub(super) fn record(&self) -> ManagedArtifactRecord {
+            self.record_of(&ArtifactId::OpenCodeConfig)
+                .expect("opencode.json record")
+        }
+
+        pub(super) fn owned(&self) -> Vec<String> {
+            self.record()
+                .owned_values
+                .unwrap_or_default()
+                .into_keys()
+                .collect()
+        }
+
+        /// The managed-state file as it is on disk.
+        pub(super) fn state_text(&self) -> String {
+            fs::read_to_string(crate::managed_state::managed_state_path(&self.ws))
+                .expect("managed state")
+        }
+
+        /// The backup of `opencode.json` that transaction `id` made before it wrote.
+        pub(super) fn backup(&self, id: &str) -> PathBuf {
+            crate::commands::backups::backup_root()
+                .expect("backup root")
+                .join("setup")
+                .join(id)
+                .join("artifacts/opencode-config")
+        }
+
+        /// Ships a copy of the bundle whose `templates/opencode.json` `edit` changed, from now on.
+        pub(super) fn ship_template(
+            &mut self,
+            edit: impl FnOnce(&mut serde_json::Map<String, Value>),
+        ) {
+            self.bundle = None;
+            let bundle = self.base.join("bundle");
+            let real = crate::setup_roots::bundled_root().expect("bundle");
+            if !bundle.is_dir() {
+                copy_tree(&real, &bundle);
+            }
+            let path = bundle.join("templates/opencode.json");
+            let mut template: Value =
+                serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            edit(template.as_object_mut().unwrap());
+            fs::write(
+                &path,
+                serde_json::to_string_pretty(&template).unwrap() + "\n",
+            )
+            .unwrap();
+            self.bundle = Some(crate::setup_roots::test_bundle::set(bundle));
+        }
+
+        pub(super) fn assert_invariant(&self) {
+            crate::managed_state::assert_earlier_values_invariant(&self.ws, &self.home);
+        }
+    }
+
+    impl Drop for Env {
+        fn drop(&mut self) {
+            self.bundle = None;
+            let _ = fs::remove_dir_all(&self.base);
+        }
+    }
+
+    pub(super) fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).expect("create dir");
+        for entry in fs::read_dir(from).expect("read dir") {
+            let entry = entry.expect("entry");
+            let target = to.join(entry.file_name());
+            if entry.file_type().expect("file type").is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).expect("copy file");
+            }
+        }
+    }
+
+    pub(super) fn digest(value: &Value) -> String {
+        crate::claude_settings::value_digest(value)
+    }
+
+    /// The value at a managed path (`agent.plan.permission`) of `config`.
+    pub(super) fn at<'a>(config: &'a Value, path: &str) -> Option<&'a Value> {
+        let mut parts = path.splitn(2, '.');
+        let head = config.get(parts.next()?)?;
+        match parts.next() {
+            None => Some(head),
+            Some(rest) if path.starts_with("agent.") => {
+                let (name, field) = rest
+                    .split_once('.')
+                    .map_or((rest, None), |(n, f)| (n, Some(f)));
+                let entry = head.get(name)?;
+                match field {
+                    None => Some(entry),
+                    Some(field) => entry.get(field),
+                }
+            }
+            Some(rest) => head.get(rest),
+        }
+    }
+
+    /// A user's file with their own `share`, `permission` and Playwright entry, each holding a
+    /// distinctive dummy string.
+    fn users_config() -> Value {
+        json!({
+            "share": "manual",
+            "permission": {"bash": {"*": "allow", "rm DUMMY-RULE-7f3a": "deny"}},
+            "mcp": {
+                "playwright": {
+                    "type": "local",
+                    "command": ["npx", "DUMMY-COMMAND-91c2"],
+                    "environment": {"API_TOKEN": "DUMMY-SECRET-4b8e"},
+                },
+                "theirs": {"type": "remote", "url": "https://example.invalid/DUMMY-URL-2d6f"},
+            },
+            "provider": {"mine": {"options": {"apiKey": "DUMMY-KEY-c0d5"}}},
+        })
+    }
+
+    const DUMMIES: [&str; 5] = [
+        "DUMMY-RULE-7f3a",
+        "DUMMY-COMMAND-91c2",
+        "DUMMY-SECRET-4b8e",
+        "DUMMY-URL-2d6f",
+        "DUMMY-KEY-c0d5",
+    ];
+
+    #[test]
+    fn a_fresh_install_owns_every_path_it_writes_and_the_objects_it_creates() {
+        let env = Env::new("fresh");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        env.apply();
+        let installed = env.read_config();
+        let record = env.record();
+        let owned = record.owned_values.clone().expect("owned values");
+        for path in [
+            "$schema",
+            "share",
+            "autoupdate",
+            "snapshot",
+            "default_agent",
+            "lsp",
+            "compaction",
+            "watcher",
+            "permission",
+            "mcp.playwright",
+            "agent.plan.permission",
+            "agent.explore.permission",
+        ] {
+            let value = at(&installed, path).unwrap_or_else(|| panic!("{path} written"));
+            assert_eq!(owned.get(path), Some(&digest(value)), "{path}");
+        }
+        for object in ["mcp", "agent", "agent.plan", "agent.explore"] {
+            assert!(owned.contains_key(object), "{object} created");
+        }
+        assert!(!owned.contains_key("provider"));
+        assert!(record.replaced.is_empty(), "{:?}", record.replaced);
+        assert!(record.origin_unknown.is_empty());
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn a_fresh_install_over_the_users_values_points_to_them_and_never_holds_them() {
+        let env = Env::new("users");
+        env.write_config(&users_config());
+        let before = fs::read(env.config()).unwrap();
+        let result = env.apply();
+        let record = env.record();
+        let replaced: Vec<&str> = record.replaced.keys().map(String::as_str).collect();
+        assert_eq!(replaced, ["mcp.playwright", "permission", "share"]);
+        for (path, entry) in &record.replaced {
+            assert_eq!(entry.transaction, result.transaction_id, "{path}");
+            assert_eq!(
+                entry.digest,
+                digest(at(&users_config(), path).unwrap()),
+                "{path}"
+            );
+            assert!(record.owned_values.as_ref().unwrap().contains_key(path));
+        }
+        // The objects were the user's: not created, so not owned.
+        assert!(!env.owned().contains(&"mcp".to_string()));
+        // The backup the entries name holds the file as it was.
+        assert_eq!(
+            fs::read(env.backup(&result.transaction_id)).unwrap(),
+            before
+        );
+        let state = env.state_text();
+        for dummy in DUMMIES {
+            assert!(!state.contains(dummy), "{dummy} in the record");
+        }
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn every_replaced_entry_resolves_to_its_earlier_value() {
+        let env = Env::new("resolve");
+        let mut users = users_config();
+        users["agent"] = json!({"inspector": {"model": "mine/pin"}});
+        env.write_config(&users);
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            Some("cheap/fast".into()),
+            None,
+        )
+        .expect("override");
+        env.apply();
+        let record = env.record();
+        assert!(record.replaced.contains_key("agent.inspector.model"));
+        for (path, entry) in &record.replaced {
+            let backup: Value = serde_json::from_str(
+                &fs::read_to_string(env.backup(&entry.transaction)).expect("backup"),
+            )
+            .unwrap();
+            let earlier = at(&backup, path).unwrap_or_else(|| panic!("{path} in the backup"));
+            assert_eq!(digest(earlier), entry.digest, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_value_equal_to_the_apps_is_never_owned() {
+        let env = Env::new("equal");
+        let template: Value = serde_json::from_str(
+            &fs::read_to_string(
+                crate::setup_roots::bundled_root()
+                    .unwrap()
+                    .join("templates/opencode.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        env.write_config(&json!({
+            "snapshot": template["snapshot"].clone(),
+            "watcher": template["watcher"].clone(),
+        }));
+        env.apply();
+        let owned = env.owned();
+        assert!(!owned.contains(&"snapshot".to_string()), "{owned:?}");
+        assert!(!owned.contains(&"watcher".to_string()), "{owned:?}");
+        assert!(owned.contains(&"share".to_string()));
+        assert!(env.record().replaced.is_empty());
+    }
+
+    #[test]
+    fn a_template_change_keeps_the_first_earlier_value_and_follows_the_new_one() {
+        let mut env = Env::new("template");
+        env.write_config(&users_config());
+        env.apply();
+        let first = env.record();
+
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+            template.insert("compaction".into(), json!({"auto": false}));
+        });
+        env.apply();
+        let second = env.record();
+        assert_eq!(second.replaced, first.replaced);
+        let owned = second.owned_values.unwrap();
+        assert_eq!(owned["share"], digest(&json!("auto")));
+        assert_eq!(owned["compaction"], digest(&json!({"auto": false})));
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn a_role_model_taken_out_after_the_override_keeps_its_earlier_value() {
+        let env = Env::new("override");
+        env.write_config(&json!({
+            "model": "mine/main",
+            "agent": {"inspector": {"model": "mine/pin"}},
+        }));
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            None,
+            Some("strong/critic".into()),
+        )
+        .expect("override");
+        let set = env.apply();
+        let record = env.record();
+        for path in ["model", "agent.inspector.model"] {
+            assert_eq!(
+                record.replaced[path].transaction, set.transaction_id,
+                "{path}"
+            );
+        }
+        env.assert_invariant();
+
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        env.apply();
+        let installed = env.read_config();
+        // The merge takes the critic model out and puts nothing back.
+        assert!(
+            at(&installed, "agent.inspector.model").is_none(),
+            "{installed}"
+        );
+        let record = env.record();
+        let owned = record.owned_values.clone().unwrap();
+        assert!(!owned.contains_key("agent.inspector.model"));
+        assert_eq!(
+            record.replaced["agent.inspector.model"].transaction,
+            set.transaction_id
+        );
+        // `model` is never taken out by the merge: the override's value stays, and so does its
+        // ownership.
+        assert_eq!(installed["model"], "main/large");
+        assert_eq!(owned["model"], digest(&json!("main/large")));
+        assert_eq!(record.replaced["model"].digest, digest(&json!("mine/main")));
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn a_value_the_user_changes_is_no_longer_owned_and_loses_its_earlier_value() {
+        let env = Env::new("user-change");
+        env.write_config(&users_config());
+        env.apply();
+        let first = env.record();
+        let mut edited = env.read_config();
+        edited["share"] = json!("auto");
+        env.write_config(&edited);
+        // The file is now a conflict; an apply of another surface writes the record.
+        env.apply_surfaces(&["open_code_rules"]);
+        let record = env.record();
+        let owned = record.owned_values.clone().unwrap();
+        assert!(!owned.contains_key("share"));
+        assert!(!record.replaced.contains_key("share"));
+        let mut expected_owned = first.owned_values.clone().unwrap();
+        expected_owned.remove("share");
+        assert_eq!(owned, expected_owned);
+        let mut expected_replaced = first.replaced.clone();
+        expected_replaced.remove("share");
+        assert_eq!(record.replaced, expected_replaced);
+        assert_eq!(record.hash, first.hash, "the record hash stays");
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn an_apply_that_writes_nothing_owns_nothing_new() {
+        let env = Env::new("no-change");
+        env.write_config(&users_config());
+        env.apply();
+        let before = env.state_text();
+        env.apply_surfaces(&["open_code_rules"]);
+        assert_eq!(env.record(), {
+            let mut state: crate::managed_state::ManagedState =
+                serde_json::from_str(&before).unwrap();
+            let identity = artifact_identity(&ArtifactId::OpenCodeConfig);
+            state.artifacts.retain(|record| record.identity == identity);
+            state.artifacts.remove(0)
+        });
+    }
+}
