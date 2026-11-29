@@ -1680,9 +1680,9 @@ fn a_config_the_app_does_not_edit_never_fails_a_preview_or_its_fingerprint() {
         ),
     ] {
         let env = TempSetupEnv::new("unedited-config");
-        // A moved Claude config folder is a conflict of its own; the file's text must be the reason.
-        let claude_config_dir = std::env::var_os("CLAUDE_CONFIG_DIR");
-        unsafe { std::env::remove_var("CLAUDE_CONFIG_DIR") };
+        // A moved Claude config folder is a conflict of its own. Tests never see one unless they
+        // set it (`claude_settings::test_override`), so the file's text is the reason here.
+        assert!(!crate::claude_settings::config_dir_override());
         let planned = env.plan(&[surface]);
         // The file the surface merges into; `tui.json` beside a missing `opencode.json`.
         let artifact = if surface == SetupSurfaceId::OpenCodeConfig {
@@ -1716,9 +1716,6 @@ fn a_config_the_app_does_not_edit_never_fails_a_preview_or_its_fingerprint() {
             "{surface:?}: skills are pending"
         );
         assert_eq!(fs::read_to_string(&dest).unwrap(), text, "{surface:?}");
-        if let Some(value) = claude_config_dir {
-            unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", value) };
-        }
     }
 }
 

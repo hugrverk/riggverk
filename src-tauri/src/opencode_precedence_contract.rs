@@ -251,14 +251,27 @@ fn an_edit_of_the_commented_config_after_the_preview_makes_the_install_stale() {
 
 #[cfg(unix)]
 #[test]
+/// A file the planner cannot open at all: the fingerprint takes the marker without a digest of
+/// the bytes, the review names the file as left without a reason, and nothing writes it.
 fn an_opencode_json_that_cannot_be_read_beside_files_to_create_still_previews() {
     use std::os::unix::fs::PermissionsExt;
     let env = Isolated::new("mixed-unreadable");
     env.write_config(COMMENTED);
     fs::set_permissions(env.config(), fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(env.config()).is_ok() {
+        // A process that reads it anyway (root) cannot show this case.
+        fs::set_permissions(env.config(), fs::Permissions::from_mode(0o600)).unwrap();
+        return;
+    }
     let plan = crate::commands::preview_setup(vec!["open_code_config".into()]);
     fs::set_permissions(env.config(), fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(plan.expect("preview").plan_fingerprint.is_some());
+    let plan = plan.expect("preview");
+    assert!(plan.plan_fingerprint.is_some());
+    assert_eq!(
+        review_lines(&plan).last().map(String::as_str),
+        Some(LEFT_WITHOUT_REASON)
+    );
+    assert_eq!(fs::read_to_string(env.config()).unwrap(), COMMENTED);
 }
 
 #[test]
