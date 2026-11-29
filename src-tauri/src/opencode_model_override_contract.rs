@@ -1098,6 +1098,13 @@ pub(crate) mod replaced_values {
             fs::write(self.config(), serde_json::to_string_pretty(config).unwrap()).unwrap();
         }
 
+        /// The installed `opencode.json` after `edit`.
+        pub(super) fn read_config_with(&self, edit: impl FnOnce(&mut Value)) -> Value {
+            let mut config = self.read_config();
+            edit(&mut config);
+            config
+        }
+
         pub(super) fn read_config(&self) -> Value {
             serde_json::from_str(&fs::read_to_string(self.config()).expect("opencode.json"))
                 .expect("strict JSON")
@@ -2370,6 +2377,10 @@ pub(crate) mod replaced_values {
         BeforeStateWrite,
         /// Right after the write of `artifact`, before its applied status was saved.
         FileWriteInFlight,
+    }
+
+    pub(super) fn manifest_path_of(id: &str) -> PathBuf {
+        manifest_path(id)
     }
 
     fn manifest_path(id: &str) -> PathBuf {
@@ -4207,5 +4218,147 @@ mod removal {
         let detail = status_detail(&env);
         assert_eq!(lookups(), start);
         assert!(!detail.contains("comments"), "{detail}");
+    }
+
+    #[test]
+    fn no_value_of_the_file_or_a_backup_reaches_a_plan_a_status_a_manifest_the_state_or_an_error() {
+        let env = Env::new("off-secrecy");
+        let users = users_config();
+        env.write_config(&users);
+        env.apply();
+        set_target(false);
+        let mut shown: Vec<String> = Vec::new();
+        let status = || {
+            serde_json::to_string(
+                &crate::installation_status::status_for_surfaces(
+                    &[SetupSurfaceId::OpenCodeConfig],
+                    &env.ws,
+                    &env.home,
+                )
+                .expect("status"),
+            )
+            .unwrap()
+        };
+        let plan = preview();
+        shown.push(serde_json::to_string(&plan).unwrap());
+        shown.extend(review(&plan));
+        shown.push(status());
+
+        // Refused: an edit since the preview, and a write that fails its validation.
+        let mut edited = env.read_config();
+        edited["share"] = json!("DUMMY-EDIT-2b8");
+        env.write_config(&edited);
+        shown.push(
+            apply_setup(
+                vec![SURFACE.to_string()],
+                false,
+                plan.plan_fingerprint,
+                plan.preview_token,
+            )
+            .expect_err("refused"),
+        );
+        env.write_config(&env.read_config_with(|config| config["share"] = json!("disabled")));
+        crate::commands::setup::fail_validation_of(Some(ArtifactId::OpenCodeConfig));
+        let failed = apply_plan(preview());
+        crate::commands::setup::fail_validation_of(None);
+        assert!(!failed.success);
+        shown.push(format!(
+            "{} {:?} {:?}",
+            failed.message, failed.failed, failed.manual_steps
+        ));
+        shown.push(
+            fs::read_to_string(super::replaced_values::manifest_path_of(
+                &failed.transaction_id,
+            ))
+            .unwrap(),
+        );
+
+        let removal = env.apply();
+        shown.push(format!(
+            "{} {:?} {:?}",
+            removal.message, removal.applied, removal.manual_steps
+        ));
+        shown.push(
+            fs::read_to_string(super::replaced_values::manifest_path_of(
+                &removal.transaction_id,
+            ))
+            .unwrap(),
+        );
+        shown.push(env.state_text());
+        shown.push(status());
+        // The user's values are back, so they are in the file again: the point is where else.
+        assert_eq!(
+            env.read_config()["mcp"]["playwright"],
+            users["mcp"]["playwright"]
+        );
+
+        let rolled = crate::commands::setup::rollback_setup_transaction(
+            removal.transaction_id.clone(),
+            false,
+        )
+        .expect("undo");
+        assert!(rolled.success, "{}", rolled.message);
+        shown.push(format!(
+            "{} {:?} {:?}",
+            rolled.message, rolled.rolled_back, rolled.failed
+        ));
+        shown.push(
+            fs::read_to_string(super::replaced_values::manifest_path_of(
+                &removal.transaction_id,
+            ))
+            .unwrap(),
+        );
+        shown.push(env.state_text());
+        shown.push(status());
+        for text in &shown {
+            for dummy in DUMMIES.iter().chain(["DUMMY-EDIT-2b8"].iter()) {
+                assert!(!text.contains(dummy), "{dummy} in {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_the_app_did_not_write_survives_the_removal_and_its_undo() {
+        let env = Env::new("off-users-keys");
+        let users = users_config();
+        env.write_config(&users);
+        env.apply();
+        set_target(false);
+        let removal = env.apply();
+        let rolled = undo(&removal);
+        assert!(rolled.success, "{}", rolled.message);
+        let after = env.read_config();
+        for path in ["provider", "mcp.theirs", "agent.mine"] {
+            let value = |config: &Value| {
+                let parts: Vec<&str> = path.split('.').collect();
+                parts
+                    .iter()
+                    .try_fold(config, |value, part| value.get(*part))
+                    .cloned()
+            };
+            assert_eq!(value(&after), value(&users), "{path}");
+        }
+    }
+
+    #[test]
+    fn an_earlier_value_that_cannot_be_proven_is_left_owned_whatever_the_reason() {
+        for case in ["folder gone", "path missing"] {
+            let env = Env::new("off-record-unproven-2");
+            let id = write_over_users_share(&env);
+            let entry = env.record().replaced["share"].clone();
+            let backup = env.backup(&id);
+            match case {
+                "folder gone" => {
+                    fs::remove_dir_all(backup.parent().unwrap().parent().unwrap()).unwrap()
+                }
+                _ => fs::write(&backup, r#"{"snapshot": true}"#).unwrap(),
+            }
+            set_target(false);
+            env.apply();
+            let record = env.record();
+            assert_eq!(record.replaced["share"], entry, "{case}");
+            assert_eq!(env.read_config()["share"], "disabled", "{case}");
+            assert!(preview().operations.is_empty(), "{case}");
+        }
     }
 }
