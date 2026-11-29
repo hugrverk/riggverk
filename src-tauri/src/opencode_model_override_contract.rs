@@ -4184,6 +4184,10 @@ mod removal {
         status_detail(&env);
         let per_status = lookups() - start;
         assert_eq!(per_status, 2, "a status plans the surface once");
+        // The command also decides whether the surface retires, which plans both files again.
+        let start = lookups();
+        crate::commands::setup::get_installation_status(vec![SURFACE.to_string()]).expect("status");
+        assert_eq!(lookups() - start, 4);
         assert_eq!(listing(&env.base), before, "nothing created");
     }
 
