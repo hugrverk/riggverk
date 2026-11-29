@@ -2824,7 +2824,8 @@ pub fn get_installation_status(
 
 /// The surfaces of `requested` the target gate drops whose status still has a note to give: every
 /// target of the surface is off, its harness is on, and the app's values stay in a file it does not
-/// edit (see `setup_transaction::opencode_noted`). The status names them; a preview or an apply
+/// edit (see `setup_transaction::opencode_noted` and `setup_transaction::mcp_entry_noted`). The
+/// status names them; a preview or an apply
 /// never does.
 fn noted_surfaces(
     requested: &[SetupSurfaceId],
@@ -2842,8 +2843,13 @@ fn noted_surfaces(
                     .is_some_and(|harness| crate::settings::harness_enabled(settings, harness))
         })
         .filter(|surface| {
-            *surface == SetupSurfaceId::OpenCodeConfig
-                && setup_transaction::opencode_noted(ws_root, home)
+            if *surface == SetupSurfaceId::OpenCodeConfig {
+                setup_transaction::opencode_noted(ws_root, home)
+            } else {
+                setup_transaction::mcp_entry_artifact(*surface).is_some_and(|artifact| {
+                    setup_transaction::mcp_entry_noted(&artifact, ws_root, home)
+                })
+            }
         })
         .collect()
 }

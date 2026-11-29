@@ -292,7 +292,7 @@ fn surface_status(
         .find_map(|p| {
             p.mcp
                 .and_then(|state| mcp_detail(state, p.kind, &p.artifact))
-                .or_else(|| mcp_removal_detail(p))
+                .or_else(|| mcp_removal_detail(p, workspace_root, home))
         })
         .unwrap_or(detail);
     let detail = opencode_removal_detail(&own).unwrap_or(detail);
@@ -410,18 +410,30 @@ fn mcp_detail(
     }
 }
 
-/// Status line of an MCP file whose Playwright entry the next update takes out (its target is
-/// off); `None` for every other plan.
-fn mcp_removal_detail(planned: &setup_transaction::PlannedArtifact) -> Option<String> {
-    (planned.kind == OperationKind::Update
-        && planned.rules_rewrite.is_some()
-        && setup_transaction::mcp_entry_paths(&planned.artifact).is_some())
-    .then(|| {
-        format!(
-            "off · Riggverk's {} entry is removed at the next update",
-            setup_transaction::mcp_entry_key(&planned.artifact)
-        )
-    })
+/// Status line of an MCP file while its target is off: the Playwright entry the next update takes
+/// out, or the entry that stays because the app does not edit the file, with why (the file by its
+/// name, a fixed phrase). `None` for every other plan.
+fn mcp_removal_detail(
+    planned: &setup_transaction::PlannedArtifact,
+    workspace_root: &Path,
+    home: &Path,
+) -> Option<String> {
+    setup_transaction::mcp_entry_paths(&planned.artifact)?;
+    let entry = setup_transaction::mcp_entry_key(&planned.artifact);
+    match (planned.kind, planned.mcp) {
+        (OperationKind::Update, _) if planned.rules_rewrite.is_some() => Some(format!(
+            "off · Riggverk's {entry} entry is removed at the next update"
+        )),
+        (OperationKind::NoChange, Some(crate::light_mcp::EntryState::Refused(refusal))) => {
+            let dest = planned.artifact.resolve_dest(home, workspace_root).ok()?;
+            let name = dest.file_name()?.to_string_lossy();
+            Some(format!(
+                "off · Riggverk's {entry} entry stays in {name}: {}",
+                refusal_phrase(refusal)
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// Status line of the OpenCode config while its target is off: the files the next update takes

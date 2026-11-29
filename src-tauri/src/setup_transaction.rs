@@ -2274,13 +2274,33 @@ fn mcp_entry_plan_when_off(
     } else {
         Default::default()
     };
-    Some(mcp_removal_plan(
-        artifact,
-        workspace_root,
-        home,
-        &owned,
-        may_own,
-    ))
+    let plan = mcp_removal_plan(artifact, workspace_root, home, &owned, may_own);
+    // A target that is off never nags: a file the app does not edit keeps the entry, and the status
+    // says why. Cursor's file has no reader's refusal of its own; the strict reader names it.
+    if may_own
+        && matches!(
+            plan.kind,
+            OperationKind::Conflict | OperationKind::Unavailable
+        )
+    {
+        let refusal = match plan.state {
+            Some(crate::light_mcp::EntryState::Refused(refusal)) => Some(refusal),
+            _ if *artifact == ArtifactId::CursorMcp => artifact
+                .resolve_dest(home, workspace_root)
+                .ok()
+                .and_then(|dest| crate::light_mcp::read_object(&dest).err()),
+            _ => None,
+        };
+        if let Some(refusal) = refusal {
+            return Some(McpPlan {
+                state: Some(crate::light_mcp::EntryState::Refused(refusal)),
+                kind: OperationKind::NoChange,
+                previous_state: PreviousState::MergeableConfigFile,
+                settings: None,
+            });
+        }
+    }
+    Some(plan)
 }
 
 /// What a write of the Playwright entry of `artifact` adds, for the review and the ownership
@@ -2303,8 +2323,8 @@ fn mcp_write_leaves(
 
 /// Whether the next Update still has to take the app's Playwright entry out of the MCP file of
 /// `artifact` while its target is off: the record owns the entry and the file still holds it as
-/// the app wrote it, or the record may own one in a file the app does not edit (a conflict, shown
-/// with its reason). Such a surface is planned although its target is off.
+/// the app wrote it. Such a surface is planned although its target is off; one whose file the app
+/// does not edit is not (see [`mcp_entry_noted`]).
 pub(crate) fn mcp_entry_retiring(
     artifact: &ArtifactId,
     workspace_root: &Path,
@@ -2315,10 +2335,21 @@ pub(crate) fn mcp_entry_retiring(
         .map(|state| state.artifacts)
         .unwrap_or_default();
     mcp_entry_plan_when_off(artifact, workspace_root, home, &records).is_some_and(|plan| {
-        plan.kind == OperationKind::Conflict
-            || plan
-                .settings
-                .is_some_and(|(_, leaves)| !leaves.removed.is_empty())
+        plan.settings
+            .is_some_and(|(_, leaves)| !leaves.removed.is_empty())
+    })
+}
+
+/// Whether the status of the MCP surface of `artifact` has a note to give while its target is
+/// off: the app's Playwright entry stays in a file the app does not edit while the record may own
+/// it there. Such a surface is in the status, never in a preview or an apply.
+pub(crate) fn mcp_entry_noted(artifact: &ArtifactId, workspace_root: &Path, home: &Path) -> bool {
+    let records = crate::managed_state::read_managed_state(workspace_root)
+        .map(|state| state.artifacts)
+        .unwrap_or_default();
+    mcp_entry_plan_when_off(artifact, workspace_root, home, &records).is_some_and(|plan| {
+        plan.kind == OperationKind::NoChange
+            && matches!(plan.state, Some(crate::light_mcp::EntryState::Refused(_)))
     })
 }
 

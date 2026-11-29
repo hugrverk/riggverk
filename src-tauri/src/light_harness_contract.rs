@@ -2609,19 +2609,93 @@ mod tests {
                 assert!(plan.merged.contains(&env.artifact()));
                 assert!(plan.edits.iter().all(|op| op.artifact != env.artifact()));
 
-                // With the target off the surface stays in view as a conflict with its reason.
+                // With the target off a file the app does not edit is left with a note in the
+                // status: no conflict, nothing planned, nothing retiring.
                 env.set_mcp_target(false);
-                let preview = preview_setup(vec![env.wire()]).unwrap();
-                assert!(preview.is_blocked && !preview.has_pending_changes);
+                let first = preview_setup(vec![env.wire()]).unwrap();
+                let second = preview_setup(vec![env.wire()]).unwrap();
+                assert!(first.operations.is_empty() && first.conflicts.is_empty());
+                assert!(!first.is_blocked && !first.has_pending_changes);
+                assert_eq!(first.plan_fingerprint, second.plan_fingerprint);
+                assert!(!setup_transaction::mcp_entry_retiring(
+                    &env.artifact(),
+                    &env.ws,
+                    &env.home
+                ));
+                let planned = setup_transaction::plan_artifacts_for_surfaces(
+                    &[env.surface()],
+                    &env.ws,
+                    &env.home,
+                )
+                .unwrap();
+                assert_eq!(planned[0].kind, OperationKind::NoChange);
                 let status = env.status_mcp();
-                assert_eq!(status.state, InstallationState::Conflict);
-                assert!(
-                    status.surfaces[0].detail.contains("has comments"),
-                    "{}",
-                    status.surfaces[0].detail
+                assert_eq!(status.state, InstallationState::Current);
+                let file = env
+                    .dest()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                assert_eq!(
+                    status.surfaces[0].detail,
+                    format!(
+                        "off · Riggverk's playwright entry stays in {file}: the file has comments"
+                    )
+                );
+                let named = crate::commands::setup::get_installation_status(vec![env.wire()])
+                    .expect("status");
+                assert_eq!(
+                    named.surfaces.len(),
+                    1,
+                    "the status names the surface for its note"
                 );
                 assert!(!env.everything_said().contains(SECRET));
                 assert_eq!(String::from_utf8(env.bytes()).unwrap(), text);
+                // Uninstall still lists it as left in place.
+                let plan =
+                    setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+                assert!(plan.merged.contains(&env.artifact()));
+                // Strict JSON again: the next preview takes the entry out.
+                env.put(text.replacen(&format!("// {SECRET}\n"), "", 1));
+                assert!(preview_setup(vec![env.wire()]).unwrap().has_pending_changes);
+            });
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_linked_file_is_left_with_a_note_while_the_target_is_off() {
+            each_mcp("refused-linked", |env| {
+                env.put(env.user_file());
+                assert!(env.apply_mcp().success);
+                let elsewhere = env.base.join("linked-mcp");
+                fs::copy(env.dest(), &elsewhere).unwrap();
+                fs::remove_file(env.dest()).unwrap();
+                std::os::unix::fs::symlink(&elsewhere, env.dest()).unwrap();
+                let before = fs::read(&elsewhere).unwrap();
+                env.set_mcp_target(false);
+                assert!(preview_setup(vec![env.wire()])
+                    .unwrap()
+                    .operations
+                    .is_empty());
+                assert!(!setup_transaction::mcp_entry_retiring(
+                    &env.artifact(),
+                    &env.ws,
+                    &env.home
+                ));
+                let file = env
+                    .dest()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                assert_eq!(
+                    env.status_mcp().surfaces[0].detail,
+                    format!(
+                        "off · Riggverk's playwright entry stays in {file}: the file is a link or not a regular file"
+                    )
+                );
+                assert_eq!(fs::read(&elsewhere).unwrap(), before);
             });
         }
 
@@ -3648,6 +3722,48 @@ mod tests {
                     env.owned(),
                     Some(vec!["mcp_servers.playwright".to_string()])
                 );
+            }
+
+            #[test]
+            fn a_grok_config_the_app_cannot_edit_is_left_with_a_note_while_off() {
+                for linked in [false, true] {
+                    if linked && !cfg!(unix) {
+                        continue;
+                    }
+                    let env = mcp_env("grok-refused", GROK);
+                    env.put(user_toml());
+                    assert!(env.apply_mcp().success);
+                    let (path, reason) = if linked {
+                        let elsewhere = env.base.join("linked-config.toml");
+                        fs::copy(env.dest(), &elsewhere).unwrap();
+                        fs::remove_file(env.dest()).unwrap();
+                        #[cfg(unix)]
+                        std::os::unix::fs::symlink(&elsewhere, env.dest()).unwrap();
+                        (elsewhere, "the file is a link or not a regular file")
+                    } else {
+                        env.put(format!("// not TOML\n{}", text(&env)));
+                        (env.dest(), "the file is not valid TOML")
+                    };
+                    let before = fs::read(&path).unwrap();
+                    env.set_mcp_target(false);
+                    let plan = preview_setup(vec![env.wire()]).unwrap();
+                    assert!(
+                        plan.operations.is_empty() && plan.conflicts.is_empty(),
+                        "{linked}"
+                    );
+                    assert!(!setup_transaction::mcp_entry_retiring(
+                        &env.artifact(),
+                        &env.ws,
+                        &env.home
+                    ));
+                    assert_eq!(
+                        env.status_mcp().surfaces[0].detail,
+                        format!("off · Riggverk's playwright entry stays in config.toml: {reason}"),
+                        "{linked}"
+                    );
+                    assert!(!env.status_mcp().surfaces[0].detail.contains(SECRET));
+                    assert_eq!(fs::read(&path).unwrap(), before, "{linked}");
+                }
             }
 
             #[test]

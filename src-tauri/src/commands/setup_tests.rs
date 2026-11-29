@@ -3798,6 +3798,61 @@ fn a_linked_cursor_mcp_file_is_never_planned_for_a_removal() {
 }
 
 #[test]
+fn a_cursor_mcp_file_the_app_cannot_edit_is_left_with_a_note_while_off() {
+    for linked in [false, true] {
+        if linked && !cfg!(unix) {
+            continue;
+        }
+        let env = TempSetupEnv::new("cursor-mcp-refused");
+        let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+        assert!(apply_cursor_mcp().success);
+        let (file, reason) = if linked {
+            let elsewhere = env.base.join("dotfiles-mcp.json");
+            fs::copy(&path, &elsewhere).unwrap();
+            fs::remove_file(&path).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+            (elsewhere, "the file is a link or not a regular file")
+        } else {
+            let text = fs::read_to_string(&path).unwrap();
+            fs::write(&path, format!("// mine\n{text}")).unwrap();
+            (path.clone(), "the file has comments")
+        };
+        let before = fs::read(&file).unwrap();
+        set_cursor_setup(false);
+        let plan = preview_setup(vec!["cursor_mcp".into()]).unwrap();
+        assert!(
+            plan.operations.is_empty() && plan.conflicts.is_empty(),
+            "{linked}"
+        );
+        assert!(!setup_transaction::mcp_entry_retiring(
+            &ArtifactId::CursorMcp,
+            &env.ws,
+            &env.home
+        ));
+        let status = crate::installation_status::status_for_surfaces(
+            &[SetupSurfaceId::CursorMcp],
+            &env.ws,
+            &env.home,
+        )
+        .unwrap();
+        assert_eq!(
+            status.surfaces[0].detail,
+            format!("off · Riggverk's playwright entry stays in mcp.json: {reason}"),
+            "{linked}"
+        );
+        let named = get_installation_status(vec!["cursor_mcp".into()]).unwrap();
+        assert_eq!(named.surfaces.len(), 1, "{linked}");
+        let plan = setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+        assert!(
+            plan.merged.contains(&ArtifactId::CursorMcp),
+            "left in place"
+        );
+        assert_eq!(fs::read(&file).unwrap(), before, "{linked}");
+    }
+}
+
+#[test]
 fn a_new_cursor_mcp_file_is_reviewed_with_its_entry() {
     let _env = TempSetupEnv::new("cursor-mcp-review-create");
     assert_eq!(
