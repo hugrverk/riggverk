@@ -171,14 +171,15 @@ npm run tauri dev
 
 Use a scratch profile or back up `~/.claude/settings.json` first.
 
-- [ ] Claude page, the `config` cell is off (**Not managed**); its switch turns it on, and the review of a missing file says `+ ~/.claude/settings.json (new file; hides commit and PR attribution)`
+- [ ] Claude page, the `config` cell is off (**Not managed**); its switch turns it on, and the review of a missing file says `+ ~/.claude/settings.json (new file)`, `~ settings.json attribution.commit (added)` and `~ settings.json attribution.pr (added)`
 - [ ] Install writes `attribution.commit` and `attribution.pr` as `""`; a commit made by Claude Code in a scratch repo has no `Co-Authored-By` trailer, and a PR it opens has no "Generated with Claude Code" line
 - [ ] A file with `env`, `hooks` and `permissions` keeps all of them, in order, after Install; the row then reads current ("attribution hidden by Riggverk ...")
 - [ ] `z` after the Install restores the file as it was (or removes it, if the Install created it)
 - [ ] Custom `attribution.commit` text, `"attribution": false`, `includeCoAuthoredBy`, or both keys `""` that Riggverk did not write: the row says "you set attribution yourself" and the file is not changed
 - [ ] A comment, a trailing comma or an unexpected `attribution` type is a conflict with a fixed reason and no file text; nothing is written
 - [ ] With `CLAUDE_CONFIG_DIR` set when the app starts, the row is a conflict ("CLAUDE_CONFIG_DIR is set; Riggverk only edits ~/.claude/settings.json") and nothing is written
-- [ ] Uninstall lists `~/.claude/settings.json` as left in place and does not delete it; Claude health shows nothing from the file
+- [ ] Turning `config` off: the next Update's review says `~ settings.json attribution.commit (removed)` and `~ settings.json attribution.pr (removed)`, and a commit made by Claude Code has its `Co-Authored-By` trailer again
+- [ ] Uninstall lists `~/.claude/settings.json` under the files Riggverk's values are taken out of (not as left in place), takes the two values out and does not delete it; Claude health shows nothing from the file
 
 ## 8. Settings, workspace folder, harness enablement
 
