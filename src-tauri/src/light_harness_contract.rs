@@ -3645,6 +3645,70 @@ mod tests {
                 assert_eq!(text(&env), mine);
                 assert_eq!(env.owned(), Some(vec![]));
             }
+
+            /// The user's config with a commented-out server block above the managed table.
+            fn commented_toml(env: &M) -> String {
+                let block = "# [mcp_servers.old]\n# command = \"old\"\n";
+                let added = text(env);
+                added.replacen(
+                    "\n[mcp_servers.playwright]",
+                    &format!("\n{block}\n[mcp_servers.playwright]"),
+                    1,
+                )
+            }
+
+            #[test]
+            fn a_removal_and_its_undo_keep_a_comment_block_above_the_table_once() {
+                const BLOCK: &str = "# [mcp_servers.old]\n# command = \"old\"\n";
+                for edit_between in [false, true] {
+                    let env = mcp_env("grok-comment-undo", GROK);
+                    env.put(user_toml());
+                    assert!(env.apply_mcp().success);
+                    let commented = commented_toml(&env);
+                    assert_eq!(commented.matches(BLOCK).count(), 1);
+                    env.put(&commented);
+                    env.set_mcp_target(false);
+                    let removal = env.apply_mcp();
+                    assert!(removal.success, "{}", removal.message);
+                    assert_eq!(text(&env).matches(BLOCK).count(), 1, "{}", text(&env));
+                    assert_eq!(entry_of(&env), None);
+                    if edit_between {
+                        env.put(text(&env).replace("'grok-4'", "'grok-5'"));
+                    }
+                    let rolled = rollback_setup_transaction(removal.transaction_id, false).unwrap();
+                    assert!(rolled.success, "{}", rolled.message);
+                    let after = text(&env);
+                    assert_eq!(after.matches(BLOCK).count(), 1, "{after}");
+                    assert_eq!(entry_of(&env), Some(env.expected()));
+                    if edit_between {
+                        assert!(after.contains("'grok-5'"));
+                    } else {
+                        assert_eq!(after, commented, "the file before the removal");
+                    }
+                }
+            }
+
+            #[test]
+            fn the_undo_of_a_write_keeps_a_comment_the_user_added_above_the_table() {
+                let env = mcp_env("grok-comment-write-undo", GROK);
+                env.put(user_toml());
+                let write = env.apply_mcp();
+                assert!(write.success, "{}", write.message);
+                let commented = commented_toml(&env);
+                env.put(&commented);
+                // The gate compares the entry only: the comment does not stop the undo.
+                let rolled = rollback_setup_transaction(write.transaction_id, false).unwrap();
+                assert!(rolled.success, "{}", rolled.message);
+                let after = text(&env);
+                assert_eq!(entry_of(&env), None);
+                assert_eq!(
+                    after
+                        .matches("# [mcp_servers.old]\n# command = \"old\"\n")
+                        .count(),
+                    1,
+                    "{after}"
+                );
+            }
         }
     }
 }

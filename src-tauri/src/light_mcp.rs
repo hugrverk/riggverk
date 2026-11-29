@@ -594,18 +594,131 @@ mod toml_file {
         Ok(doc.to_string())
     }
 
-    /// `doc` without the managed table (its lines and the comment lines above its header go with
-    /// it), and whether the servers table went too: only with `drop_servers` and nothing left in
-    /// it. Nothing else of the file changes.
+    /// Takes the managed table out of `doc`: its header line and its body lines down to the next
+    /// header, with the comments on those lines. The lines above a header of it are the user's when
+    /// they hold a comment (the app writes the table without one): they move to the next table of
+    /// the file, or to its end, so nothing of theirs goes. Blank lines alone go with the table, so
+    /// a write followed by a removal gives the file back byte for byte.
+    fn take_entry(spec: &LightMcp, doc: &mut DocumentMut) {
+        let Some(Item::Table(servers)) = doc.as_table_mut().get_mut(&spec.root_key) else {
+            return;
+        };
+        let Some(Item::Table(entry)) = servers.remove(&spec.entry_key) else {
+            return;
+        };
+        let mut prefixes = Vec::new();
+        headers(&entry, &mut |table| {
+            let prefix = prefix_of(table);
+            if prefix.contains('#') {
+                prefixes.push((table.position(), prefix.to_string()));
+            }
+        });
+        if prefixes.is_empty() {
+            return;
+        }
+        prefixes.sort_by_key(|(position, _)| *position);
+        let kept: String = prefixes.into_iter().map(|(_, prefix)| prefix).collect();
+        let after = entry.position();
+        let mut next: Option<isize> = None;
+        headers(doc.as_table(), &mut |table| {
+            if let Some(position) = table.position() {
+                if after.is_some_and(|after| position > after)
+                    && next.is_none_or(|next| position < next)
+                {
+                    next = Some(position);
+                }
+            }
+        });
+        match next {
+            Some(position) => {
+                if let Some(table) = header_at(doc.as_table_mut(), position) {
+                    let moved = format!("{kept}{}", prefix_of(table));
+                    table.decor_mut().set_prefix(moved);
+                }
+            }
+            None => {
+                let moved = format!("{kept}{}", doc.trailing().as_str().unwrap_or(""));
+                doc.set_trailing(moved);
+            }
+        }
+    }
+
+    /// The text above the header of `table`.
+    fn prefix_of(table: &Table) -> &str {
+        table
+            .decor()
+            .prefix()
+            .and_then(|prefix| prefix.as_str())
+            .unwrap_or("")
+    }
+
+    /// Every table of `table` that has a header line of its own, `table` included.
+    fn headers(table: &Table, visit: &mut impl FnMut(&Table)) {
+        if !table.is_implicit() && !table.is_dotted() {
+            visit(table);
+        }
+        for (_, item) in table.iter() {
+            match item {
+                Item::Table(child) => headers(child, visit),
+                Item::ArrayOfTables(tables) => {
+                    for child in tables.iter() {
+                        headers(child, visit);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// [`headers`] for changing them.
+    fn for_each_header_mut(table: &mut Table, visit: &mut impl FnMut(&mut Table)) {
+        if !table.is_implicit() && !table.is_dotted() {
+            visit(table);
+        }
+        for (_, item) in table.iter_mut() {
+            match item {
+                Item::Table(child) => for_each_header_mut(child, visit),
+                Item::ArrayOfTables(tables) => {
+                    for child in tables.iter_mut() {
+                        for_each_header_mut(child, visit);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The table with a header at `position`.
+    fn header_at(table: &mut Table, position: isize) -> Option<&mut Table> {
+        if !table.is_implicit() && !table.is_dotted() && table.position() == Some(position) {
+            return Some(table);
+        }
+        for (_, item) in table.iter_mut() {
+            let found = match item {
+                Item::Table(child) => header_at(child, position),
+                Item::ArrayOfTables(tables) => tables
+                    .iter_mut()
+                    .find_map(|child| header_at(child, position)),
+                _ => None,
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
+    /// `doc` without the managed table (see [`take_entry`]), and whether the servers table went
+    /// too: only with `drop_servers` and nothing left in it. Nothing else of the file changes.
     pub(super) fn remove(
         spec: &LightMcp,
         mut doc: DocumentMut,
         drop_servers: bool,
     ) -> (String, bool) {
+        take_entry(spec, &mut doc);
         let root = doc.as_table_mut();
         let mut dropped = false;
         if let Some(Item::Table(servers)) = root.get_mut(&spec.root_key) {
-            servers.remove(&spec.entry_key);
             if drop_servers && servers.is_empty() {
                 root.remove(&spec.root_key);
                 dropped = true;
@@ -619,7 +732,9 @@ mod toml_file {
     }
 
     /// `doc` with the managed table put back as `backup` had it (its own lines, as written), or
-    /// taken out again when `backup` had none, with a servers table the apply created.
+    /// taken out again when `backup` had none (see [`take_entry`]), with a servers table the apply
+    /// created. A table put back into a file that has none keeps the comment lines that were above
+    /// it where its removal moved them: they are not printed twice.
     pub(super) fn restore(spec: &LightMcp, mut doc: DocumentMut, backup: &DocumentMut) -> String {
         let previous = backup
             .get(&spec.root_key)
@@ -629,19 +744,27 @@ mod toml_file {
         match previous {
             Some(mut item) => {
                 if let Some(servers) = servers_mut(&mut doc, spec) {
-                    if let (Some(Item::Table(current)), Item::Table(table)) =
-                        (servers.get(&spec.entry_key), &mut item)
-                    {
-                        table.set_position(current.position());
+                    match (servers.get(&spec.entry_key), &mut item) {
+                        (Some(Item::Table(current)), Item::Table(table)) => {
+                            table.set_position(current.position());
+                        }
+                        (None, Item::Table(table)) => {
+                            for_each_header_mut(table, &mut |table| {
+                                if prefix_of(table).contains('#') {
+                                    table.decor_mut().set_prefix("\n");
+                                }
+                            });
+                        }
+                        _ => {}
                     }
                     servers.insert(&spec.entry_key, item);
                 }
             }
             None => {
                 let had_servers = backup.contains_key(&spec.root_key);
+                take_entry(spec, &mut doc);
                 let root = doc.as_table_mut();
                 if let Some(Item::Table(servers)) = root.get_mut(&spec.root_key) {
-                    servers.remove(&spec.entry_key);
                     if servers.is_empty() && !had_servers {
                         root.remove(&spec.root_key);
                     }
@@ -888,7 +1011,7 @@ mod tests {
         assert!(!dropped, "the user's servers table stays");
 
         // A servers table the app created goes; one of the user's stays, as `[mcp_servers]`. The
-        // comment lines above the entry's header belong to its table and go with it.
+        // comment lines above the entry's header are the user's and stay.
         for start in ["a = 1\n", ""] {
             let added =
                 render(grok(), Some(doc(HarnessId::Grok, start).unwrap()), entry()).unwrap();
@@ -902,11 +1025,111 @@ mod tests {
         let (removed, dropped) =
             render_without_entry(grok(), doc(HarnessId::Grok, users).unwrap(), false).unwrap();
         assert!(!dropped);
-        assert_eq!(removed, "a = 1\n\n[mcp_servers]\n\n[telemetry]\nx = 1\n");
+        assert_eq!(
+            removed,
+            "a = 1\n\n[mcp_servers]\n\n# mine\n\n[telemetry]\nx = 1\n"
+        );
         let explicit = "[mcp_servers]\n\n[mcp_servers.playwright]\ncommand = \"npx\"\n";
         let (removed, _) =
             render_without_entry(grok(), doc(HarnessId::Grok, explicit).unwrap(), false).unwrap();
         assert_eq!(removed, "[mcp_servers]\n");
+    }
+
+    /// A file of the user's with a commented-out server block, separated by a blank line, above
+    /// the managed table, and `after` behind it.
+    fn commented_above(after: &str) -> String {
+        format!(
+            "a = 1\n\n[mcp_servers.mine]\ncommand = \"mine\"\n\n# [mcp_servers.old]\n# command = \"old\"\n\n[mcp_servers.playwright]\ncommand = \"npx\"   # pinned\nargs = [\"-y\"]\n{after}"
+        )
+    }
+
+    #[test]
+    fn a_comment_block_above_the_toml_entry_stays_after_a_removal() {
+        let before = commented_above("\n[telemetry]\nx = 1\n");
+        let (removed, dropped) =
+            render_without_entry(grok(), doc(HarnessId::Grok, &before).unwrap(), true).unwrap();
+        assert!(!dropped);
+        assert_eq!(
+            removed,
+            "a = 1\n\n[mcp_servers.mine]\ncommand = \"mine\"\n\n# [mcp_servers.old]\n# command = \"old\"\n\n\n[telemetry]\nx = 1\n",
+            "the entry's header and body lines go, with the comment on them; the block above stays"
+        );
+    }
+
+    #[test]
+    fn a_comment_above_the_last_toml_table_ends_up_at_the_end_of_the_file() {
+        let before = commented_above("# after the body\n");
+        let (removed, _) =
+            render_without_entry(grok(), doc(HarnessId::Grok, &before).unwrap(), true).unwrap();
+        assert_eq!(
+            removed,
+            "a = 1\n\n[mcp_servers.mine]\ncommand = \"mine\"\n\n# [mcp_servers.old]\n# command = \"old\"\n\n# after the body\n"
+        );
+    }
+
+    #[test]
+    fn a_toml_write_then_removal_is_byte_for_byte_with_and_without_tables_after_it() {
+        for before in [
+            "a = 1\n\n[mcp_servers.mine]\ncommand = \"x\"\n".to_string(),
+            "a = 1\n\n[mcp_servers.mine]\ncommand = \"x\"\n\n# t\n[telemetry]\nx = 1\n".to_string(),
+            grok_user_file(),
+        ] {
+            let added = render(
+                grok(),
+                Some(doc(HarnessId::Grok, &before).unwrap()),
+                entry(),
+            )
+            .unwrap();
+            let (removed, _) =
+                render_without_entry(grok(), doc(HarnessId::Grok, &added).unwrap(), true).unwrap();
+            assert_eq!(removed, before);
+        }
+    }
+
+    #[test]
+    fn a_toml_undo_keeps_the_users_comment_above_the_header_and_never_doubles_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "aw-light-mcp-toml-comment-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let installed = dir.join("config.toml");
+        let backup = dir.join("backup.toml");
+        let block = "# [mcp_servers.old]\n# command = \"old\"\n";
+
+        // The undo of a write after the user added a comment above the header keeps it.
+        let before = "a = 1\n\n[telemetry]\nx = 1\n";
+        fs::write(&backup, before).unwrap();
+        let applied = render(grok(), Some(doc(HarnessId::Grok, before).unwrap()), entry()).unwrap();
+        let commented = applied.replacen(
+            "[mcp_servers.playwright]",
+            &format!("{block}[mcp_servers.playwright]"),
+            1,
+        );
+        assert_ne!(commented, applied);
+        fs::write(&installed, &commented).unwrap();
+        let restored = render_restored(grok(), &installed, &backup).unwrap();
+        assert_eq!(restored.matches(block).count(), 1, "{restored}");
+        assert!(!restored.contains("[mcp_servers.playwright]"), "{restored}");
+
+        // The undo of a removal, after an edit elsewhere, puts the table back and the comment
+        // block above it stays once.
+        let before = commented_above("\n[telemetry]\nx = 1\n");
+        fs::write(&backup, &before).unwrap();
+        let (removed, _) =
+            render_without_entry(grok(), doc(HarnessId::Grok, &before).unwrap(), true).unwrap();
+        fs::write(&installed, removed.replace("x = 1", "x = 2")).unwrap();
+        let restored = render_restored(grok(), &installed, &backup).unwrap();
+        assert_eq!(restored.matches(block).count(), 1, "{restored}");
+        assert_eq!(
+            doc(HarnessId::Grok, &restored).unwrap().entry(grok()),
+            doc(HarnessId::Grok, &before).unwrap().entry(grok())
+        );
+        assert!(restored.contains("x = 2"));
+        let _ = fs::remove_dir_all(dir);
     }
 
     const SECRET: &str = "sk-live-not-a-real-secret";
