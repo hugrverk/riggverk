@@ -2648,3 +2648,343 @@ pub(crate) mod replaced_values {
         assert_eq!(fs::read(env.config()).unwrap(), bytes);
     }
 }
+
+/// Finding the backup a transaction made of `opencode.json`, through real applies against a temp
+/// HOME: the earlier object or nothing, and never a new file or folder.
+mod backup_lookup {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use serde_json::{json, Value};
+
+    use super::replaced_values::Env;
+    use crate::artifact_registry::ArtifactId;
+    use crate::managed_state::opencode_removal::transaction_backup_object;
+
+    fn users_config() -> Value {
+        json!({
+            "share": "manual",
+            "mcp": {"playwright": {"type": "local", "environment": {"TOKEN": "DUMMY-SECRET-a1"}}},
+            "provider": {"mine": {"options": {"apiKey": "DUMMY-KEY-b2"}}},
+        })
+    }
+
+    fn lookup(env: &Env, id: &str) -> Option<serde_json::Map<String, Value>> {
+        transaction_backup_object(&env.ws, &env.home, &ArtifactId::OpenCodeConfig, id)
+    }
+
+    fn folder(id: &str) -> PathBuf {
+        crate::commands::backups::backup_root()
+            .unwrap()
+            .join("setup")
+            .join(id)
+    }
+
+    /// Changes the manifest of transaction `id` in place (its mode stays the owner's).
+    fn edit_manifest(id: &str, edit: impl FnOnce(&mut Value)) {
+        let path = folder(id).join("manifest.json");
+        let mut manifest: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        edit(&mut manifest);
+        fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    }
+
+    fn operation(manifest: &mut Value) -> &mut Value {
+        let artifact = serde_json::to_value(ArtifactId::OpenCodeConfig).unwrap();
+        manifest["operations"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|op| op["artifact"] == artifact)
+            .expect("operation of opencode.json")
+    }
+
+    fn backup_file(id: &str) -> PathBuf {
+        let mut rel = None;
+        edit_manifest(id, |manifest| {
+            rel = operation(manifest)["backup_rel"]
+                .as_str()
+                .map(str::to_string);
+        });
+        folder(id).join(rel.expect("backup_rel"))
+    }
+
+    /// A first write over the user's file; its transaction id.
+    fn write_over_users_file(env: &Env) -> String {
+        env.write_config(&users_config());
+        env.apply().transaction_id
+    }
+
+    fn listing(root: &Path) -> Vec<(PathBuf, bool)> {
+        fn walk(dir: &Path, out: &mut Vec<(PathBuf, bool)>) {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                out.push((path.clone(), is_dir));
+                if is_dir {
+                    walk(&path, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(root, &mut out);
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn the_backup_of_a_real_write_resolves_to_the_earlier_object() {
+        let mut env = Env::new("lookup-real");
+        let first = write_over_users_file(&env);
+        let expected = users_config().as_object().unwrap().clone();
+        assert_eq!(lookup(&env, &first), Some(expected.clone()));
+        // A later write leaves the first transaction's backup as it was.
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
+        let second = env.apply().transaction_id;
+        assert_ne!(second, first);
+        assert_eq!(lookup(&env, &first), Some(expected));
+        assert_eq!(
+            lookup(&env, &second).and_then(|config| config.get("share").cloned()),
+            Some(json!("disabled"))
+        );
+    }
+
+    #[test]
+    fn a_malformed_transaction_id_gives_nothing() {
+        let env = Env::new("lookup-id");
+        let id = write_over_users_file(&env);
+        for malformed in [
+            "",
+            "abc",
+            "12a",
+            "../1",
+            &format!("{id}/.."),
+            &format!("../setup/{id}"),
+            &"1".repeat(65),
+        ] {
+            assert_eq!(lookup(&env, malformed), None, "{malformed}");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_gives_nothing() {
+        let env = Env::new("lookup-gone");
+        let id = write_over_users_file(&env);
+        fs::remove_dir_all(folder(&id)).unwrap();
+        assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_transaction_folder_gives_nothing() {
+        let env = Env::new("lookup-linked");
+        let id = write_over_users_file(&env);
+        let moved = env.base.join("elsewhere");
+        fs::rename(folder(&id), &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, folder(&id)).unwrap();
+        assert!(fs::read(folder(&id).join("manifest.json")).is_ok());
+        assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_setup_folder_gives_nothing() {
+        let env = Env::new("lookup-linked-setup");
+        let id = write_over_users_file(&env);
+        let setup = folder(&id).parent().unwrap().to_path_buf();
+        let moved = setup.with_file_name("setup-moved");
+        fs::rename(&setup, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &setup).unwrap();
+        assert!(fs::read(folder(&id).join("manifest.json")).is_ok());
+        assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_untrusted_transaction_folder_gives_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let env = Env::new("lookup-untrusted");
+        let id = write_over_users_file(&env);
+        let mode = fs::metadata(folder(&id)).unwrap().permissions().mode();
+        fs::set_permissions(folder(&id), fs::Permissions::from_mode(0o777)).unwrap();
+        let found = lookup(&env, &id);
+        fs::set_permissions(folder(&id), fs::Permissions::from_mode(mode)).unwrap();
+        assert_eq!(found, None);
+    }
+
+    #[test]
+    fn a_manifest_of_another_workspace_gives_nothing() {
+        let env = Env::new("lookup-workspace");
+        let id = write_over_users_file(&env);
+        let other = env.base.join("other-workspace");
+        fs::create_dir_all(&other).unwrap();
+        edit_manifest(&id, |manifest| {
+            manifest["workspace_key"] = json!(other.to_string_lossy());
+        });
+        assert_eq!(lookup(&env, &id), None);
+        edit_manifest(&id, |manifest| {
+            manifest.as_object_mut().unwrap().remove("workspace_key");
+        });
+        assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[test]
+    fn a_manifest_without_an_operation_for_the_file_gives_nothing() {
+        let env = Env::new("lookup-no-op");
+        let id = write_over_users_file(&env);
+        let artifact = serde_json::to_value(ArtifactId::OpenCodeConfig).unwrap();
+        edit_manifest(&id, |manifest| {
+            manifest["operations"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|op| op["artifact"] != artifact);
+        });
+        assert_eq!(lookup(&env, &id), None);
+        assert_eq!(
+            transaction_backup_object(&env.ws, &env.home, &ArtifactId::OpenCodeTui, &id),
+            None,
+            "the write created tui.json"
+        );
+    }
+
+    #[test]
+    fn a_write_that_created_the_file_has_no_backup_to_give() {
+        let env = Env::new("lookup-created");
+        let id = env.apply().transaction_id;
+        let mut rel = Some(String::new());
+        edit_manifest(&id, |manifest| {
+            rel = operation(manifest)["backup_rel"]
+                .as_str()
+                .map(str::to_string);
+        });
+        assert_eq!(rel, None, "the write created opencode.json");
+        assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[test]
+    fn a_backup_path_that_is_not_plain_gives_nothing() {
+        let env = Env::new("lookup-rel");
+        let id = write_over_users_file(&env);
+        let backup = backup_file(&id);
+        let rel = backup
+            .strip_prefix(folder(&id))
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        for unsafe_rel in [
+            backup.to_string_lossy().into_owned(),
+            format!("artifacts/../{rel}"),
+            format!("./{rel}"),
+            String::new(),
+        ] {
+            edit_manifest(&id, |manifest| {
+                operation(manifest)["backup_rel"] = json!(unsafe_rel);
+            });
+            assert_eq!(lookup(&env, &id), None, "{unsafe_rel}");
+        }
+        edit_manifest(&id, |manifest| {
+            operation(manifest)["backup_rel"] = json!(rel);
+        });
+        assert!(lookup(&env, &id).is_some(), "the plain path still resolves");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_backup_gives_nothing() {
+        let env = Env::new("lookup-linked-backup");
+        let id = write_over_users_file(&env);
+        let backup = backup_file(&id);
+        let copy = backup.with_file_name("copy");
+        fs::rename(&backup, &copy).unwrap();
+        std::os::unix::fs::symlink(&copy, &backup).unwrap();
+        assert!(fs::read(&backup).is_ok());
+        assert_eq!(lookup(&env, &id), None);
+    }
+
+    /// Writes `content` over the backup of a real write; what the lookup then gives.
+    fn lookup_with_backup(label: &str, content: &str) -> Option<serde_json::Map<String, Value>> {
+        let env = Env::new(label);
+        let id = write_over_users_file(&env);
+        let backup = backup_file(&id);
+        assert!(lookup(&env, &id).is_some());
+        fs::write(&backup, content).unwrap();
+        lookup(&env, &id)
+    }
+
+    #[test]
+    fn a_backup_that_is_not_strict_json_gives_nothing() {
+        for content in [
+            "{\n  // DUMMY-COMMENT-c3\n  \"share\": \"manual\"\n}\n",
+            "{\"share\": \"manual\",}",
+        ] {
+            assert_eq!(
+                lookup_with_backup("lookup-jsonc", content),
+                None,
+                "{content}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_backup_that_is_not_an_object_gives_nothing() {
+        for content in ["[\"DUMMY-ARRAY-d4\"]", "\"DUMMY-STRING-e5\""] {
+            assert_eq!(
+                lookup_with_backup("lookup-not-object", content),
+                None,
+                "{content}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_backup_over_the_size_bound_gives_nothing() {
+        let bound = crate::light_mcp::MAX_MCP_FILE_BYTES as usize;
+        let fill = |len: usize| format!("{{\"share\": \"{}\"}}", "x".repeat(len));
+        let at_bound = fill(bound - "{\"share\": \"\"}".len());
+        assert_eq!(at_bound.len(), bound);
+        assert!(lookup_with_backup("lookup-at-bound", &at_bound).is_some());
+        assert_eq!(lookup_with_backup("lookup-over-bound", &fill(bound)), None);
+    }
+
+    #[test]
+    fn a_manifest_of_an_unknown_schema_still_resolves() {
+        let env = Env::new("lookup-schema");
+        let id = write_over_users_file(&env);
+        edit_manifest(&id, |manifest| {
+            manifest["schema_version"] = json!(999);
+            manifest["a_future_field"] = json!({"x": 1});
+            let operations = manifest["operations"].as_array_mut().unwrap();
+            operations.insert(
+                0,
+                json!({"artifact": {"FutureArtifact": "x"}, "kind": "later"}),
+            );
+        });
+        assert_eq!(
+            lookup(&env, &id),
+            Some(users_config().as_object().unwrap().clone())
+        );
+    }
+
+    #[test]
+    fn a_lookup_creates_no_file_and_no_folder() {
+        let env = Env::new("lookup-creates");
+        let id = write_over_users_file(&env);
+        let before = listing(&env.base);
+        assert!(lookup(&env, &id).is_some());
+        assert_eq!(lookup(&env, "1"), None);
+        assert_eq!(lookup(&env, "abc"), None);
+        assert_eq!(listing(&env.base), before);
+
+        // No backup root at all: still nothing is created.
+        let missing = env.base.join("nothing-here").join("backups");
+        unsafe { std::env::set_var("RIGGVERK_BACKUP_DIR", &missing) };
+        assert_eq!(lookup(&env, &id), None);
+        assert_eq!(listing(&env.base), before);
+        assert!(!missing.exists() && !missing.parent().unwrap().exists());
+    }
+}

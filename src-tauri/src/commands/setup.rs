@@ -2632,7 +2632,7 @@ pub fn detect_surface_state(
 }
 
 /// Validate transaction ID format — must be only digits (nanosecond timestamp).
-pub(super) fn validate_transaction_id_format(id: &str) -> bool {
+pub(crate) fn validate_transaction_id_format(id: &str) -> bool {
     if id.is_empty() || id.len() > 64 {
         return false;
     }

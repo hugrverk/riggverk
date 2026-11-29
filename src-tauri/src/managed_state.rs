@@ -1311,6 +1311,8 @@ pub(crate) fn opencode_put_back_by_undo(
         .collect()
 }
 
+pub(crate) mod opencode_removal;
+
 /// Test helper: for the records of `opencode.json` and `tui.json` and the files as they are now,
 /// every `replaced` path is owned or absent from the file, every `origin_unknown` path is owned,
 /// and no path is in both.
