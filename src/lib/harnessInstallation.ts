@@ -136,13 +136,15 @@ export function targetIdForSurface(surface: SetupSurfaceId): SetupTargetId | nul
 }
 
 /**
- * Surfaces whose values the app removes at the next update once every target gating them is off: Claude's settings
- * and the Playwright entries of the MCP files (Cursor's agents stay when `cursor_setup` goes off). An update or a
+ * Surfaces whose values the app removes at the next update once every target gating them is off: Claude's settings,
+ * the Playwright entries of the MCP files (Cursor's agents stay when `cursor_setup` goes off) and the app's values in
+ * OpenCode's `opencode.json` and `tui.json` (the user's earlier values come back where a backup proves them). An update or a
  * status request of an enabled harness names them even then; the backend plans one only while the file still holds
  * the app's values, and drops it otherwise. Mirrors `retiring_surfaces` in `commands/setup.rs`.
  */
 export const RETIRING_SURFACES: readonly SetupSurfaceId[] = [
   "claude_config",
+  "open_code_config",
   "cursor_mcp",
   "copilot_mcp",
   "pi_mcp",

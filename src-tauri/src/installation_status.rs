@@ -295,6 +295,7 @@ fn surface_status(
                 .or_else(|| mcp_removal_detail(p))
         })
         .unwrap_or(detail);
+    let detail = opencode_removal_detail(&own).unwrap_or(detail);
     let detail = own
         .iter()
         .find_map(|p| claude_settings_detail(p, workspace_root, home))
@@ -421,6 +422,50 @@ fn mcp_removal_detail(planned: &setup_transaction::PlannedArtifact) -> Option<St
             setup_transaction::mcp_entry_key(&planned.artifact)
         )
     })
+}
+
+/// Status line of the OpenCode config while its target is off and the next update takes the app's
+/// values out of `opencode.json` or `tui.json`: the files, and how many earlier values of the user's
+/// it puts back. Counts only, never a path of a value or a value; `None` for every other plan.
+fn opencode_removal_detail(own: &[setup_transaction::PlannedArtifact]) -> Option<String> {
+    let removals: Vec<_> = own
+        .iter()
+        .filter(|p| {
+            p.kind == OperationKind::Update
+                && p.rules_rewrite.is_some()
+                && matches!(
+                    p.artifact,
+                    crate::artifact_registry::ArtifactId::OpenCodeConfig
+                        | crate::artifact_registry::ArtifactId::OpenCodeTui
+                )
+        })
+        .collect();
+    if removals.is_empty() {
+        return None;
+    }
+    let files = removals
+        .iter()
+        .map(|p| {
+            if p.artifact == crate::artifact_registry::ArtifactId::OpenCodeConfig {
+                "opencode.json"
+            } else {
+                "tui.json"
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let restored: usize = removals
+        .iter()
+        .filter_map(|p| p.settings.as_ref())
+        .map(|leaves| leaves.restored.len())
+        .sum();
+    let mut detail = format!("off · Riggverk's values are taken out of {files} at the next update");
+    match restored {
+        0 => {}
+        1 => detail.push_str(" · 1 of your earlier values is put back"),
+        n => detail.push_str(&format!(" · {n} of your earlier values are put back")),
+    }
+    Some(detail)
 }
 
 /// Status line for Claude's `settings.json`; `None` for every other artifact and for states the

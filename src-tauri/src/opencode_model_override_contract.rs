@@ -4075,4 +4075,137 @@ mod removal {
             assert_knows_nothing_per_path(&env.record(), &snapshot);
         }
     }
+
+    fn status_detail(env: &Env) -> String {
+        crate::installation_status::status_for_surfaces(
+            &[SetupSurfaceId::OpenCodeConfig],
+            &env.ws,
+            &env.home,
+        )
+        .expect("status")
+        .surfaces[0]
+            .detail
+            .clone()
+    }
+
+    fn lookups() -> usize {
+        crate::managed_state::opencode_removal::BACKUP_LOOKUPS.with(|count| count.get())
+    }
+
+    fn listing(root: &std::path::Path) -> Vec<PathBuf> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+                out.push(entry.path());
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    walk(&entry.path(), out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(root, &mut out);
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn the_status_says_the_values_go_at_the_next_update_and_counts_what_is_put_back() {
+        let env = Env::new("off-status");
+        env.write_config(&users_config());
+        env.apply();
+        set_target(false);
+        let detail = status_detail(&env);
+        assert_eq!(
+            detail,
+            "off · Riggverk's values are taken out of opencode.json and tui.json at the next update · 3 of your earlier values are put back"
+        );
+        for dummy in DUMMIES {
+            assert!(!detail.contains(dummy));
+        }
+        env.apply();
+        assert_ne!(status_detail(&env), detail);
+    }
+
+    #[test]
+    fn a_status_refresh_reads_one_backup_per_transaction_and_creates_nothing() {
+        let mut env = Env::new("off-status-reads");
+        write_over_users_share(&env);
+        // A template change writes again; the record points to that transaction's backup too (an
+        // entry it cannot prove: the backup holds the app's value there).
+        env.ship_template(|template| {
+            template.insert("snapshot".into(), json!(false));
+        });
+        let second = env.apply();
+        let mut state = crate::managed_state::read_managed_state(&env.ws).unwrap();
+        let identity = crate::managed_state::artifact_identity(&ArtifactId::OpenCodeConfig);
+        let record = state
+            .artifacts
+            .iter_mut()
+            .find(|record| record.identity == identity)
+            .unwrap();
+        record.replaced.insert(
+            "snapshot".into(),
+            crate::managed_state::ReplacedValue {
+                digest: super::replaced_values::digest(&json!("mine")),
+                transaction: second.transaction_id.clone(),
+            },
+        );
+        crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+        let record = env.record();
+        let transactions: std::collections::BTreeSet<&String> = record
+            .replaced
+            .values()
+            .map(|entry| &entry.transaction)
+            .collect();
+        assert_eq!(transactions.len(), 2, "{:?}", record.replaced);
+        set_target(false);
+        let before = listing(&env.base);
+        let start = lookups();
+        planned(&env);
+        assert_eq!(
+            lookups() - start,
+            2,
+            "one lookup per transaction for a plan"
+        );
+        let start = lookups();
+        status_detail(&env);
+        let per_status = lookups() - start;
+        assert_eq!(per_status, 2, "a status plans the surface once");
+        assert_eq!(listing(&env.base), before, "nothing created");
+    }
+
+    #[test]
+    fn a_status_refresh_with_nothing_removable_reads_neither_the_file_nor_a_backup() {
+        let env = Env::new("off-status-nothing");
+        write_over_users_share(&env);
+        // The app's values all changed: the record lists them, but nothing reaches a backup.
+        let mut config = env.read_config();
+        for path in TEMPLATE_PATHS {
+            set_at(&mut config, path, json!("mine"));
+        }
+        env.write_config(&config);
+        fs::remove_file(tui(&env)).unwrap();
+        set_target(false);
+        let start = lookups();
+        let detail = status_detail(&env);
+        assert_eq!(lookups(), start, "{detail}");
+        assert!(!crate::setup_transaction::opencode_retiring(
+            &env.ws, &env.home
+        ));
+        // A record that lists nothing never opens the file: one that would be a conflict is not.
+        let mut state = crate::managed_state::read_managed_state(&env.ws).unwrap();
+        for record in &mut state.artifacts {
+            if record.identity
+                == crate::managed_state::artifact_identity(&ArtifactId::OpenCodeConfig)
+            {
+                record.owned_values = Some(Default::default());
+                record.replaced.clear();
+            }
+        }
+        crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+        fs::write(env.config(), "{\n  // DUMMY-JSONC-4\n}\n").unwrap();
+        let start = lookups();
+        let detail = status_detail(&env);
+        assert_eq!(lookups(), start);
+        assert!(!detail.contains("comments"), "{detail}");
+    }
 }

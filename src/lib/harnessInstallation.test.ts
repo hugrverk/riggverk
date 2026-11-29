@@ -205,6 +205,18 @@ describe("target-filtered surfaces", () => {
     expect(RETIRING_SURFACES).not.toContain("cursor_agents");
   });
 
+  it("requests the OpenCode config with its target off while the harness is on, so the app's values can go", () => {
+    const off = defaults({
+      enabled_harness_ids: ["opencode"],
+      enabled_target_ids: DEFAULT_ENABLED_TARGET_IDS.filter(id => id !== "opencode_config"),
+    });
+    expect(enabledSurfacesForHarness("opencode", off)).not.toContain("open_code_config");
+    expect(requestedSurfacesForHarness("opencode", off)).toContain("open_code_config");
+    expect(RETIRING_SURFACES).toContain("open_code_config");
+    // Turning the harness off never removes anything.
+    expect(requestedSurfacesForHarness("opencode", defaults({ enabled_harness_ids: [] }))).toEqual([]);
+  });
+
   it("keeps claude_config in an update once the attribution target alone is off, so its values can go", () => {
     const overridesOnly = defaults({ enabled_target_ids: [...DEFAULT_ENABLED_TARGET_IDS, "claude_skill_overrides"] });
     expect(enabledSurfacesForHarness("claude", overridesOnly)).toContain("claude_config");
