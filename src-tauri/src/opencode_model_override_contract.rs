@@ -4425,7 +4425,7 @@ mod removal {
     }
 
     #[test]
-    fn with_unreadable_settings_the_planner_decides_nothing_from_a_guess() {
+    fn with_unreadable_settings_the_planner_falls_back_to_the_regular_plan() {
         let env = Env::new("off-settings-unreadable");
         env.apply();
         set_target(false);
