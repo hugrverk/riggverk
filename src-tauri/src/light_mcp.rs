@@ -759,8 +759,11 @@ mod toml_file {
             Some(mut item) => {
                 if let Some(servers) = servers_mut(&mut doc, spec) {
                     match (servers.get(&spec.entry_key), &mut item) {
+                        // The live table keeps its place and the lines above it, as for a write;
+                        // the backup gives the entry.
                         (Some(Item::Table(current)), Item::Table(table)) => {
                             table.set_position(current.position());
+                            *table.decor_mut() = current.decor().clone();
                         }
                         (None, Item::Table(table)) => {
                             for_each_header_mut(table, &mut |table| {
@@ -1148,6 +1151,40 @@ mod tests {
         );
         assert!(restored.contains("[mcp_servers]\n"), "{restored}");
         assert!(!restored.contains("playwright"), "{restored}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_undo_of_an_update_keeps_the_live_tables_place_and_comments() {
+        let dir = std::env::temp_dir().join(format!(
+            "aw-light-mcp-toml-update-decor-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let installed = dir.join("config.toml");
+        let backup = dir.join("backup.toml");
+        let old = "x = 1\n\n# was there\n[mcp_servers.playwright]\ncommand = \"old\"\n\n[telemetry]\ny = 1\n";
+        fs::write(&backup, old).unwrap();
+        let updated = render(grok(), Some(doc(HarnessId::Grok, old).unwrap()), entry()).unwrap();
+        // A comment added above the header since the update stays.
+        let added = updated.replacen("# was there\n", "# was there\n# added since\n", 1);
+        fs::write(&installed, added.replace("y = 1", "y = 2")).unwrap();
+        let restored = render_restored(grok(), &installed, &backup).unwrap();
+        assert_eq!(
+            restored,
+            "x = 1\n\n# was there\n# added since\n[mcp_servers.playwright]\ncommand = \"old\"\n\n[telemetry]\ny = 2\n"
+        );
+        // A comment deleted since the update does not come back.
+        let deleted = updated.replacen("# was there\n", "", 1);
+        fs::write(&installed, deleted.replace("y = 1", "y = 2")).unwrap();
+        let restored = render_restored(grok(), &installed, &backup).unwrap();
+        assert_eq!(
+            restored,
+            "x = 1\n\n[mcp_servers.playwright]\ncommand = \"old\"\n\n[telemetry]\ny = 2\n"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
