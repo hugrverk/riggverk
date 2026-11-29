@@ -1145,7 +1145,10 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
                 None => None,
                 Some(rel) => {
                     let backup = transaction.backup_dir.join(rel);
+                    // The trust check looks at the file itself, not where it is: a path that could
+                    // leave the transaction folder is refused here.
                     if rel.contains("..")
+                        || Path::new(rel).is_absolute()
                         || crate::setup_transaction::check_backup_trusted(
                             &backup,
                             transaction.backup_dir,
@@ -1190,7 +1193,8 @@ pub(crate) fn opencode_put_back_by_undo(
     workspace_root: &Path,
     home: &Path,
 ) -> Vec<String> {
-    let Some(rel) = backup_rel.filter(|rel| !rel.contains("..")) else {
+    let Some(rel) = backup_rel.filter(|rel| !rel.contains("..") && !Path::new(rel).is_absolute())
+    else {
         return Vec::new();
     };
     let backup = backup_dir.join(rel);
@@ -2058,6 +2062,72 @@ mod tests {
             .unwrap();
         assert_eq!(record.owned_values, None);
         assert!(record.replaced.is_empty() && record.origin_unknown.is_empty());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_backup_path_outside_the_transaction_folder_is_never_read() {
+        let _guard = crate::test_env::guard::lock();
+        let _restore = crate::test_env::guard::EnvRestore::capture();
+        let base = temp_dir("outside-backup");
+        let home = base.join("home");
+        let ws = base.join("ws");
+        let backups = base.join("backups");
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&backups).unwrap();
+        crate::test_env::set_test_user_dirs(&home);
+        let bundled = crate::setup_roots::bundled_root().unwrap();
+        let artifact = ArtifactId::OpenCodeConfig;
+        let dest = artifact.resolve_dest(&home, &ws).unwrap();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, r#"{"share":"disabled"}"#).unwrap();
+        // A file of the user's outside the transaction folder, named by an absolute path.
+        let outside = base.join("elsewhere.json");
+        fs::write(&outside, r#"{"share":"manual","lsp":true}"#).unwrap();
+        let rel = outside.to_string_lossy().into_owned();
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let previous = ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts: vec![ManagedArtifactRecord {
+                identity: artifact_identity(&artifact),
+                hash: digest("projection"),
+                surface: Some("open_code_config".into()),
+                role_models: Default::default(),
+                owned_values: Some(Default::default()),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
+            }],
+        };
+        let operation = crate::setup_transaction::ArtifactManifestOperation {
+            artifact: artifact.clone(),
+            surface: SetupSurfaceId::OpenCodeConfig,
+            kind: crate::setup_lifecycle::OperationKind::Update,
+            backup_rel: Some(rel.clone()),
+            post_apply_digest: Some(digest("written")),
+            ..Default::default()
+        };
+        let next = next_state_from_operations(
+            Some(&previous),
+            &bundled,
+            &ws,
+            &home,
+            Some(Transaction {
+                id: "1",
+                backup_dir: &backups,
+            }),
+            &[operation],
+            &[],
+        )
+        .unwrap();
+        let record = next
+            .artifacts
+            .iter()
+            .find(|record| record.identity == artifact_identity(&artifact))
+            .unwrap();
+        assert_eq!(record.owned_values, None, "{record:?}");
+        assert!(record.replaced.is_empty());
+        assert!(opencode_put_back_by_undo(&artifact, Some(&rel), &backups, &ws, &home).is_empty());
         let _ = fs::remove_dir_all(base);
     }
 
