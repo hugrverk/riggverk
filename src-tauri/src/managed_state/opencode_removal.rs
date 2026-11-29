@@ -10,7 +10,7 @@ use super::{is_plain_relative, opencode_file_paths, EarlierValues};
 use crate::artifact_registry::ArtifactId;
 
 /// The most a transaction manifest is read with, far above what its operations can hold.
-const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The file of `artifact` as transaction `transaction` backed it up before it wrote, parsed as a
 /// strict JSON object, to be used in memory only: what an earlier value of a `replaced` entry is
@@ -44,28 +44,31 @@ pub(crate) fn transaction_backup_object(
     if fs::symlink_metadata(&manifest).ok()?.len() > MAX_MANIFEST_BYTES {
         return None;
     }
-    let raw = fs::read_to_string(&manifest).ok()?;
-    let recorded = transactions::read_manifest_header(&raw)
-        .ok()?
-        .workspace_key?;
+    // Read loosely: a status, a field or an operation of an artifact this version does not know
+    // must not hide this one.
+    let manifest: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&manifest).ok()?).ok()?;
+    let recorded = manifest.get("workspace_key")?.as_str()?;
     let current = transactions::workspace_key(workspace_root).ok()?;
-    if !transactions::workspace_keys_match(&recorded, &current) {
+    if !transactions::workspace_keys_match(recorded, &current) {
         return None;
     }
-    // Read loosely: an operation of an artifact this version does not know must not hide this one.
     let wanted = serde_json::to_value(artifact).ok()?;
-    let manifest: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    let rel = manifest
+    let mut operations = manifest
         .get("operations")?
         .as_array()?
         .iter()
-        .find(|operation| operation.get("artifact") == Some(&wanted))?
-        .get("backup_rel")?
-        .as_str()?;
+        .filter(|operation| operation.get("artifact") == Some(&wanted));
+    // The app writes one operation per artifact; with two, neither is known to be the backup.
+    let (Some(operation), None) = (operations.next(), operations.next()) else {
+        return None;
+    };
+    let rel = operation.get("backup_rel")?.as_str()?;
     if !is_plain_relative(rel) {
         return None;
     }
     let backup = folder.join(rel);
+    transactions::reject_symlink_parent_chain(&backup, &folder, "setup backup").ok()?;
     transactions::check_backup_trusted(&backup, &folder).ok()?;
     crate::light_mcp::read_object(&backup).ok()?
 }
@@ -146,12 +149,13 @@ pub(crate) fn opencode_removal(
                 && playwright_is_apps
                 && file.values.contains_key(PLAYWRIGHT)
             {
-                take_out(&mut config, PLAYWRIGHT);
+                take_out(artifact, &mut config, PLAYWRIGHT);
                 outcomes.insert(PLAYWRIGHT.to_string(), PathOutcome::Removed);
             }
         }
         RecordKnows::PerPath(known) => {
             for (path, owned) in &known.owned {
+                // An object path is never a value: it goes below, or not at all.
                 if file.objects.contains(path) {
                     continue;
                 }
@@ -166,7 +170,7 @@ pub(crate) fn opencode_removal(
                         Some(_) if known.origin_unknown.contains(path) => PathOutcome::LeftUnknown,
                         Some(_) => match known.replaced.get(path) {
                             None => {
-                                take_out(&mut config, path);
+                                take_out(artifact, &mut config, path);
                                 PathOutcome::Removed
                             }
                             Some(entry) => {
@@ -176,8 +180,15 @@ pub(crate) fn opencode_removal(
                                     })
                                 });
                                 match earlier {
+                                    // The file holds that value already: nothing to put back.
+                                    Some(value)
+                                        if crate::claude_settings::value_digest(value)
+                                            == *owned =>
+                                    {
+                                        continue
+                                    }
                                     Some(value) => {
-                                        put_in_place(&mut config, path, value.clone());
+                                        put_in_place(artifact, &mut config, path, value.clone());
                                         PathOutcome::Restored
                                     }
                                     None => PathOutcome::LeftUnproven,
@@ -190,13 +201,16 @@ pub(crate) fn opencode_removal(
             }
             let mut created: Vec<&String> = known
                 .owned
-                .keys()
-                .filter(|path| file.objects.contains(*path))
+                .iter()
+                .filter(|(path, digest)| {
+                    file.objects.contains(*path) && **digest == super::created_object_digest()
+                })
+                .map(|(path, _)| path)
                 .collect();
             created.sort_by_key(|path| std::cmp::Reverse(path.matches('.').count()));
             for path in created {
                 if object_at(&config, path).is_some_and(serde_json::Map::is_empty) {
-                    take_out(&mut config, path);
+                    take_out(artifact, &mut config, path);
                 }
             }
         }
@@ -249,14 +263,19 @@ fn object_at<'a>(
         .try_fold(config, |object, key| object.get(key)?.as_object())
 }
 
-/// The object that holds the last key of a dotted path, and that key.
+/// The object that holds the last key of a path of a file of `artifact`, and that key. A path of
+/// `opencode.json` is dotted (`agent.inspector.model`); a key of `tui.json` is a top-level key,
+/// whatever it holds.
 fn parent_of<'a, 'p>(
+    artifact: &ArtifactId,
     config: &'a mut serde_json::Map<String, serde_json::Value>,
     path: &'p str,
 ) -> Option<(&'a mut serde_json::Map<String, serde_json::Value>, &'p str)> {
     let (parents, key) = match path.rsplit_once('.') {
-        Some((parents, key)) => (parents.split('.').collect(), key),
-        None => (Vec::new(), path),
+        Some((parents, key)) if *artifact == ArtifactId::OpenCodeConfig => {
+            (parents.split('.').collect(), key)
+        }
+        _ => (Vec::new(), path),
     };
     let parent = parents
         .into_iter()
@@ -265,19 +284,24 @@ fn parent_of<'a, 'p>(
 }
 
 /// Takes the path out; the other keys keep their order.
-fn take_out(config: &mut serde_json::Map<String, serde_json::Value>, path: &str) {
-    if let Some((parent, key)) = parent_of(config, path) {
+fn take_out(
+    artifact: &ArtifactId,
+    config: &mut serde_json::Map<String, serde_json::Value>,
+    path: &str,
+) {
+    if let Some((parent, key)) = parent_of(artifact, config, path) {
         parent.shift_remove(key);
     }
 }
 
 /// Sets the value of a path the file holds; the key keeps its place.
 fn put_in_place(
+    artifact: &ArtifactId,
     config: &mut serde_json::Map<String, serde_json::Value>,
     path: &str,
     value: serde_json::Value,
 ) {
-    if let Some((parent, key)) = parent_of(config, path) {
+    if let Some((parent, key)) = parent_of(artifact, config, path) {
         parent.insert(key.to_string(), value);
     }
 }
@@ -776,6 +800,136 @@ mod tests {
         );
         assert!(removal.outcomes.is_empty());
         assert_eq!(text(&removal.config), text(&object(tui)));
+    }
+
+    #[test]
+    fn a_dotted_key_of_tui_json_never_walks_into_an_object() {
+        let tui = ArtifactId::OpenCodeTui;
+        let mut config = object(json!({"a": {"b": 1}}));
+        take_out(&tui, &mut config, "a.b");
+        assert_eq!(text(&config), r#"{"a":{"b":1}}"#);
+        let mut config = object(json!({"a": {"b": 1}, "a.b": 2}));
+        put_in_place(&tui, &mut config, "a.b", json!(3));
+        assert_eq!(text(&config), r#"{"a":{"b":1},"a.b":3}"#);
+        take_out(&tui, &mut config, "a.b");
+        assert_eq!(text(&config), r#"{"a":{"b":1}}"#);
+        // In opencode.json a dotted path is a path.
+        let mut config = object(json!({"mcp": {"playwright": 1, "theirs": 2}}));
+        take_out(&CONFIG, &mut config, "mcp.playwright");
+        assert_eq!(text(&config), r#"{"mcp":{"theirs":2}}"#);
+    }
+
+    #[test]
+    fn an_object_is_the_apps_only_with_the_created_object_digest() {
+        let installed = json!({"agent": {}, "mcp": {}});
+        let mut known = knows(&[], &["mcp"], &[], &[]);
+        known.owned.insert(
+            "agent".to_string(),
+            crate::claude_settings::value_digest(&json!({"plan": {}})),
+        );
+        let removal = remove(&installed, &known, &BTreeMap::new());
+        assert_eq!(text(&removal.config), r#"{"agent":{}}"#);
+        assert!(removal.outcomes.is_empty());
+    }
+
+    #[test]
+    fn restoring_the_value_the_file_holds_is_no_change() {
+        // A record edited by hand: the earlier value is the app's own.
+        let known = knows(
+            &[("share", json!("disabled"))],
+            &[],
+            &[("share", json!("disabled"), "7")],
+            &[],
+        );
+        let backup = backups(&[("7", json!({"share": "disabled"}))]);
+        let removal = remove(&json!({"share": "disabled"}), &known, &backup);
+        assert!(removal.outcomes.is_empty(), "{:?}", removal.outcomes);
+        assert_eq!(removal.leaves, crate::claude_settings::Leaves::default());
+        assert!(!removal.changes_values());
+        assert_eq!(text(&removal.config), r#"{"share":"disabled"}"#);
+    }
+
+    #[test]
+    fn a_path_whose_parent_is_no_object_is_absent() {
+        let known = knows(
+            &[
+                ("agent.plan.permission", json!({})),
+                ("mcp.playwright", json!({})),
+            ],
+            &[],
+            &[],
+            &[],
+        );
+        let installed = json!({"agent": {"plan": "mine"}, "mcp": "mine"});
+        let removal = remove(&installed, &known, &BTreeMap::new());
+        assert!(removal.outcomes.is_empty());
+        assert_eq!(text(&removal.config), text(&object(installed)));
+        // In the backup: the earlier value cannot be read there.
+        let apps = json!({"type": "local"});
+        let known = knows(
+            &[("mcp.playwright", apps.clone())],
+            &[],
+            &[("mcp.playwright", json!({"type": "mine"}), "7")],
+            &[],
+        );
+        let backup = backups(&[("7", json!({"mcp": "mine"}))]);
+        let removal = remove(&json!({"mcp": {"playwright": apps}}), &known, &backup);
+        assert_eq!(
+            removal.outcomes,
+            outcomes(&[("mcp.playwright", PathOutcome::LeftUnproven)])
+        );
+    }
+
+    #[test]
+    fn an_object_path_with_an_earlier_value_is_never_restored() {
+        let installed = json!({"agent": {"inspector": {"model": "cheap/fast"}}});
+        let known = knows(
+            &[("agent.inspector.model", json!("cheap/fast"))],
+            &["agent", "agent.inspector"],
+            &[("agent", json!({"theirs": {}}), "7")],
+            &[],
+        );
+        let backup = backups(&[("7", json!({"agent": {"theirs": {}}}))]);
+        let removal = remove(&installed, &known, &backup);
+        assert_eq!(
+            removal.outcomes,
+            outcomes(&[("agent.inspector.model", PathOutcome::Removed)])
+        );
+        assert!(removal.config.is_empty(), "{}", text(&removal.config));
+    }
+
+    #[test]
+    fn an_agent_entry_the_app_created_stays_while_it_holds_a_key_of_the_users() {
+        let installed = json!({
+            "agent": {"inspector": {"model": "cheap/fast", "description": "mine"}},
+        });
+        let known = knows(
+            &[("agent.inspector.model", json!("cheap/fast"))],
+            &["agent", "agent.inspector"],
+            &[],
+            &[],
+        );
+        let removal = remove(&installed, &known, &BTreeMap::new());
+        assert_eq!(
+            text(&removal.config),
+            r#"{"agent":{"inspector":{"description":"mine"}}}"#
+        );
+    }
+
+    #[test]
+    fn a_record_without_per_path_fields_and_no_playwright_entry_takes_nothing_out() {
+        let installed = json!({"share": "disabled", "mcp": {"theirs": {}}});
+        let removal = opencode_removal(
+            &CONFIG,
+            &object(installed.clone()),
+            RecordKnows::Older {
+                playwright_is_apps: true,
+            },
+            &BTreeMap::new(),
+        );
+        assert!(removal.outcomes.is_empty());
+        assert!(!removal.changes_values());
+        assert_eq!(text(&removal.config), text(&object(installed)));
     }
 
     fn temp_home(label: &str) -> PathBuf {

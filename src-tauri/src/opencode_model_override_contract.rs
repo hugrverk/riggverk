@@ -2827,10 +2827,108 @@ mod backup_lookup {
             manifest["workspace_key"] = json!(other.to_string_lossy());
         });
         assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[test]
+    fn a_manifest_without_a_workspace_key_gives_nothing() {
+        let env = Env::new("lookup-no-workspace");
+        let id = write_over_users_file(&env);
         edit_manifest(&id, |manifest| {
             manifest.as_object_mut().unwrap().remove("workspace_key");
         });
         assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[test]
+    fn a_manifest_with_a_status_this_version_does_not_know_still_resolves() {
+        let env = Env::new("lookup-status");
+        let id = write_over_users_file(&env);
+        edit_manifest(&id, |manifest| {
+            manifest["transaction_status"] = json!("a_status_of_a_later_version");
+        });
+        assert_eq!(
+            lookup(&env, &id),
+            Some(users_config().as_object().unwrap().clone())
+        );
+    }
+
+    #[test]
+    fn a_manifest_over_the_size_bound_gives_nothing() {
+        let env = Env::new("lookup-manifest-bound");
+        let id = write_over_users_file(&env);
+        let bound = crate::managed_state::opencode_removal::MAX_MANIFEST_BYTES as usize;
+        edit_manifest(&id, |manifest| {
+            manifest["padding"] = json!("x".repeat(bound));
+        });
+        assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_manifest_gives_nothing() {
+        let env = Env::new("lookup-linked-manifest");
+        let id = write_over_users_file(&env);
+        let manifest = folder(&id).join("manifest.json");
+        let moved = folder(&id).join("manifest-moved.json");
+        fs::rename(&manifest, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &manifest).unwrap();
+        assert!(fs::read(&manifest).is_ok());
+        assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[test]
+    fn a_manifest_with_two_operations_for_the_file_gives_nothing() {
+        // The app never writes two (the rollback refuses such a manifest), so one that has them
+        // was edited: neither can be told to be the backup the record points to.
+        let env = Env::new("lookup-two-ops");
+        let id = write_over_users_file(&env);
+        edit_manifest(&id, |manifest| {
+            let copy = operation(manifest).clone();
+            manifest["operations"].as_array_mut().unwrap().push(copy);
+        });
+        assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[test]
+    fn the_backup_of_a_real_write_of_tui_json_resolves_to_the_earlier_object() {
+        let env = Env::new("lookup-tui");
+        let tui = env.home.join(".config/opencode/tui.json");
+        fs::create_dir_all(tui.parent().unwrap()).unwrap();
+        fs::write(&tui, "{\n  \"theme\": \"dark\",\n  \"keybinds\": {}\n}\n").unwrap();
+        let id = env.apply().transaction_id;
+        assert_eq!(
+            transaction_backup_object(&env.ws, &env.home, &ArtifactId::OpenCodeTui, &id),
+            Some(
+                json!({"theme": "dark", "keybinds": {}})
+                    .as_object()
+                    .unwrap()
+                    .clone()
+            )
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backup_through_a_linked_folder_inside_the_transaction_gives_nothing() {
+        let env = Env::new("lookup-linked-dir");
+        let id = write_over_users_file(&env);
+        let backup = backup_file(&id);
+        let real = folder(&id).join("artifacts/real");
+        fs::create_dir_all(&real).unwrap();
+        fs::copy(&backup, real.join("opencode-config")).unwrap();
+        std::os::unix::fs::symlink(&real, folder(&id).join("artifacts/linkdir")).unwrap();
+        edit_manifest(&id, |manifest| {
+            operation(manifest)["backup_rel"] = json!("artifacts/linkdir/opencode-config");
+        });
+        assert!(fs::read(folder(&id).join("artifacts/linkdir/opencode-config")).is_ok());
+        assert_eq!(lookup(&env, &id), None);
+        edit_manifest(&id, |manifest| {
+            operation(manifest)["backup_rel"] = json!("artifacts/real/opencode-config");
+        });
+        assert!(
+            lookup(&env, &id).is_some(),
+            "the same file through no link resolves"
+        );
     }
 
     #[test]
@@ -2845,10 +2943,15 @@ mod backup_lookup {
                 .retain(|op| op["artifact"] != artifact);
         });
         assert_eq!(lookup(&env, &id), None);
+    }
+
+    #[test]
+    fn a_write_that_created_tui_json_has_no_backup_to_give() {
+        let env = Env::new("lookup-created-tui");
+        let id = write_over_users_file(&env);
         assert_eq!(
             transaction_backup_object(&env.ws, &env.home, &ArtifactId::OpenCodeTui, &id),
-            None,
-            "the write created tui.json"
+            None
         );
     }
 
