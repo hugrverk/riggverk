@@ -5013,4 +5013,109 @@ mod removal {
             })]
         );
     }
+
+    /// An install whose records then lose their per-path fields, the target off and the removal
+    /// of the Playwright entry applied (the mark set).
+    fn older_record_after_a_removal(label: &str) -> Env {
+        let env = Env::new(label);
+        env.apply();
+        env.make_records_older();
+        set_target(false);
+        env.apply();
+        let record = env.record();
+        assert!(record.after_removal && record.owned_values.is_none());
+        env
+    }
+
+    #[test]
+    fn under_a_record_without_per_path_fields_the_users_edit_while_off_comes_back() {
+        let env = older_record_after_a_removal("on-again-older-edit");
+        let mut config = env.read_config();
+        config["share"] = json!("mine-later");
+        env.write_config(&config);
+        set_target(true);
+        let write = env.apply();
+        let record = env.record();
+        let entry = &record.replaced["share"];
+        assert_eq!(entry.transaction, write.transaction_id);
+        assert_eq!(
+            entry.digest,
+            super::replaced_values::digest(&json!("mine-later"))
+        );
+        assert!(
+            !record.origin_unknown.contains("share"),
+            "{:?}",
+            record.origin_unknown
+        );
+        env.assert_invariant();
+        set_target(false);
+        env.apply();
+        assert_eq!(env.read_config()["share"], "mine-later");
+    }
+
+    #[test]
+    fn under_a_record_without_per_path_fields_the_next_off_gives_back_the_file_before_the_on() {
+        let mut env = older_record_after_a_removal("on-again-older-template");
+        // A newer template changes `share`; `snapshot` stays as the older version wrote it.
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
+        let before_on = fs::read(env.config()).unwrap();
+        set_target(true);
+        let write = env.apply();
+        let record = env.record();
+        assert_eq!(record.replaced["share"].transaction, write.transaction_id);
+        let owned = record.owned_values.clone().expect("per-path fields now");
+        assert!(
+            !owned.contains_key("snapshot"),
+            "an equal value is not adopted"
+        );
+        assert!(
+            record.origin_unknown.is_empty(),
+            "{:?}",
+            record.origin_unknown
+        );
+        set_target(false);
+        env.apply();
+        assert_eq!(fs::read(env.config()).unwrap(), before_on);
+    }
+
+    #[test]
+    fn a_marked_record_stripped_by_a_rollback_records_the_next_write_like_a_first_install() {
+        use super::replaced_values::{crash_and_recover, Crash};
+        let env = Env::new("on-again-stripped");
+        env.apply();
+        set_target(false);
+        env.apply();
+        set_target(true);
+        let on = env.apply();
+        // The user changes a managed key; the on-again write is rolled back, the file kept.
+        let mut edited = env.read_config();
+        edited["share"] = json!("mine-later");
+        env.write_config(&edited);
+        crash_and_recover(
+            &env,
+            &on,
+            Crash::AfterStateWrite,
+            &ArtifactId::OpenCodeConfig,
+        );
+        let record = env.record();
+        assert!(
+            record.after_removal && record.owned_values.is_none(),
+            "{record:?}"
+        );
+        let write = env.apply();
+        let record = env.record();
+        let entry = &record.replaced["share"];
+        assert_eq!(entry.transaction, write.transaction_id);
+        assert_eq!(
+            entry.digest,
+            super::replaced_values::digest(&json!("mine-later"))
+        );
+        assert!(
+            record.origin_unknown.is_empty(),
+            "{:?}",
+            record.origin_unknown
+        );
+    }
 }

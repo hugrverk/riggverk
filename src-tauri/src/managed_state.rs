@@ -1099,51 +1099,15 @@ fn after_write(
 /// `model` no override sets, the user's own role model) and an object that was there stay as they
 /// are. The Playwright entry is the exception: it holds the app's own paths and pinned version, and
 /// the planner writes over a recorded file only while its record holds, so the entry is the app's,
-/// with no mark. Except after a removal of the app's values (`users_entry`: the transaction of
-/// this write): the planner no longer gates the write then, and the removal took the app's entry
-/// out or left one the user had changed, so an entry the file holds is the user's, replaced as
-/// [`after_write`] replaces a value (one equal to the app's is not adopted).
+/// with no mark.
 fn after_older_write(before: &Paths, after: &Paths, set: &BTreeSet<String>) -> EarlierValues {
-    older_write(before, after, set, None)
-}
-
-/// [`after_older_write`] for the first write after a removal of the app's values, in
-/// `transaction`.
-fn after_older_write_after_removal(
-    before: &Paths,
-    after: &Paths,
-    set: &BTreeSet<String>,
-    transaction: &str,
-) -> EarlierValues {
-    older_write(before, after, set, Some(transaction))
-}
-
-fn older_write(
-    before: &Paths,
-    after: &Paths,
-    set: &BTreeSet<String>,
-    users_entry: Option<&str>,
-) -> EarlierValues {
     const PLAYWRIGHT: &str = "mcp.playwright";
     let mut values = EarlierValues::default();
     for (path, digest) in &after.values {
         match before.values.get(path) {
             None => {}
             Some(_) if after.objects.contains(path) || !set.contains(path) => continue,
-            Some(earlier) if path == PLAYWRIGHT => {
-                if let Some(transaction) = users_entry {
-                    if earlier == digest {
-                        continue;
-                    }
-                    values.replaced.insert(
-                        path.clone(),
-                        ReplacedValue {
-                            digest: earlier.clone(),
-                            transaction: transaction.to_string(),
-                        },
-                    );
-                }
-            }
+            Some(_) if path == PLAYWRIGHT => {}
             Some(_) => {
                 values.origin_unknown.insert(path.clone());
             }
@@ -1321,19 +1285,14 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
             let dest = artifact.resolve_dest(home, runtime_root).ok()?;
             let file_after = read_opencode_file_paths(&artifact, &dest)?;
             Some(match (before, known.clone()) {
-                (Some(before), None) => {
+                // The first write after a removal records as one over a file without a record:
+                // every value it goes over that is not equal to the app's is pointed to.
+                (Some(before), None) if before.after_removal => {
+                    after_write(None, &file_before, &file_after, transaction.id)
+                }
+                (Some(_), None) => {
                     let set = opencode_written_paths(&artifact, bundled_root, home)?;
-                    // After a removal the Playwright entry the file holds is the user's.
-                    if before.after_removal {
-                        after_older_write_after_removal(
-                            &file_before,
-                            &file_after,
-                            &set,
-                            transaction.id,
-                        )
-                    } else {
-                        after_older_write(&file_before, &file_after, &set)
-                    }
+                    after_older_write(&file_before, &file_after, &set)
                 }
                 (_, known) => after_write(known, &file_before, &file_after, transaction.id),
             })
