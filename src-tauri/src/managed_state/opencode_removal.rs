@@ -282,11 +282,43 @@ fn put_in_place(
     }
 }
 
+/// The bytes a removal writes to `opencode.json`: `config` (see [`opencode_removal`]) through
+/// the apply's writer, which keeps the raw bytes of a `model` or `small_model` the removal leaves
+/// as `current` (the file's text now) holds it.
+#[allow(dead_code)] // Called by the apply from slice 6a-2 on.
+pub(crate) fn render_opencode_config_removal(
+    current: &str,
+    config: &serde_json::Map<String, serde_json::Value>,
+) -> Result<String, String> {
+    crate::commands::serialize_opencode_preserving_models(
+        current,
+        &serde_json::Value::Object(config.clone()),
+    )
+}
+
+/// The bytes a removal writes to `tui.json`: `config` through the apply's writer, which keeps no
+/// bytes of the file as it is.
+#[allow(dead_code)] // Called by the apply from slice 6a-2 on.
+pub(crate) fn render_opencode_tui_removal(
+    config: serde_json::Map<String, serde_json::Value>,
+) -> Result<String, String> {
+    crate::opencode_tui::render(config)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{created_object_digest, ReplacedValue};
+    use super::super::{after_write, created_object_digest, ReplacedValue};
     use super::*;
     use serde_json::{json, Map, Value};
+    use std::path::PathBuf;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!("opencode-removal-{label}-{nonce}"))
+    }
 
     const CONFIG: ArtifactId = ArtifactId::OpenCodeConfig;
 
@@ -744,5 +776,171 @@ mod tests {
         );
         assert!(removal.outcomes.is_empty());
         assert_eq!(text(&removal.config), text(&object(tui)));
+    }
+
+    fn temp_home(label: &str) -> PathBuf {
+        let home = temp_dir(label).join("home");
+        fs::create_dir_all(&home).unwrap();
+        home
+    }
+
+    fn template(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../resources/default-workspace/templates")
+            .join(name)
+    }
+
+    /// `current` as the apply writes it: the real render and merge of `opencode.json`.
+    fn write_opencode_config(current: &str, home: &Path) -> String {
+        let template: Value =
+            serde_json::from_str(&fs::read_to_string(template("opencode.json")).unwrap()).unwrap();
+        let rendered =
+            crate::commands::render_expected_opencode_config(&template, home).expect("render");
+        let installed: Value = serde_json::from_str(current).unwrap();
+        let merged = crate::commands::merge_managed_opencode_config(
+            &installed,
+            &crate::commands::managed_opencode_install_projection(
+                &installed,
+                &rendered,
+                &crate::commands::AppRoleModels::default(),
+            ),
+        );
+        crate::commands::serialize_opencode_preserving_models(current, &merged).unwrap()
+    }
+
+    /// What the record knows after a write that turned `before` (`None`: no file) into
+    /// `after`, in transaction `1`, as the record pass decides it.
+    fn after(artifact: &ArtifactId, before: Option<&str>, after: &str) -> EarlierValues {
+        let paths = |text: &str| {
+            opencode_file_paths(artifact, &object(serde_json::from_str(text).unwrap()))
+        };
+        after_write(
+            None,
+            &before.map(paths).unwrap_or_default(),
+            &paths(after),
+            "1",
+        )
+    }
+
+    /// A file of the user's in the writer's form: two-space indentation, a final newline,
+    /// nothing serde normalises except the raw bytes of a `model` the writer keeps.
+    const USERS_OPENCODE_JSON: &str = r#"{
+  "model": "mine\/large",
+  "share": "manual",
+  "provider": {
+    "mine": {
+      "options": {
+        "apiKey": "DUMMY-KEY-9c1"
+      }
+    }
+  },
+  "mcp": {
+    "theirs": {
+      "type": "remote",
+      "url": "https://example.invalid/DUMMY-URL-0d2"
+    },
+    "playwright": {
+      "type": "local",
+      "environment": {
+        "TOKEN": "DUMMY-SECRET-1e3"
+      }
+    }
+  },
+  "permission": {
+    "bash": "ask"
+  },
+  "plugin": [
+    "mine"
+  ]
+}
+"#;
+
+    #[test]
+    fn a_write_then_a_removal_gives_back_a_writer_form_opencode_json_byte_for_byte() {
+        let _lock = crate::test_env::guard::lock();
+        let home = temp_home("opencode-bytes");
+        let written = write_opencode_config(USERS_OPENCODE_JSON, &home);
+        assert_ne!(written, USERS_OPENCODE_JSON);
+        assert!(written.contains(r#""model": "mine\/large""#), "{written}");
+        let known = after(&CONFIG, Some(USERS_OPENCODE_JSON), &written);
+        let replaced: Vec<&String> = known.replaced.keys().collect();
+        assert_eq!(replaced, ["mcp.playwright", "permission", "share"]);
+        let backup = backups(&[("1", serde_json::from_str(USERS_OPENCODE_JSON).unwrap())]);
+        let installed = object(serde_json::from_str(&written).unwrap());
+        let removal = opencode_removal(&CONFIG, &installed, RecordKnows::PerPath(&known), &backup);
+        assert_eq!(
+            removal.leaves.restored,
+            ["mcp.playwright", "permission", "share"]
+        );
+        assert!(!removal.leaves.removed.is_empty());
+        let bytes = render_opencode_config_removal(&written, &removal.config).unwrap();
+        assert_eq!(bytes, USERS_OPENCODE_JSON);
+        let _ = fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn a_removal_from_an_opencode_json_the_write_created_leaves_an_empty_object() {
+        let _lock = crate::test_env::guard::lock();
+        let home = temp_home("opencode-created");
+        // The apply merges into `{}` when there is no file.
+        let written = write_opencode_config("{}", &home);
+        let known = after(&CONFIG, None, &written);
+        assert!(known.replaced.is_empty());
+        let installed = object(serde_json::from_str(&written).unwrap());
+        let removal = opencode_removal(
+            &CONFIG,
+            &installed,
+            RecordKnows::PerPath(&known),
+            &BTreeMap::new(),
+        );
+        assert!(removal.changes_values());
+        let bytes = render_opencode_config_removal(&written, &removal.config).unwrap();
+        assert_eq!(bytes, "{}\n");
+        let _ = fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    const USERS_TUI_JSON: &str = r#"{
+  "keybinds": {
+    "leader": "ctrl+x"
+  },
+  "theme": "dark",
+  "plugin": [
+    "DUMMY-PLUGIN-2f4"
+  ]
+}
+"#;
+
+    #[test]
+    fn a_write_then_a_removal_gives_back_a_writer_form_tui_json_byte_for_byte() {
+        let dir = temp_home("tui-bytes");
+        let dest = dir.join("tui.json");
+        fs::write(&dest, USERS_TUI_JSON).unwrap();
+        let tui = ArtifactId::OpenCodeTui;
+        let written = crate::opencode_tui::render_install(&template("tui.json"), &dest).unwrap();
+        assert_ne!(written, USERS_TUI_JSON);
+        let known = after(&tui, Some(USERS_TUI_JSON), &written);
+        let backup = backups(&[("1", serde_json::from_str(USERS_TUI_JSON).unwrap())]);
+        let installed = object(serde_json::from_str(&written).unwrap());
+        let removal = opencode_removal(&tui, &installed, RecordKnows::PerPath(&known), &backup);
+        assert_eq!(removal.leaves.restored, ["theme"]);
+        assert_eq!(removal.outcomes.len(), 6, "{:?}", removal.outcomes);
+        assert_eq!(
+            render_opencode_tui_removal(removal.config).unwrap(),
+            USERS_TUI_JSON
+        );
+
+        // A file the write created ends as an empty object.
+        let created = dir.join("created.json");
+        let written = crate::opencode_tui::render_install(&template("tui.json"), &created).unwrap();
+        let known = after(&tui, None, &written);
+        let installed = object(serde_json::from_str(&written).unwrap());
+        let removal = opencode_removal(
+            &tui,
+            &installed,
+            RecordKnows::PerPath(&known),
+            &BTreeMap::new(),
+        );
+        assert_eq!(render_opencode_tui_removal(removal.config).unwrap(), "{}\n");
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 }
