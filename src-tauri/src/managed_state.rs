@@ -948,33 +948,17 @@ fn after_write(
 /// see [`opencode_written_paths`]) that the file already held is the app's from now on and of
 /// unknown origin, equal or not, never a value of the user's. A path the write does not set (a
 /// `model` no override sets, the user's own role model) and an object that was there stay as they
-/// are. The Playwright entry is the exception: it holds the app's own paths and pinned version, so
-/// it is the app's while it is unchanged, or while the file is as the app last wrote it (`held`:
-/// its managed projection has the record's `hash`), and otherwise went over an entry of the user's.
-fn after_older_write(
-    held: bool,
-    before: &Paths,
-    after: &Paths,
-    set: &BTreeSet<String>,
-    transaction: &str,
-) -> EarlierValues {
+/// are. The Playwright entry is the exception: it holds the app's own paths and pinned version, and
+/// the planner writes over a recorded file only while its record holds, so the entry is the app's,
+/// with no mark.
+fn after_older_write(before: &Paths, after: &Paths, set: &BTreeSet<String>) -> EarlierValues {
     const PLAYWRIGHT: &str = "mcp.playwright";
     let mut values = EarlierValues::default();
     for (path, digest) in &after.values {
         match before.values.get(path) {
             None => {}
             Some(_) if after.objects.contains(path) || !set.contains(path) => continue,
-            Some(earlier) if path == PLAYWRIGHT => {
-                if earlier != digest && !held {
-                    values.replaced.insert(
-                        path.clone(),
-                        ReplacedValue {
-                            digest: earlier.clone(),
-                            transaction: transaction.to_string(),
-                        },
-                    );
-                }
-            }
+            Some(_) if path == PLAYWRIGHT => {}
             Some(_) => {
                 values.origin_unknown.insert(path.clone());
             }
@@ -1125,19 +1109,9 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
             let dest = artifact.resolve_dest(home, runtime_root).ok()?;
             let file_after = read_opencode_file_paths(&artifact, &dest)?;
             Some(match (before, known.clone()) {
-                (Some(older), None) => {
-                    let held = artifact == ArtifactId::OpenCodeConfig
-                        && backup.is_some_and(|backup| {
-                            setup_fingerprint::artifact_installed_managed_digest_from_path(
-                                &artifact,
-                                &backup,
-                                runtime_root,
-                                home,
-                            )
-                            .is_ok_and(|projection| projection == older.hash)
-                        });
+                (Some(_), None) => {
                     let set = opencode_written_paths(&artifact, bundled_root, home)?;
-                    after_older_write(held, &file_before, &file_after, &set, transaction.id)
+                    after_older_write(&file_before, &file_after, &set)
                 }
                 (_, known) => after_write(known, &file_before, &file_after, transaction.id),
             })
@@ -1814,7 +1788,7 @@ mod tests {
             "model": "mine/main",
             "mcp": {"playwright": entry.clone()},
         }));
-        let written = after_older_write(true, &before, &after, &set_paths(rendered.clone()), "1");
+        let written = after_older_write(&before, &after, &set_paths(rendered.clone()));
         let owned: Vec<&str> = written.owned.keys().map(String::as_str).collect();
         // `lsp` is added; `share` and `permission` were set over values nobody knows the origin
         // of, equal or not; the unchanged Playwright entry is the app's; `model`, which the write
@@ -1826,31 +1800,20 @@ mod tests {
         );
         assert!(written.replaced.is_empty(), "{:?}", written.replaced);
 
-        // An entry that differs counts as the app's while the file is as the app last wrote it.
+        // An entry that differs is the app's too: the planner wrote over it.
         let newer = json!({"mcp": {"playwright": {"command": ["npx", "x"]}}});
-        let set = set_paths(newer.clone());
-        let held = after_older_write(true, &before, &config_paths(newer.clone()), &set, "1");
-        assert!(held.owned.contains_key("mcp.playwright"));
-        assert!(held.replaced.is_empty() && held.origin_unknown.is_empty());
-        // Otherwise it went over an entry of the user's.
-        let users = after_older_write(false, &before, &config_paths(newer), &set, "1");
-        assert!(users.owned.contains_key("mcp.playwright"));
-        assert_eq!(
-            users.replaced["mcp.playwright"].digest,
-            value_digest(entry.clone())
-        );
-        assert!(users.origin_unknown.is_empty());
+        let changed = after_older_write(&before, &config_paths(newer.clone()), &set_paths(newer));
+        assert!(changed.owned.contains_key("mcp.playwright"));
+        assert!(changed.replaced.is_empty() && changed.origin_unknown.is_empty());
     }
 
     #[test]
     fn a_value_of_unknown_origin_stays_so_through_later_template_changes() {
         use serde_json::json;
         let first = after_older_write(
-            true,
             &config_paths(json!({"share": "manual", "permission": {"bash": "ask"}})),
             &config_paths(json!({"share": "disabled", "permission": {"bash": "ask"}})),
             &set_paths(json!({"share": "disabled", "permission": {"bash": "ask"}})),
-            "1",
         );
         let second = after_write(
             Some(first),

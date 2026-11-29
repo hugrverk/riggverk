@@ -1969,4 +1969,50 @@ pub(crate) mod replaced_values {
             assert!(!record.replaced.contains_key(path), "{path}");
         }
     }
+
+    #[test]
+    fn an_older_records_playwright_entry_is_the_apps_whenever_the_planner_lets_the_write_through() {
+        let mut env = Env::new("older-holds");
+        env.write_config(&json!({}));
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            Some("cheap/fast".into()),
+            None,
+        )
+        .expect("override");
+        env.apply();
+        // A record as a version before `role_models` kept it: its hash digests every role model.
+        env.make_records_older();
+        let mut state = read_managed_state(&env.ws).unwrap();
+        for record in &mut state.artifacts {
+            record.role_models.clear();
+        }
+        crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+        // After the reset the pins are no longer proven, so the managed projection differs from
+        // the record's hash; the planner still lets an update through (`opencode_record_holds`).
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        let projection = crate::setup_fingerprint::artifact_installed_managed_digest(
+            &ArtifactId::OpenCodeConfig,
+            &env.ws,
+            &env.home,
+        )
+        .unwrap();
+        assert_ne!(projection, env.record().hash);
+        env.ship_template(|template| {
+            template["mcp"]["playwright"]["command"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("--headless"));
+        });
+        env.apply();
+        let record = env.record();
+        assert!(record.owned_values.unwrap().contains_key("mcp.playwright"));
+        assert!(
+            !record.replaced.contains_key("mcp.playwright"),
+            "{:?}",
+            record.replaced
+        );
+        assert!(!record.origin_unknown.contains("mcp.playwright"));
+    }
 }
