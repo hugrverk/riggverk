@@ -1025,7 +1025,7 @@ fn pins_from_a_record_without_role_models_stay_after_a_reset_and_are_no_conflict
 
 /// What the ownership record of `opencode.json` says the app added and replaced, through real
 /// previews and applies against a temp HOME. The values are dummies; none may reach the record.
-mod replaced_values {
+pub(crate) mod replaced_values {
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -1046,6 +1046,8 @@ mod replaced_values {
         pub(super) ws: PathBuf,
         // Drop order matters: the bundle override and the environment go before the lock.
         bundle: Option<crate::setup_roots::test_bundle::Guard>,
+        /// The Playwright variables of the process, which `EnvRestore` does not put back.
+        playwright: Vec<(&'static str, Option<String>)>,
         _restore: guard::EnvRestore,
         _lock: std::sync::MutexGuard<'static, ()>,
     }
@@ -1063,13 +1065,17 @@ mod replaced_values {
             fs::create_dir_all(base.join("workspace")).expect("workspace");
             crate::test_env::set_test_user_dirs(&base.join("home"));
             let ws = base.join("workspace").canonicalize().expect("workspace");
+            let playwright = PLAYWRIGHT_VARS
+                .iter()
+                .map(|name| (*name, std::env::var(name).ok()))
+                .collect();
             unsafe {
                 std::env::set_var("RIGGVERK_WORKSPACE_PATH", &ws);
                 std::env::set_var("RIGGVERK_BACKUP_DIR", base.join("backups"));
                 std::env::remove_var("CODEX_HOME");
-                std::env::remove_var("PLAYWRIGHT_MCP_CONFIG_PATH");
-                std::env::remove_var("PLAYWRIGHT_BROWSERS_PATH");
-                std::env::remove_var("PLAYWRIGHT_MCP_VERSION");
+                for name in PLAYWRIGHT_VARS {
+                    std::env::remove_var(name);
+                }
             }
             let home = crate::agent_targets::home_dir().expect("resolved home");
             Self {
@@ -1077,6 +1083,7 @@ mod replaced_values {
                 home,
                 ws,
                 bundle: None,
+                playwright,
                 _restore: restore,
                 _lock: lock,
             }
@@ -1211,9 +1218,20 @@ mod replaced_values {
     impl Drop for Env {
         fn drop(&mut self) {
             self.bundle = None;
+            for (name, value) in &self.playwright {
+                if let Some(value) = value {
+                    unsafe { std::env::set_var(name, value) };
+                }
+            }
             let _ = fs::remove_dir_all(&self.base);
         }
     }
+
+    const PLAYWRIGHT_VARS: [&str; 3] = [
+        "PLAYWRIGHT_MCP_CONFIG_PATH",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_MCP_VERSION",
+    ];
 
     pub(super) fn copy_tree(from: &Path, to: &Path) {
         fs::create_dir_all(to).expect("create dir");
@@ -1641,11 +1659,23 @@ mod replaced_values {
         assert!(!env.state_text().contains("DUMMY"));
     }
 
+    /// The status and the uninstall preview as the app shows them, without the one-time
+    /// fingerprint and token.
+    pub(crate) fn status_and_uninstall_text() -> String {
+        let status = crate::commands::get_installation_status(vec![]).expect("status");
+        let mut uninstall = crate::commands::preview_uninstall().expect("uninstall preview");
+        uninstall.plan_fingerprint = None;
+        uninstall.preview_token = None;
+        serde_json::to_string(&status).unwrap() + &serde_json::to_string(&uninstall).unwrap()
+    }
+
     /// A preview and an apply of a template change, from the same file and the same record:
-    /// the plan as shown, the bytes written and the record `hash`.
-    fn plan_bytes_and_hash(env: &Env) -> (String, Vec<u8>, String) {
-        let plan = env.plan_text();
+    /// the plan as shown, the status and uninstall preview before and after, the bytes written and
+    /// the record `hash`.
+    fn plan_bytes_and_hash(env: &Env) -> (String, String, Vec<u8>, String) {
+        let plan = env.plan_text() + &status_and_uninstall_text();
         env.apply();
+        let after = status_and_uninstall_text();
         let hash = env.record().hash;
         let installed = crate::setup_fingerprint::artifact_installed_managed_digest(
             &ArtifactId::OpenCodeConfig,
@@ -1657,7 +1687,7 @@ mod replaced_values {
             hash, installed,
             "the record hash is the installed projection"
         );
-        (plan, fs::read(env.config()).unwrap(), hash)
+        (plan, after, fs::read(env.config()).unwrap(), hash)
     }
 
     #[test]
@@ -1805,5 +1835,28 @@ mod replaced_values {
         let record = env.record();
         assert_eq!(record.owned_values, Some(Default::default()));
         assert!(record.replaced.is_empty() && record.origin_unknown.is_empty());
+    }
+
+    #[test]
+    fn uninstall_keeps_the_opencode_records_and_their_earlier_values() {
+        let env = Env::new("uninstall");
+        env.write_config(&users_config());
+        // The rules file is removable, so the uninstall has something to remove.
+        env.apply_surfaces(&[SURFACE, "open_code_rules"]);
+        let recorded = env.record();
+        let bytes = fs::read(env.config()).unwrap();
+        let plan = crate::commands::preview_uninstall().expect("uninstall preview");
+        let result = crate::commands::apply_uninstall(plan.plan_fingerprint, plan.preview_token)
+            .expect("uninstall");
+        assert!(result.success, "uninstall: {}", result.message);
+        assert_eq!(fs::read(env.config()).unwrap(), bytes);
+        assert_eq!(env.record(), recorded);
+        assert!(crate::commands::backups::backup_root()
+            .unwrap()
+            .join("setup")
+            .join(&recorded.replaced["share"].transaction)
+            .join("artifacts/opencode-config")
+            .is_file());
+        env.assert_invariant();
     }
 }

@@ -601,11 +601,15 @@ mod tests {
             let mut plan = preview_setup(vec![SURFACE.to_string()]).expect("preview");
             plan.plan_fingerprint = None;
             plan.preview_token = None;
-            let plan = serde_json::to_string(&plan).unwrap();
+            let plan = serde_json::to_string(&plan).unwrap()
+                + &crate::opencode_model_override_contract::replaced_values::status_and_uninstall_text();
             env.apply();
             let hash = env.record().expect("record");
             assert_eq!(hash, env.installed_managed_digest());
-            (plan, env.read_tui(), hash)
+            let after =
+                crate::opencode_model_override_contract::replaced_values::status_and_uninstall_text(
+                );
+            (plan, after, env.read_tui(), hash)
         };
         let with_fields = run();
         env.write_tui(&file);
