@@ -3970,6 +3970,17 @@ pub fn artifact_unchanged_since_apply(
     if current_managed != expected_managed {
         return Err(CHANGED_SINCE_APPLY.into());
     }
+    // The managed digest sorts keys; rules reordered inside a managed value are a change too.
+    if let Some(expected_ordered) = op.post_apply_ordered_digest.as_deref() {
+        let current_ordered = crate::setup_fingerprint::artifact_installed_ordered_managed_digest(
+            &op.artifact,
+            workspace_root,
+            home,
+        )?;
+        if current_ordered.as_deref() != Some(expected_ordered) {
+            return Err(CHANGED_SINCE_APPLY.into());
+        }
+    }
     Ok(())
 }
 

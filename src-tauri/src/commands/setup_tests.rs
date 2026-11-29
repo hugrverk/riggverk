@@ -1651,6 +1651,54 @@ fn mark_interrupted(env: &TempSetupEnv, transaction_id: &str) {
 }
 
 #[test]
+fn reconcile_keeps_an_opencode_config_whose_permission_rules_were_reordered() {
+    let env = TempSetupEnv::new("reconcile-permission-order");
+    let config = env.home.join(".config/opencode/opencode.json");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "{}").unwrap();
+    let planned: Vec<_> = env
+        .plan(&[SetupSurfaceId::OpenCodeConfig])
+        .into_iter()
+        .filter(|p| p.artifact == ArtifactId::OpenCodeConfig)
+        .collect();
+    assert_eq!(planned.len(), 1);
+    assert_eq!(
+        planned[0].rollback_action,
+        setup_transaction::RollbackAction::RestoreManagedConfigFile
+    );
+    let result = apply_planned_artifacts(&planned, vec![], None, &mut ProgressReporter::silent());
+    assert!(result.success, "apply: {}", result.message);
+
+    // The app stopped before the apply finished; the user reordered the rules since.
+    mark_interrupted(&env, &result.transaction_id);
+    let mut installed: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    let reversed: serde_json::Map<String, serde_json::Value> = installed["permission"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .rev()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    installed["permission"] = serde_json::Value::Object(reversed);
+    fs::write(&config, installed.to_string()).unwrap();
+    let before = fs::read(&config).unwrap();
+
+    reconcile_interrupted_setup_transactions(&env.ws, &env.home)
+        .expect("a kept user edit does not block setup");
+    // Compared without printing the file.
+    assert!(
+        fs::read(&config).unwrap() == before,
+        "the reordered file is kept"
+    );
+    let manifest = read_manifest(&result.transaction_id);
+    assert_eq!(
+        manifest.operations[0].rollback_status,
+        setup_transaction::RollbackStatus::Failed
+    );
+}
+
+#[test]
 fn an_apply_reconciles_interrupted_transactions_before_it_checks_the_preview() {
     let env = TempSetupEnv::new("reconcile-before-check");
     let surfaces = vec!["codex_agents".to_string()];
