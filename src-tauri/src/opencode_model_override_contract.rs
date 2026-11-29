@@ -3100,9 +3100,10 @@ mod removal {
 
     use serde_json::{json, Value};
 
+    use super::replaced_values::at;
     use super::replaced_values::Env;
     use crate::artifact_registry::ArtifactId;
-    use crate::commands::setup::preview_setup;
+    use crate::commands::setup::{apply_setup, preview_setup, SetupResult};
     use crate::setup_lifecycle::{OperationKind, SetupPlan, SetupSurfaceId};
 
     const SURFACE: &str = "open_code_config";
@@ -3665,5 +3666,146 @@ mod removal {
         assert!(!crate::setup_transaction::opencode_retiring(
             &env.ws, &env.home
         ));
+    }
+
+    /// Applies `plan` as the review would, without asserting that it succeeds.
+    pub(super) fn apply_plan(plan: SetupPlan) -> SetupResult {
+        apply_setup(
+            vec![SURFACE.to_string()],
+            false,
+            plan.plan_fingerprint,
+            plan.preview_token,
+        )
+        .expect("apply")
+    }
+
+    #[test]
+    fn target_off_after_a_fresh_install_takes_out_everything_the_app_added() {
+        let env = Env::new("off-fresh-apply");
+        env.apply();
+        let sidecar_bytes = fs::read(sidecar(&env)).unwrap();
+        set_target(false);
+        env.apply();
+        assert_eq!(fs::read_to_string(env.config()).unwrap(), "{}\n");
+        assert_eq!(fs::read_to_string(tui(&env)).unwrap(), "{}\n");
+        assert_eq!(fs::read(sidecar(&env)).unwrap(), sidecar_bytes);
+        // Nothing is left to take out.
+        assert!(preview().operations.is_empty());
+    }
+
+    #[test]
+    fn target_off_puts_the_users_earlier_values_back_and_keeps_their_other_keys() {
+        let env = Env::new("off-users-apply");
+        let users = users_config();
+        env.write_config(&users);
+        env.apply();
+        set_target(false);
+        env.apply();
+        let after = env.read_config();
+        for path in ["share", "permission", "mcp.playwright"] {
+            assert_eq!(
+                serde_json::to_string(at(&after, path).unwrap()).unwrap(),
+                serde_json::to_string(at(&users, path).unwrap()).unwrap(),
+                "{path}"
+            );
+        }
+        for path in ["provider", "mcp.theirs", "agent"] {
+            assert_eq!(at(&after, path), at(&users, path), "{path}");
+        }
+        assert_eq!(
+            serde_json::to_string(&after).unwrap(),
+            serde_json::to_string(&users).unwrap(),
+            "every key of the user's in its place, nothing of the app's"
+        );
+    }
+
+    #[test]
+    fn an_edit_between_preview_and_apply_is_refused_and_the_file_stays_as_left() {
+        for key in ["share", "plugin"] {
+            let env = Env::new("off-edit");
+            env.apply();
+            set_target(false);
+            let plan = preview();
+            let mut config = env.read_config();
+            config[key] = json!("DUMMY-EDIT-0f6");
+            env.write_config(&config);
+            let bytes = fs::read(env.config()).unwrap();
+            let error = apply_setup(
+                vec![SURFACE.to_string()],
+                false,
+                plan.plan_fingerprint,
+                plan.preview_token,
+            )
+            .expect_err("refused");
+            assert!(
+                error.contains("Plan fingerprint mismatch: state changed after preview"),
+                "{key}: {error}"
+            );
+            assert!(!error.contains("DUMMY"));
+            assert_eq!(fs::read(env.config()).unwrap(), bytes, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_removal_whose_validation_fails_gets_the_earlier_bytes_back() {
+        let env = Env::new("off-validation");
+        env.write_config(&users_config());
+        env.apply();
+        let config = fs::read(env.config()).unwrap();
+        let tui_bytes = fs::read(tui(&env)).unwrap();
+        set_target(false);
+        let plan = preview();
+        crate::commands::setup::fail_validation_of(Some(ArtifactId::OpenCodeConfig));
+        let result = apply_plan(plan);
+        crate::commands::setup::fail_validation_of(None);
+        assert!(!result.success, "{}", result.message);
+        assert!(result.message.contains("validation"), "{}", result.message);
+        assert_eq!(fs::read(env.config()).unwrap(), config);
+        assert_eq!(fs::read(tui(&env)).unwrap(), tui_bytes);
+        let text = format!("{} {:?}", result.message, result.failed);
+        for dummy in DUMMIES {
+            assert!(!text.contains(dummy), "{dummy}");
+        }
+    }
+
+    /// A user's `opencode.json` in the writer's form, with the raw bytes of a model the writer
+    /// keeps.
+    pub(super) const USERS_WRITER_FORM: &str = r#"{
+  "model": "mine\/large",
+  "share": "manual",
+  "provider": {
+    "mine": {
+      "options": {
+        "apiKey": "DUMMY-KEY-8d4"
+      }
+    }
+  },
+  "mcp": {
+    "theirs": {
+      "type": "remote"
+    },
+    "playwright": {
+      "type": "local",
+      "environment": {
+        "TOKEN": "DUMMY-TOKEN-6b2"
+      }
+    }
+  },
+  "permission": {
+    "bash": "ask"
+  }
+}
+"#;
+
+    #[test]
+    fn a_write_then_a_removal_gives_back_a_writer_form_file_byte_for_byte() {
+        let env = Env::new("off-bytes");
+        fs::create_dir_all(env.config().parent().unwrap()).unwrap();
+        fs::write(env.config(), USERS_WRITER_FORM).unwrap();
+        env.apply();
+        assert_ne!(fs::read_to_string(env.config()).unwrap(), USERS_WRITER_FORM);
+        set_target(false);
+        env.apply();
+        assert_eq!(fs::read_to_string(env.config()).unwrap(), USERS_WRITER_FORM);
     }
 }

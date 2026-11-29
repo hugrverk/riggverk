@@ -1031,6 +1031,38 @@ fn apply_mcp_entry_removal(
         .map_err(|e| format!("write MCP file {}: {e}", dest.display()))
 }
 
+/// Write the planned content of `opencode.json` or `tui.json` without the app's values: every other
+/// key with its value and its place, an earlier value of the user's back in its place. It is
+/// written only over the file it was planned from, with the writer of that file's own write
+/// (`opencode.json` owner-only, as it can hold provider keys).
+fn apply_opencode_removal(
+    artifact: &crate::artifact_registry::ArtifactId,
+    dest: &Path,
+    root: &Path,
+    rewrite: &setup_transaction::RulesRewrite,
+) -> Result<(), String> {
+    let installed = if dest.exists() {
+        crate::stable_digest::file(dest)?
+    } else {
+        crate::setup_fingerprint::ABSENT_DIGEST.to_string()
+    };
+    let config = *artifact == crate::artifact_registry::ArtifactId::OpenCodeConfig;
+    let name = if config { "opencode.json" } else { "tui.json" };
+    if installed != rewrite.expected_installed_digest {
+        return Err(format!("{name} changed since preview; preview again"));
+    }
+    if config {
+        crate::safe_filesystem::write_private_regular_file_atomic(
+            dest,
+            rewrite.content.as_bytes(),
+            root,
+        )
+    } else {
+        crate::safe_filesystem::write_regular_file_atomic(dest, rewrite.content.as_bytes(), root)
+    }
+    .map_err(|e| format!("write {name} {}: {e}", dest.display()))
+}
+
 /// A skill or agent file is replaced or removed only while it still holds what the backup holds
 /// (or is still absent when nothing was backed up). Otherwise someone edited it after the backup,
 /// and the write would lose that edit, since an undo restores the older backup. Other artifacts
@@ -1058,6 +1090,24 @@ fn ensure_unchanged_since_backup(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_VALIDATION_OF: std::cell::RefCell<Option<crate::artifact_registry::ArtifactId>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Makes the post-apply validation of `artifact` fail on this thread, to test what a failed apply
+/// leaves; `None` ends it.
+#[cfg(test)]
+pub(crate) fn fail_validation_of(artifact: Option<crate::artifact_registry::ArtifactId>) {
+    FAIL_VALIDATION_OF.with(|failing| *failing.borrow_mut() = artifact);
+}
+
+#[cfg(test)]
+fn forced_validation_failure(artifact: &crate::artifact_registry::ArtifactId) -> bool {
+    FAIL_VALIDATION_OF.with(|failing| failing.borrow().as_ref() == Some(artifact))
 }
 
 fn apply_single_artifact(
@@ -1121,6 +1171,18 @@ fn apply_single_artifact(
             sources,
             rules_rewrite,
         );
+    }
+
+    // The removal of the app's values from `opencode.json` or `tui.json` carries the file without
+    // them, written as each file's own write writes it and only over the file it was planned from.
+    if matches!(
+        artifact,
+        crate::artifact_registry::ArtifactId::OpenCodeConfig
+            | crate::artifact_registry::ArtifactId::OpenCodeTui
+    ) {
+        if let Some(rewrite) = rules_rewrite.filter(|_| overwrite.is_none()) {
+            return apply_opencode_removal(artifact, &dest, &root, rewrite);
+        }
     }
 
     // Every Playwright entry starts `npx --prefix <npx prefix>` in the output folder: both exist
@@ -1882,6 +1944,12 @@ fn run_planned_artifacts(
             .map_err(|e| format!("post-apply full digest: {e}"))?;
             Ok((managed, full))
         });
+        #[cfg(test)]
+        let validation =
+            validation.and_then(|digests| match forced_validation_failure(&p.artifact) {
+                true => Err("validation failed: forced by a test".to_string()),
+                false => Ok(digests),
+            });
         let (post_apply_digest, post_apply_full_digest) = match validation {
             Ok(digests) => digests,
             Err(e) => {
