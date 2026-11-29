@@ -2669,6 +2669,15 @@ mod tests {
                     1,
                     "the status names the surface for its note"
                 );
+                let row = &serde_json::to_value(&named).unwrap()["surfaces"][0];
+                assert_eq!(row["surface"], json!(env.wire()));
+                assert_eq!(row["state"], json!("current"));
+                assert_eq!(
+                    row["detail"],
+                    json!(format!(
+                        "off · Riggverk's playwright entry stays in {file}: the file has comments"
+                    ))
+                );
                 assert!(!env.everything_said().contains(SECRET));
                 assert_eq!(String::from_utf8(env.bytes()).unwrap(), text);
                 // Uninstall still lists it as left in place.

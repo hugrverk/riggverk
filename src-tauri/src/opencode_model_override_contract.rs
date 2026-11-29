@@ -4988,4 +4988,29 @@ mod removal {
         let text = serde_json::to_string(&plan).unwrap();
         assert!(text.contains("comments"), "{text}");
     }
+
+    #[test]
+    fn the_status_payload_carries_the_note_of_a_left_file_in_its_row() {
+        let env = Env::new("off-note-payload");
+        env.apply();
+        refuse(&env, &env.config(), false);
+        fs::remove_file(tui(&env)).unwrap();
+        set_target(false);
+        let status =
+            crate::commands::setup::get_installation_status(vec![SURFACE.to_string()]).unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::to_value(&status).unwrap()["surfaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| json!({"surface": row["surface"], "state": row["state"], "detail": row["detail"]}))
+            .collect();
+        assert_eq!(
+            rows,
+            [json!({
+                "surface": "open_code_config",
+                "state": "current",
+                "detail": "off · Riggverk's values stay in opencode.json: the file has comments",
+            })]
+        );
+    }
 }
