@@ -2212,6 +2212,7 @@ pub fn plan_artifacts_for_uninstall(
                 .resolve_dest(home, workspace_root)
                 .map(|dest| dest.is_file())
                 .unwrap_or(false);
+            let mut edited = false;
             if exists
                 && artifact == ArtifactId::ClaudeSettings
                 && claude_settings_owns_values(workspace_root)
@@ -2240,9 +2241,11 @@ pub fn plan_artifacts_for_uninstall(
                         overwrite: None,
                         settings: Some(leaves),
                     });
+                    edited = true;
                 }
             }
-            if exists && holds_managed_entry(&artifact, home, workspace_root) {
+            // A file the uninstall takes the app's values out of is listed as edited only.
+            if exists && !edited && holds_managed_entry(&artifact, home, workspace_root) {
                 merged.push(artifact);
             }
             continue;

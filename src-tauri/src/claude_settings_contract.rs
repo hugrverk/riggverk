@@ -520,6 +520,10 @@ mod tests {
             "{shown}"
         );
         assert!(plan.removable.iter().all(|item| item.path != path));
+        assert!(
+            plan.merged.iter().all(|item| item.path != path),
+            "an edited file is not also listed as left in place"
+        );
         let result = apply_uninstall(plan.plan_fingerprint, plan.preview_token).expect("uninstall");
         assert!(result.success, "uninstall: {}", result.message);
         assert_eq!(
@@ -544,6 +548,7 @@ mod tests {
             plan.plan_fingerprint.is_none(),
             "nothing of the app's is left"
         );
+        assert!(plan.merged.is_empty() && plan.edited.is_empty());
     }
 
     #[test]
