@@ -1032,7 +1032,9 @@ mod replaced_values {
     use serde_json::{json, Value};
 
     use crate::artifact_registry::ArtifactId;
-    use crate::commands::setup::{apply_setup, preview_setup, SetupResult};
+    use crate::commands::setup::{
+        apply_setup, preview_setup, rollback_setup_transaction, SetupResult,
+    };
     use crate::managed_state::{artifact_identity, read_managed_state, ManagedArtifactRecord};
     use crate::test_env::guard;
 
@@ -1679,5 +1681,112 @@ mod replaced_values {
         env.make_records_older();
         let without = plan_bytes_and_hash(&env);
         assert_eq!(with_fields, without);
+    }
+
+    fn undo(env: &Env, result: &SetupResult) {
+        let rolled =
+            rollback_setup_transaction(result.transaction_id.clone(), false).expect("undo");
+        assert!(rolled.success, "undo: {}", rolled.message);
+        env.assert_invariant();
+    }
+
+    /// Every path the record owns is in the file with the owned digest.
+    fn assert_owns_only_what_the_file_holds(env: &Env) {
+        let installed = env.read_config();
+        for (path, owned) in env.record().owned_values.unwrap_or_default() {
+            let value = at(&installed, &path).unwrap_or_else(|| panic!("{path} owned, absent"));
+            let object = path == "mcp"
+                || path == "agent"
+                || (path.starts_with("agent.") && path.matches('.').count() == 1);
+            if object {
+                assert!(value.is_object(), "{path}");
+                continue;
+            }
+            assert_eq!(digest(value), owned, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_undo_of_a_write_owns_nothing_of_what_it_took_out() {
+        let env = Env::new("undo-write");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        env.apply();
+        let first = env.record();
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            Some("cheap/fast".into()),
+            None,
+        )
+        .expect("override");
+        let pinned = env.apply();
+        assert!(env.owned().contains(&"agent.inspector.model".to_string()));
+        undo(&env, &pinned);
+        let record = env.record();
+        for role in super::ROLES {
+            assert!(
+                at(&env.read_config(), &format!("agent.{role}")).is_none(),
+                "{role}"
+            );
+        }
+        assert_eq!(record.owned_values, first.owned_values);
+        assert_eq!(record.replaced, first.replaced);
+        assert_owns_only_what_the_file_holds(&env);
+    }
+
+    #[test]
+    fn the_undo_of_a_write_that_took_a_value_out_owns_it_again() {
+        let env = Env::new("undo-removal");
+        env.write_config(&json!({"agent": {"inspector": {"model": "mine/pin"}}}));
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            None,
+            Some("strong/critic".into()),
+        )
+        .expect("override");
+        let pinned = env.apply();
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        let cleared = env.apply();
+        assert!(!env.owned().contains(&"agent.inspector.model".to_string()));
+        undo(&env, &cleared);
+        assert_eq!(
+            at(&env.read_config(), "agent.inspector.model"),
+            Some(&json!("strong/critic"))
+        );
+        let record = env.record();
+        assert_eq!(
+            record.owned_values.unwrap()["agent.inspector.model"],
+            digest(&json!("strong/critic"))
+        );
+        assert_eq!(
+            record.replaced["agent.inspector.model"].transaction,
+            pinned.transaction_id
+        );
+        assert_owns_only_what_the_file_holds(&env);
+    }
+
+    #[test]
+    fn the_undo_of_another_apply_keeps_the_ownership_the_user_ended() {
+        let env = Env::new("undo-other");
+        env.write_config(&users_config());
+        env.apply();
+        let first = env.record();
+        let mut edited = env.read_config();
+        edited["share"] = json!("auto");
+        env.write_config(&edited);
+        let other = env.apply_surfaces(&["open_code_rules"]);
+        assert!(!env.owned().contains(&"share".to_string()));
+        undo(&env, &other);
+        let record = env.record();
+        assert!(!record.owned_values.clone().unwrap().contains_key("share"));
+        assert!(!record.replaced.contains_key("share"));
+        assert!(record.replaced.contains_key("permission"));
+        assert_eq!(
+            record.hash, first.hash,
+            "an undo leaves the record hash as it was"
+        );
+        assert_eq!(record.role_models, first.role_models);
+        assert_owns_only_what_the_file_holds(&env);
     }
 }

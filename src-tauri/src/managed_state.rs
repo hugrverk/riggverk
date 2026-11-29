@@ -681,13 +681,17 @@ fn record_mcp_entry_values(
     }
 }
 
-/// What a record of `settings.json` or of an MCP file with a Playwright entry owns as far as the
-/// record alone tells: an MCP record without `owned_values` (an older version's) may own its entry
-/// by its `hash`. `None` for every other record.
+/// What a record of `settings.json`, of an MCP file with a Playwright entry, or of `opencode.json`
+/// or `tui.json` owns as far as the record alone tells: an MCP record without `owned_values` (an
+/// older version's) may own its entry by its `hash`; an OpenCode record without them owns nothing.
+/// `None` for every other record.
 fn owned_by_record(record: &ManagedArtifactRecord) -> Option<crate::claude_settings::Owned> {
     let artifact = crate::managed_bootstrap::artifact_from_identity(&record.identity).ok()?;
     if artifact == ArtifactId::ClaudeSettings {
         return Some(claude_settings_owned(record));
+    }
+    if is_opencode_file(&artifact) {
+        return Some(record.owned_values.clone().unwrap_or_default());
     }
     crate::setup_transaction::mcp_entry_paths(&artifact)?;
     Some(mcp_entry_owned(record, Some(&record.hash)))
@@ -699,7 +703,9 @@ fn owned_by_record(record: &ManagedArtifactRecord) -> Option<crate::claude_setti
 /// wrote nothing there. What the undo wrote back (`put_back`, by record identity: leaves and
 /// objects the undone write had removed, absent when the undo ran) keeps the ownership `raw` gives
 /// it. A record whose ownership changes is given it explicitly, so the rule for older records can
-/// never bring it back. `None` when nothing changes (and for a state that cannot be read): the
+/// never bring it back. The records of `opencode.json` and `tui.json` keep their `hash` and lose
+/// the earlier values and origin marks of the paths they no longer own (see [`kept_by_undo`]).
+/// `None` when nothing changes (and for a state that cannot be read): the
 /// bytes go back as they are. A retried undo reads the same snapshot and finds its own result as
 /// `current`, so it writes the same bytes.
 pub fn keep_ended_ownership(
@@ -717,16 +723,43 @@ pub fn keep_ended_ownership(
         let Some(before) = owned_by_record(&record) else {
             continue;
         };
-        let now = current
+        let now_record = current
             .artifacts
             .iter()
-            .find(|now| now.identity == record.identity)
-            .and_then(owned_by_record)
-            .unwrap_or_default();
+            .find(|now| now.identity == record.identity);
+        let now = now_record.and_then(owned_by_record).unwrap_or_default();
         let put_back = put_back
             .get(&record.identity)
             .map(Vec::as_slice)
             .unwrap_or_default();
+        if let Some(kept) = kept_by_undo(&record, now_record, put_back) {
+            // The `hash` stays: it is the projection of the file, whatever the record owns.
+            let object = entry.as_object_mut()?;
+            object.insert(
+                "owned_values".into(),
+                serde_json::to_value(&kept.owned).ok()?,
+            );
+            for (key, value) in [
+                ("replaced", serde_json::to_value(&kept.replaced).ok()?),
+                (
+                    "origin_unknown",
+                    serde_json::to_value(&kept.origin_unknown).ok()?,
+                ),
+            ] {
+                if value.as_object().is_some_and(|map| map.is_empty())
+                    || value.as_array().is_some_and(|list| list.is_empty())
+                {
+                    object.remove(key);
+                } else {
+                    object.insert(key.into(), value);
+                }
+            }
+            changed = true;
+            continue;
+        }
+        if is_opencode_record(&record) {
+            continue;
+        }
         let kept: crate::claude_settings::Owned = before
             .iter()
             .filter(|(path, _)| now.contains_key(*path) || put_back.contains(path))
@@ -755,6 +788,47 @@ pub fn keep_ended_ownership(
         return None;
     }
     serde_json::to_vec_pretty(&state).ok()
+}
+
+fn is_opencode_file(artifact: &ArtifactId) -> bool {
+    matches!(
+        artifact,
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui
+    )
+}
+
+fn is_opencode_record(record: &ManagedArtifactRecord) -> bool {
+    crate::managed_bootstrap::artifact_from_identity(&record.identity)
+        .is_ok_and(|artifact| is_opencode_file(&artifact))
+}
+
+/// What a record of `opencode.json` or `tui.json` an undo puts back (`record`, from the state
+/// before the undone transaction) keeps, against the record it replaces (`now`): a path stays
+/// owned while `now` owns it or the undo put it back (`put_back`); an earlier value stays while
+/// its path stays owned or `now` still holds the same entry (the path is gone from the file);
+/// a path of unknown origin stays while it is owned. `None` when nothing changes, and for a
+/// record of an older version (it owns nothing).
+fn kept_by_undo(
+    record: &ManagedArtifactRecord,
+    now: Option<&ManagedArtifactRecord>,
+    put_back: &[String],
+) -> Option<EarlierValues> {
+    if !is_opencode_record(record) {
+        return None;
+    }
+    let before = EarlierValues::of(record)?;
+    let now = now.and_then(EarlierValues::of).unwrap_or_default();
+    let mut kept = before.clone();
+    let EarlierValues {
+        owned,
+        replaced,
+        origin_unknown,
+    } = &mut kept;
+    owned.retain(|path, _| now.owned.contains_key(path) || put_back.contains(path));
+    replaced
+        .retain(|path, entry| owned.contains_key(path) || now.replaced.get(path) == Some(&*entry));
+    origin_unknown.retain(|path| owned.contains_key(path));
+    (kept != before).then_some(kept)
 }
 
 /// The managed paths a file of `opencode.json` or `tui.json` holds, each with the digest of its
@@ -1036,6 +1110,43 @@ fn record_opencode_values(
             (None, None) => {}
         }
     }
+}
+
+/// The paths the undo of a write of `opencode.json` or `tui.json` (`artifact`) puts back: the ones
+/// the write's backup (`backup_rel` in `backup_dir`; none for a write that created the file) holds
+/// and the file lacks now. A write never takes `model` or `small_model` out, so an undo never puts
+/// them back. Decided before the undo writes; nothing when either file cannot be read strictly.
+pub(crate) fn opencode_put_back_by_undo(
+    artifact: &ArtifactId,
+    backup_rel: Option<&str>,
+    backup_dir: &Path,
+    workspace_root: &Path,
+    home: &Path,
+) -> Vec<String> {
+    let Some(rel) = backup_rel.filter(|rel| !rel.contains("..")) else {
+        return Vec::new();
+    };
+    let backup = backup_dir.join(rel);
+    if crate::setup_transaction::check_backup_trusted(&backup, backup_dir).is_err() {
+        return Vec::new();
+    }
+    let current = artifact
+        .resolve_dest(home, workspace_root)
+        .ok()
+        .and_then(|dest| read_opencode_file_paths(artifact, &dest));
+    let (Some(backup), Some(current)) = (read_opencode_file_paths(artifact, &backup), current)
+    else {
+        return Vec::new();
+    };
+    backup
+        .values
+        .into_keys()
+        .filter(|path| !current.values.contains_key(path))
+        .filter(|path| {
+            *artifact != ArtifactId::OpenCodeConfig
+                || !matches!(path.as_str(), "model" | "small_model")
+        })
+        .collect()
 }
 
 /// Test helper: for the records of `opencode.json` and `tui.json` and the files as they are now,
@@ -1422,6 +1533,49 @@ mod tests {
                 &BTreeMap::new()
             ),
             None
+        );
+    }
+
+    #[test]
+    fn an_undo_keeps_the_end_of_opencode_ownership_and_the_record_hash() {
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let state = |owned: &[&str], replaced: &[&str]| ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts: vec![ManagedArtifactRecord {
+                identity: artifact_identity(&ArtifactId::OpenCodeConfig),
+                hash: digest("projection"),
+                surface: Some("open_code_config".into()),
+                role_models: Default::default(),
+                owned_values: Some(owned.iter().map(|p| (p.to_string(), digest(p))).collect()),
+                replaced: replaced
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.to_string(),
+                            ReplacedValue {
+                                digest: digest("earlier"),
+                                transaction: "1".into(),
+                            },
+                        )
+                    })
+                    .collect(),
+                origin_unknown: Default::default(),
+            }],
+        };
+        let previous =
+            serde_json::to_vec_pretty(&state(&["share", "permission"], &["share", "permission"]))
+                .unwrap();
+        // The user changed `share` since: the state the undo replaces no longer owns it.
+        let current = state(&["permission"], &["permission"]);
+        let adjusted =
+            keep_ended_ownership(&previous, Some(&current), &BTreeMap::new()).expect("adjusted");
+        let restored: ManagedState = serde_json::from_slice(&adjusted).unwrap();
+        assert_eq!(restored, current);
+        assert_eq!(restored.artifacts[0].hash, digest("projection"));
+        assert_eq!(
+            keep_ended_ownership(&previous, Some(&restored), &BTreeMap::new()),
+            Some(adjusted)
         );
     }
 

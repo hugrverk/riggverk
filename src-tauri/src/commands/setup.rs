@@ -592,6 +592,19 @@ fn run_persisted_rollback(
                     ));
                 }
             }
+            if matches!(
+                op.artifact,
+                crate::artifact_registry::ArtifactId::OpenCodeConfig
+                    | crate::artifact_registry::ArtifactId::OpenCodeTui
+            ) {
+                op.settings_put_back = Some(crate::managed_state::opencode_put_back_by_undo(
+                    &op.artifact,
+                    op.backup_rel.as_deref(),
+                    backup_dir,
+                    workspace_root,
+                    home,
+                ));
+            }
         }
         if let Err(e) = persist_setup_manifest(
             manifest_path,
