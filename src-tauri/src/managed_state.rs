@@ -1092,8 +1092,9 @@ fn read_opencode_file_paths(artifact: &ArtifactId, path: &Path) -> Option<Paths>
 /// file as it was) and the file it left; the backup is read only for a write. A record that lists
 /// a path follows the file as it is now (see [`end_changed_paths`]), the file read only then. A
 /// record that only proves the file was already the app's (`NoChange`) owns nothing. A record of
-/// an older version is left as it is until a write. A file or a backup that cannot be read
-/// strictly keeps the record as it was: a write then carries the earlier fields forward.
+/// an older version is left as it is until a write. Without a write, a file that cannot be read
+/// strictly keeps the record as it was; after a write that cannot be read (the backup or the file
+/// it left), the record knows nothing per path, as one of an older version.
 fn record_opencode_values<R: SourceRoot + ?Sized>(
     records: &mut HashMap<String, ManagedArtifactRecord>,
     bundled_root: &R,
@@ -1170,10 +1171,10 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
                 (_, known) => after_write(known, &file_before, &file_after, transaction.id),
             })
         });
-        match (written, known) {
-            (Some(written), _) => written.put_into(record),
-            (None, Some(known)) => known.put_into(record),
-            (None, None) => {}
+        // A write the pass could not read leaves the record knowing nothing per path (the older
+        // form the record was rebuilt in): its earlier fields describe a file that is gone.
+        if let Some(written) = written {
+            written.put_into(record);
         }
     }
 }
@@ -1908,6 +1909,72 @@ mod tests {
             &config_paths(json!({"agent": {"inspector": {"model": "mine/new"}}})),
         );
         assert!(record.replaced.is_empty());
+    }
+
+    #[test]
+    fn a_write_the_record_pass_cannot_read_leaves_a_record_that_knows_nothing_per_path() {
+        let _guard = crate::test_env::guard::lock();
+        let _restore = crate::test_env::guard::EnvRestore::capture();
+        let base = temp_dir("unread-write");
+        let home = base.join("home");
+        let ws = base.join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        crate::test_env::set_test_user_dirs(&home);
+        let bundled = crate::setup_roots::bundled_root().unwrap();
+        let artifact = ArtifactId::OpenCodeConfig;
+        let dest = artifact.resolve_dest(&home, &ws).unwrap();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        // What the write left cannot be read strictly (no apply writes this; a seam for the rule).
+        fs::write(&dest, "{\n  // DUMMY-COMMENT\n  \"share\": \"auto\"\n}\n").unwrap();
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let previous = ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts: vec![ManagedArtifactRecord {
+                identity: artifact_identity(&artifact),
+                hash: digest("projection"),
+                surface: Some("open_code_config".into()),
+                role_models: Default::default(),
+                owned_values: Some([("share".to_string(), digest("app"))].into()),
+                replaced: [(
+                    "share".to_string(),
+                    ReplacedValue {
+                        digest: digest("earlier"),
+                        transaction: "0".into(),
+                    },
+                )]
+                .into(),
+                origin_unknown: Default::default(),
+            }],
+        };
+        let operation = crate::setup_transaction::ArtifactManifestOperation {
+            artifact: artifact.clone(),
+            surface: SetupSurfaceId::OpenCodeConfig,
+            kind: crate::setup_lifecycle::OperationKind::Update,
+            post_apply_digest: Some(digest("written")),
+            ..Default::default()
+        };
+        let next = next_state_from_operations(
+            Some(&previous),
+            &bundled,
+            &ws,
+            &home,
+            Some(Transaction {
+                id: "1",
+                backup_dir: &base,
+            }),
+            &[operation],
+            &[],
+        )
+        .unwrap();
+        let record = next
+            .artifacts
+            .iter()
+            .find(|record| record.identity == artifact_identity(&artifact))
+            .unwrap();
+        assert_eq!(record.owned_values, None);
+        assert!(record.replaced.is_empty() && record.origin_unknown.is_empty());
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]
