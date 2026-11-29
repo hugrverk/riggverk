@@ -3,7 +3,7 @@
 //! Records only app-owned artifacts that Riggverk has successfully applied.
 //! Unknown files are never added merely because they live inside a managed parent.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -50,6 +50,26 @@ pub struct ManagedArtifactRecord {
     /// field owns the entry while the installed one has its `hash` (see [`mcp_entry_owned`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owned_values: Option<BTreeMap<String, String>>,
+    /// `opencode.json` and `tui.json` only: the owned paths whose value went over one the app had
+    /// not written, each with the digest of that earlier value and the transaction whose backup
+    /// holds the file as it was before. Never the value. An entry stays while the path is owned
+    /// or absent from the file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub replaced: BTreeMap<String, ReplacedValue>,
+    /// `opencode.json` and `tui.json` only: owned paths that a record of an older version (one
+    /// without `owned_values`) held with another value at the first write of this version. Whose
+    /// that value was is not known, so the earlier value is never recorded as the user's.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub origin_unknown: BTreeSet<String>,
+}
+
+/// Where the value a path held before the app wrote over it can be found.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReplacedValue {
+    /// The digest of the earlier value, as `owned_values` digests a value.
+    pub digest: String,
+    /// The transaction whose backup holds the file with the earlier value.
+    pub transaction: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -297,6 +317,8 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
                             .ok()
                             .and_then(|value| value.as_str().map(str::to_string)),
                         role_models: Default::default(),
+                        replaced: Default::default(),
+                        origin_unknown: Default::default(),
                         owned_values: None,
                     },
                 );
@@ -339,6 +361,8 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
                     .ok()
                     .and_then(|value| value.as_str().map(str::to_string)),
                 role_models: Default::default(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: None,
             },
         );
@@ -883,6 +907,8 @@ mod tests {
                 hash: crate::stable_digest::bytes(b"artifact"),
                 surface: None,
                 role_models: Default::default(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: None,
             }],
         };
@@ -904,6 +930,8 @@ mod tests {
             hash: crate::stable_digest::bytes(bytes),
             surface: Some("claude_skills".into()),
             role_models: Default::default(),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
             owned_values: None,
         }
     }
@@ -1007,6 +1035,8 @@ mod tests {
                 hash: setup_fingerprint::ABSENT_DIGEST.to_string(),
                 surface: Some("claude_config".into()),
                 role_models: Default::default(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: Some(
                     owned
                         .iter()
@@ -1075,6 +1105,8 @@ mod tests {
             hash: crate::stable_digest::bytes(b"attribution"),
             surface: Some("claude_config".into()),
             role_models: [("build".to_string(), "model".to_string())].into(),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
             owned_values: Some(
                 [(
                     "skillOverrides.retro".to_string(),
@@ -1105,6 +1137,69 @@ mod tests {
             .unwrap()
             .get("owned_values")
             .is_none());
+    }
+
+    #[test]
+    fn replaced_values_are_additive_and_the_2026_11_14_reader_loses_only_the_new_fields() {
+        // The record as 2026.11.14 reads and writes it.
+        #[derive(Serialize, Deserialize)]
+        struct Record2026_11_14 {
+            identity: String,
+            hash: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            surface: Option<String>,
+            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+            role_models: BTreeMap<String, String>,
+        }
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let record = ManagedArtifactRecord {
+            identity: artifact_identity(&ArtifactId::OpenCodeConfig),
+            hash: digest("projection"),
+            surface: Some("open_code_config".into()),
+            role_models: [("inspector".to_string(), "strong/critic".to_string())].into(),
+            owned_values: Some(
+                [
+                    ("share".to_string(), digest("\"disabled\"")),
+                    ("permission".to_string(), digest("{}")),
+                ]
+                .into(),
+            ),
+            replaced: [(
+                "share".to_string(),
+                ReplacedValue {
+                    digest: digest("\"manual\""),
+                    transaction: "1764400000000000000".to_string(),
+                },
+            )]
+            .into(),
+            origin_unknown: ["permission".to_string()].into(),
+        };
+        let written = serde_json::to_value(&record).unwrap();
+        assert_eq!(
+            written["replaced"]["share"],
+            serde_json::json!({
+                "digest": digest("\"manual\""),
+                "transaction": "1764400000000000000",
+            })
+        );
+        assert_eq!(written["origin_unknown"], serde_json::json!(["permission"]));
+
+        let older: Record2026_11_14 = serde_json::from_value(written).expect("older reader");
+        let rewritten: ManagedArtifactRecord =
+            serde_json::from_value(serde_json::to_value(&older).unwrap()).unwrap();
+        assert_eq!(
+            rewritten,
+            ManagedArtifactRecord {
+                owned_values: None,
+                replaced: BTreeMap::new(),
+                origin_unknown: BTreeSet::new(),
+                ..record
+            }
+        );
+        // Empty fields are not written: a record without them reads as before.
+        let shown = serde_json::to_value(&rewritten).unwrap();
+        assert!(shown.get("replaced").is_none(), "{shown}");
+        assert!(shown.get("origin_unknown").is_none(), "{shown}");
     }
 
     #[test]
@@ -1164,6 +1259,8 @@ mod tests {
             hash: stale_hash.clone(),
             surface: None,
             role_models: Default::default(),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
             owned_values: None,
         };
         let previous = ManagedState {

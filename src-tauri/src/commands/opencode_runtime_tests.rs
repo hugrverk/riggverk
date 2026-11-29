@@ -3864,6 +3864,8 @@ fn install_for(ws: &Path, home: &Path) {
             hash: crate::stable_digest::bytes(b"record"),
             surface: None,
             role_models: pinned_role_models(home),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
             owned_values: None,
         }],
     };
