@@ -2234,38 +2234,99 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_rollback_strips_the_per_path_fields_of_every_write_it_did_not_restore() {
-        use crate::setup_lifecycle::OperationKind as Kind;
-        use crate::setup_transaction::{ApplyStatus as Apply, RollbackStatus as Rollback};
-        let applies = [
+    use crate::setup_lifecycle::OperationKind as Kind;
+    use crate::setup_transaction::{ApplyStatus as Apply, RollbackStatus as Rollback};
+
+    /// Every variant; a new one fails to compile here until it is listed.
+    fn every_apply_status() -> [Apply; 4] {
+        let all = [
             Apply::Pending,
             Apply::InFlight,
             Apply::Applied,
             Apply::Failed,
         ];
-        let rollbacks = [
+        for status in all {
+            match status {
+                Apply::Pending | Apply::InFlight | Apply::Applied | Apply::Failed => {}
+            }
+        }
+        all
+    }
+
+    fn every_rollback_status() -> [Rollback; 4] {
+        let all = [
             Rollback::Pending,
             Rollback::InFlight,
             Rollback::Restored,
             Rollback::Failed,
         ];
-        let kinds = [
+        for status in all {
+            match status {
+                Rollback::Pending | Rollback::InFlight | Rollback::Restored | Rollback::Failed => {}
+            }
+        }
+        all
+    }
+
+    fn every_kind() -> [Kind; 7] {
+        let all = [
+            Kind::NoChange,
             Kind::Create,
             Kind::Update,
-            Kind::Remove,
-            Kind::NoChange,
             Kind::Conflict,
             Kind::Manual,
             Kind::Unavailable,
+            Kind::Remove,
         ];
+        for kind in all {
+            match kind {
+                Kind::NoChange
+                | Kind::Create
+                | Kind::Update
+                | Kind::Conflict
+                | Kind::Manual
+                | Kind::Unavailable
+                | Kind::Remove => {}
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn a_rollback_strips_the_per_path_fields_of_every_write_it_did_not_restore() {
+        // For `Create` and `Update`: apply status, rollback status, strip.
+        let table = [
+            (Apply::Pending, Rollback::Pending, false),
+            (Apply::Pending, Rollback::InFlight, false),
+            (Apply::Pending, Rollback::Restored, false),
+            (Apply::Pending, Rollback::Failed, false),
+            (Apply::InFlight, Rollback::Pending, true),
+            (Apply::InFlight, Rollback::InFlight, true),
+            (Apply::InFlight, Rollback::Restored, false),
+            (Apply::InFlight, Rollback::Failed, true),
+            (Apply::Applied, Rollback::Pending, true),
+            (Apply::Applied, Rollback::InFlight, true),
+            (Apply::Applied, Rollback::Restored, false),
+            (Apply::Applied, Rollback::Failed, true),
+            (Apply::Failed, Rollback::Pending, true),
+            (Apply::Failed, Rollback::InFlight, true),
+            (Apply::Failed, Rollback::Restored, false),
+            (Apply::Failed, Rollback::Failed, true),
+        ];
+        assert_eq!(
+            table.len(),
+            every_apply_status().len() * every_rollback_status().len()
+        );
         for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
-            for kind in kinds {
-                for apply in applies {
-                    for rollback in rollbacks {
-                        let expected = matches!(kind, Kind::Create | Kind::Update)
-                            && apply != Apply::Pending
-                            && rollback != Rollback::Restored;
+            for kind in every_kind() {
+                for apply in every_apply_status() {
+                    for rollback in every_rollback_status() {
+                        let listed = table
+                            .iter()
+                            .find(|(a, r, _)| *a == apply && *r == rollback)
+                            .map(|(_, _, strip)| *strip)
+                            .expect("every pair is listed");
+                        let expected = matches!(kind, Kind::Create | Kind::Update) && listed;
                         assert_eq!(
                             strips_after_rollback(&artifact, kind, apply, rollback),
                             expected,

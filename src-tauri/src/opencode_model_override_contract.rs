@@ -2383,7 +2383,7 @@ pub(crate) mod replaced_values {
     /// Leaves transaction `result` on disk as `crash` would have, then lets the next apply
     /// recover it (an apply reconciles interrupted transactions before it checks its preview).
     /// Call it after the user changed a managed key of `artifact`'s file: the rollback keeps that
-    /// file. Returns the rollback status of `artifact`'s operation.
+    /// file; `artifact`'s operation must end `Failed`.
     fn crash_and_recover(env: &Env, result: &SetupResult, crash: Crash, artifact: &ArtifactId) {
         let path = manifest_path(&result.transaction_id);
         let mut manifest: Value =
