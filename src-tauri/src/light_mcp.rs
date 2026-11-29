@@ -2,7 +2,10 @@
 //! Antigravity, Grok Build).
 //!
 //! The app owns one key of each file, `<root_key>.<entry_key>` (`mcpServers.playwright`,
-//! `mcp.playwright`, `mcp_servers.playwright`); everything else belongs to the user.
+//! `mcp.playwright`, `mcp_servers.playwright`); everything else belongs to the user. The entry is
+//! written while its target is on and taken out again once it is off, or on uninstall, while it
+//! still has the digest the ownership record holds for it (see
+//! `setup_transaction::mcp_removal_plan`).
 //!
 //! A JSON file is read and written as strict JSON: a file the app cannot read that way is refused
 //! whole, with a plain reason and no write. There is no JSONC parser and no comment-preserving
@@ -140,6 +143,14 @@ impl Document {
                 .and_then(Value::as_object)
                 .and_then(|servers| servers.get(&spec.entry_key)),
             Inner::Toml { entry, .. } => entry.as_ref(),
+        }
+    }
+
+    /// Whether the file has the servers key (`mcpServers`, `[mcp_servers]`) at all.
+    pub fn has_servers(&self, spec: &LightMcp) -> bool {
+        match &self.inner {
+            Inner::Json(root) => root.contains_key(&spec.root_key),
+            Inner::Toml { doc, .. } => doc.contains_key(&spec.root_key),
         }
     }
 }
@@ -346,6 +357,31 @@ pub fn render(spec: &LightMcp, document: Option<Document>, entry: Value) -> Resu
     servers.insert(spec.entry_key.clone(), entry);
     serde_json::to_string_pretty(&Value::Object(root))
         .map(|text| text + "\n")
+        .map_err(|e| format!("serialize MCP file: {e}"))
+}
+
+/// The file content with the managed entry taken out, and whether the servers key went with it:
+/// only with `drop_servers` (the app created it) and only when nothing is left in it. Every other
+/// key keeps its value and its place; a file that holds nothing else is kept, empty.
+pub fn render_without_entry(
+    spec: &LightMcp,
+    document: Document,
+    drop_servers: bool,
+) -> Result<(String, bool), String> {
+    let mut root = match document.inner {
+        Inner::Json(root) => root,
+        Inner::Toml { doc, .. } => return Ok(toml_file::remove(spec, doc, drop_servers)),
+    };
+    let mut dropped = false;
+    if let Some(Value::Object(servers)) = root.get_mut(&spec.root_key) {
+        servers.shift_remove(&spec.entry_key);
+        if drop_servers && servers.is_empty() {
+            root.shift_remove(&spec.root_key);
+            dropped = true;
+        }
+    }
+    serde_json::to_string_pretty(&Value::Object(root))
+        .map(|text| (text + "\n", dropped))
         .map_err(|e| format!("serialize MCP file: {e}"))
 }
 
@@ -556,6 +592,30 @@ mod toml_file {
         }
         servers.insert(&spec.entry_key, Item::Table(table));
         Ok(doc.to_string())
+    }
+
+    /// `doc` without the managed table (its lines and the comment lines above its header go with
+    /// it), and whether the servers table went too: only with `drop_servers` and nothing left in
+    /// it. Nothing else of the file changes.
+    pub(super) fn remove(
+        spec: &LightMcp,
+        mut doc: DocumentMut,
+        drop_servers: bool,
+    ) -> (String, bool) {
+        let root = doc.as_table_mut();
+        let mut dropped = false;
+        if let Some(Item::Table(servers)) = root.get_mut(&spec.root_key) {
+            servers.remove(&spec.entry_key);
+            if drop_servers && servers.is_empty() {
+                root.remove(&spec.root_key);
+                dropped = true;
+            } else if servers.is_empty() {
+                // A servers table that only the entry's header named would print as nothing: the
+                // user's table stays as an empty `[<root_key>]`.
+                servers.set_implicit(false);
+            }
+        }
+        (doc.to_string(), dropped)
     }
 
     /// `doc` with the managed table put back as `backup` had it (its own lines, as written), or
@@ -769,7 +829,85 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn taking_the_entry_out_keeps_every_other_key_in_place_and_the_servers_key_unless_asked() {
+        let pi = spec(HarnessId::Pi);
+        let text = r#"{"zeta":1,"mcpServers":{"b":{"env":{"TOKEN":"abc"}},"playwright":{"x":1},"a":{}},"alpha":[1,2]}"#;
+        let (rendered, dropped) =
+            render_without_entry(pi, doc(HarnessId::Pi, text).unwrap(), true).unwrap();
+        assert!(!dropped, "other servers are left");
+        let parsed: Value = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(
+            parsed,
+            serde_json::json!({"zeta":1,"mcpServers":{"b":{"env":{"TOKEN":"abc"}},"a":{}},"alpha":[1,2]})
+        );
+        let servers: Vec<&String> = parsed["mcpServers"].as_object().unwrap().keys().collect();
+        assert_eq!(servers, ["b", "a"]);
+        assert!(rendered.ends_with("}\n"));
+
+        // The servers key goes only when the app created it and it is empty.
+        let only = r#"{"theme":"dark","mcpServers":{"playwright":{"x":1}}}"#;
+        let (rendered, dropped) =
+            render_without_entry(pi, doc(HarnessId::Pi, only).unwrap(), true).unwrap();
+        assert!(dropped);
+        assert_eq!(
+            serde_json::from_str::<Value>(&rendered).unwrap(),
+            serde_json::json!({"theme":"dark"})
+        );
+        let (rendered, dropped) =
+            render_without_entry(pi, doc(HarnessId::Pi, only).unwrap(), false).unwrap();
+        assert!(!dropped);
+        assert_eq!(
+            serde_json::from_str::<Value>(&rendered).unwrap(),
+            serde_json::json!({"theme":"dark","mcpServers":{}})
+        );
+        // A file that held only the entry is kept, empty.
+        let (rendered, _) = render_without_entry(
+            pi,
+            doc(HarnessId::Pi, r#"{"mcpServers":{"playwright":{}}}"#).unwrap(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(rendered, "{}\n");
+    }
+
     // ── TOML (Grok Build's config.toml) ──
+
+    #[test]
+    fn taking_a_toml_entry_out_gives_back_the_file_it_was_added_to_byte_for_byte() {
+        let before = grok_user_file();
+        let added = render(
+            grok(),
+            Some(doc(HarnessId::Grok, &before).unwrap()),
+            entry(),
+        )
+        .unwrap();
+        let (removed, dropped) =
+            render_without_entry(grok(), doc(HarnessId::Grok, &added).unwrap(), true).unwrap();
+        assert_eq!(removed, before);
+        assert!(!dropped, "the user's servers table stays");
+
+        // A servers table the app created goes; one of the user's stays, as `[mcp_servers]`. The
+        // comment lines above the entry's header belong to its table and go with it.
+        for start in ["a = 1\n", ""] {
+            let added =
+                render(grok(), Some(doc(HarnessId::Grok, start).unwrap()), entry()).unwrap();
+            let (removed, dropped) =
+                render_without_entry(grok(), doc(HarnessId::Grok, &added).unwrap(), true).unwrap();
+            assert!(dropped);
+            assert_eq!(removed, start);
+        }
+        let users =
+            "a = 1\n\n# mine\n[mcp_servers.playwright]\ncommand = \"npx\"\n\n[telemetry]\nx = 1\n";
+        let (removed, dropped) =
+            render_without_entry(grok(), doc(HarnessId::Grok, users).unwrap(), false).unwrap();
+        assert!(!dropped);
+        assert_eq!(removed, "a = 1\n\n[mcp_servers]\n\n[telemetry]\nx = 1\n");
+        let explicit = "[mcp_servers]\n\n[mcp_servers.playwright]\ncommand = \"npx\"\n";
+        let (removed, _) =
+            render_without_entry(grok(), doc(HarnessId::Grok, explicit).unwrap(), false).unwrap();
+        assert_eq!(removed, "[mcp_servers]\n");
+    }
 
     const SECRET: &str = "sk-live-not-a-real-secret";
 
