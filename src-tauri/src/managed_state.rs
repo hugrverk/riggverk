@@ -339,10 +339,12 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
             _ => {}
         }
     }
-    for planned in selected
-        .iter()
-        .filter(|planned| planned.kind == crate::setup_lifecycle::OperationKind::NoChange)
-    {
+    // Nothing is adopted while the OpenCode target is off: a `NoChange` then says only that nothing
+    // is taken out of the file, not that it is what the app writes.
+    for planned in selected.iter().filter(|planned| {
+        planned.kind == crate::setup_lifecycle::OperationKind::NoChange
+            && !crate::setup_transaction::opencode_planned_while_off(&planned.artifact)
+    }) {
         let identity = artifact_identity(&planned.artifact);
         if records.contains_key(&identity) {
             continue;

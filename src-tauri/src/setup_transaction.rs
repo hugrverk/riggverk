@@ -2401,6 +2401,15 @@ fn opencode_plan_when_off(
     })
 }
 
+/// Whether `artifact` is one of the OpenCode config's files and is planned while that target is
+/// off (see [`opencode_plan_when_off`]): its `NoChange` then proves nothing about who wrote it.
+pub(crate) fn opencode_planned_while_off(artifact: &ArtifactId) -> bool {
+    matches!(
+        artifact,
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui | ArtifactId::OpenCodePlaywrightMcp
+    ) && mcp_entry_wanted(artifact).is_some_and(|(wanted, _)| !wanted)
+}
+
 /// Whether the next Update still has to take the app's values out of `opencode.json` or
 /// `tui.json` while the target of the OpenCode config is off: a removal would remove or put back a
 /// value, or the record may own one in a file the app does not edit (a conflict, shown with its

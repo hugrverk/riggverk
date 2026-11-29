@@ -3545,6 +3545,9 @@ mod removal {
             ("tui.json", false),
             ("tui.json", true),
         ] {
+            if linked && !cfg!(unix) {
+                continue;
+            }
             let env = Env::new("off-refused");
             env.apply();
             let path = if file == "tui.json" {
@@ -4360,5 +4363,90 @@ mod removal {
             assert_eq!(env.read_config()["share"], "disabled", "{case}");
             assert!(preview().operations.is_empty(), "{case}");
         }
+    }
+
+    #[test]
+    fn a_removal_applies_beside_a_file_of_the_surface_that_has_no_record() {
+        for case in ["sidecar", "user's tui.json", "no tui.json"] {
+            let env = Env::new("off-beside-unrecorded");
+            env.write_config(&users_config());
+            env.apply();
+            let (artifact, path) = match case {
+                "sidecar" => (ArtifactId::OpenCodePlaywrightMcp, sidecar(&env)),
+                _ => (ArtifactId::OpenCodeTui, tui(&env)),
+            };
+            let identity = crate::managed_state::artifact_identity(&artifact);
+            let mut state = crate::managed_state::read_managed_state(&env.ws).unwrap();
+            state.artifacts.retain(|record| record.identity != identity);
+            crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+            match case {
+                "sidecar" => fs::write(&path, "{\n  \"mine\": true\n}\n").unwrap(),
+                "user's tui.json" => fs::write(&path, "{\n  \"theme\": \"mine\"\n}\n").unwrap(),
+                _ => fs::remove_file(&path).unwrap(),
+            }
+            let bytes = fs::read(&path).ok();
+            set_target(false);
+            env.apply();
+            assert_eq!(fs::read(&path).ok(), bytes, "{case}");
+            assert!(env.record_of(&artifact).is_none(), "{case}");
+            assert_eq!(
+                env.read_config()["share"],
+                "manual",
+                "{case}: the removal landed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_file_beside_a_removal_is_left_and_shown_once_alone() {
+        let env = Env::new("off-mixed");
+        env.apply();
+        let record = env.record_text(&ArtifactId::OpenCodeConfig);
+        fs::write(
+            env.config(),
+            "{\n  // DUMMY-JSONC-5\n  \"share\": \"x\"\n}\n",
+        )
+        .unwrap();
+        let bytes = fs::read(env.config()).unwrap();
+        set_target(false);
+        env.apply();
+        assert_eq!(fs::read_to_string(tui(&env)).unwrap(), "{}\n");
+        assert_eq!(fs::read(env.config()).unwrap(), bytes);
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), record);
+        let plan = preview();
+        let text = serde_json::to_string(&plan).unwrap();
+        assert!(!plan.conflicts.is_empty(), "{text}");
+        assert!(text.contains("comments"), "{text}");
+        assert!(!text.contains("DUMMY-JSONC-5"));
+    }
+
+    #[test]
+    fn with_unreadable_settings_the_planner_decides_nothing_from_a_guess() {
+        let env = Env::new("off-settings-unreadable");
+        env.apply();
+        set_target(false);
+        env.apply();
+        let settings = crate::platform_paths::settings_file_path(
+            &crate::platform_paths::PlatformEnv::from_process_env(),
+            crate::platform_paths::Platform::current(),
+        )
+        .unwrap();
+        fs::write(&settings, "not json").unwrap();
+        assert!(!crate::setup_transaction::opencode_retiring(
+            &env.ws, &env.home
+        ));
+        let kinds: Vec<(ArtifactId, OperationKind)> = planned(&env)
+            .into_iter()
+            .map(|p| (p.artifact, p.kind))
+            .collect();
+        // What the code does today, as for the MCP files: the settings decide nothing, so the
+        // surface is planned as if its target were on (the regular write).
+        assert!(
+            kinds
+                .iter()
+                .any(|(artifact, kind)| *artifact == ArtifactId::OpenCodeConfig
+                    && *kind == OperationKind::Update),
+            "{kinds:?}"
+        );
     }
 }
