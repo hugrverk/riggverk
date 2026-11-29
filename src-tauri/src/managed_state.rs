@@ -813,7 +813,8 @@ fn put_earlier_values(entry: &mut serde_json::Value, values: &EarlierValues) -> 
 /// | `Failed`                       | strip     | strip      | keep       | strip    |
 ///
 /// "keep" is the rule of every other undo (see [`keep_ended_ownership`]); every other kind and
-/// every other artifact keep too.
+/// every other artifact keep too. This is one of the two triggers of the strip; the other is a
+/// current record that has no per-path fields to keep (see [`unknown_to_current`]).
 pub fn strips_after_rollback(
     artifact: &ArtifactId,
     kind: crate::setup_lifecycle::OperationKind,
@@ -826,6 +827,29 @@ pub fn strips_after_rollback(
         && matches!(kind, OperationKind::Create | OperationKind::Update)
         && apply != ApplyStatus::Pending
         && rollback != RollbackStatus::Restored
+}
+
+/// The records of `opencode.json` and `tui.json` an undo or rollback must also strip (see
+/// [`strip_opencode_values`]), by identity: those the state it replaces (`current`) has no
+/// per-path fields for, because it has no record of the artifact or one in the older form. What
+/// the current record does not know, no undo can give back from the snapshot: the ownership it
+/// would keep could be the app's or the user's. An unreadable current state decides nothing
+/// here (the snapshot goes back as [`keep_ended_ownership`] leaves it).
+pub fn unknown_to_current(current: Option<&ManagedState>) -> BTreeSet<String> {
+    let Some(current) = current else {
+        return BTreeSet::new();
+    };
+    [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui]
+        .iter()
+        .map(artifact_identity)
+        .filter(|identity| {
+            current
+                .artifacts
+                .iter()
+                .find(|record| record.identity == *identity)
+                .is_none_or(|record| record.owned_values.is_none())
+        })
+        .collect()
 }
 
 /// The state `raw` a rollback puts back, with the records in `stripped` (by identity; see
@@ -2258,6 +2282,40 @@ mod tests {
             Apply::Applied,
             Rollback::Failed
         ));
+    }
+
+    #[test]
+    fn an_undo_keeps_per_path_fields_only_where_the_current_record_has_them() {
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let record = |artifact: &ArtifactId, owned: Option<&str>| ManagedArtifactRecord {
+            identity: artifact_identity(artifact),
+            hash: digest("projection"),
+            surface: Some("open_code_config".into()),
+            role_models: Default::default(),
+            owned_values: owned.map(|path| [(path.to_string(), digest(path))].into()),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
+        };
+        let state = |artifacts: Vec<ManagedArtifactRecord>| ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts,
+        };
+        let config = ArtifactId::OpenCodeConfig;
+        let tui = ArtifactId::OpenCodeTui;
+        // With fields: round 1's rule. Older form, or no record: nothing to keep.
+        let current = state(vec![record(&config, Some("share")), record(&tui, None)]);
+        assert_eq!(
+            unknown_to_current(Some(&current)),
+            [artifact_identity(&tui)].into()
+        );
+        let current = state(vec![record(&tui, Some("theme"))]);
+        assert_eq!(
+            unknown_to_current(Some(&current)),
+            [artifact_identity(&config)].into()
+        );
+        // An unreadable current state decides nothing here.
+        assert!(unknown_to_current(None).is_empty());
     }
 
     #[test]

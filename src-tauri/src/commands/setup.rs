@@ -397,22 +397,26 @@ fn restore_previous_managed_state(
         )
         .unwrap_or(raw);
         // An OpenCode file whose write this rollback may have left in place, or half restored,
-        // is not known to match the snapshot's record: that record knows nothing per path. Then
+        // is not known to match the snapshot's record, and what the current record does not
+        // know per path no rollback can give back: such a record knows nothing per path. Then
         // the records of the OpenCode files own only what those files, as this rollback left
         // them, hold with the owned digest.
-        let stripped: std::collections::BTreeSet<String> = manifest
-            .operations
-            .iter()
-            .filter(|op| {
-                crate::managed_state::strips_after_rollback(
-                    &op.artifact,
-                    op.kind,
-                    op.apply_status,
-                    op.rollback_status,
-                )
-            })
-            .map(|op| crate::managed_state::artifact_identity(&op.artifact))
-            .collect();
+        let current = crate::managed_state::read_managed_state(workspace_root);
+        let mut stripped = crate::managed_state::unknown_to_current(current.as_ref());
+        stripped.extend(
+            manifest
+                .operations
+                .iter()
+                .filter(|op| {
+                    crate::managed_state::strips_after_rollback(
+                        &op.artifact,
+                        op.kind,
+                        op.apply_status,
+                        op.rollback_status,
+                    )
+                })
+                .map(|op| crate::managed_state::artifact_identity(&op.artifact)),
+        );
         let raw = crate::managed_state::strip_opencode_values(&raw, &stripped).unwrap_or(raw);
         let raw =
             crate::managed_state::end_opencode_ownership_the_files_lack(&raw, workspace_root, home)

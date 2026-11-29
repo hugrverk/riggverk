@@ -2475,6 +2475,51 @@ pub(crate) mod replaced_values {
         fs::write(&path, manifest.to_string()).unwrap();
         let _ = apply_setup(vec![SURFACE.to_string()], false, None, None);
         assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), text);
+        // An explicit Undo while the file is still changed is refused before anything changes.
+        let retry =
+            rollback_setup_transaction(second.transaction_id.clone(), false).expect("retry");
+        assert!(!retry.success);
+        assert!(
+            retry.message.contains("Rollback preflight failed"),
+            "{}",
+            retry.message
+        );
+        assert_eq!(env.record_text(&ArtifactId::OpenCodeConfig), text);
+    }
+
+    #[test]
+    fn an_undo_after_a_stripped_rollback_gives_back_nothing_the_current_record_does_not_know() {
+        let mut env = Env::new("undo-after-strip");
+        let (second, snapshot) = two_writes_then_an_edit(&mut env);
+        crash_and_recover(
+            &env,
+            &second,
+            Crash::AfterStateWrite,
+            &ArtifactId::OpenCodeConfig,
+        );
+        assert_knows_nothing_per_path(&env.record(), &snapshot);
+        // The user takes the edit back; an explicit Undo now restores the first write's file.
+        let mut reverted = env.read_config();
+        reverted["snapshot"] = json!(true);
+        env.write_config(&reverted);
+        let undone =
+            rollback_setup_transaction(second.transaction_id.clone(), false).expect("undo");
+        assert!(undone.success, "{}", undone.message);
+        assert_eq!(env.read_config()["share"], "disabled");
+        env.assert_invariant();
+        assert_knows_nothing_per_path(&env.record(), &snapshot);
+        // The next write that changes `share` records no app value as the user's.
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("manual"));
+        });
+        env.apply();
+        let record = env.record();
+        assert_eq!(
+            record.owned_values.clone().unwrap()["share"],
+            digest(&json!("manual"))
+        );
+        assert!(record.origin_unknown.contains("share"));
+        assert!(record.replaced.is_empty(), "{:?}", record.replaced);
     }
 
     #[test]
