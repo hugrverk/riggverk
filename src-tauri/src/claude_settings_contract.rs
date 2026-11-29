@@ -1598,4 +1598,39 @@ mod tests {
             ["env", "permissions", "hooks", "model", "theme"]
         );
     }
+
+    #[test]
+    fn undo_of_an_add_from_a_manifest_with_the_attribution_flag_alone_restores_as_before() {
+        // A manifest of the version before the attribution paths: `attribution: true` only.
+        let env = Env::new("attribution-undo-flag-manifest");
+        env.write_settings(USER_FILE);
+        let result = env.apply();
+        let manifest = env
+            .base
+            .join("backups/setup")
+            .join(&result.transaction_id)
+            .join("manifest.json");
+        let mut raw: Value = serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+        let mut found = false;
+        for op in raw["operations"].as_array_mut().unwrap() {
+            if let Some(Value::Object(leaves)) = op.get_mut("settings_leaves") {
+                leaves.insert("added".into(), serde_json::json!([]));
+                leaves.remove("created_attribution");
+                found = leaves.get("attribution") == Some(&Value::Bool(true));
+            }
+        }
+        assert!(found, "the manifest records the attribution flag");
+        fs::write(&manifest, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+        env.edit_settings(|config| {
+            config.insert("theme".into(), Value::String("dark".into()));
+        });
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        let restored = parse(&env.read_settings());
+        assert_eq!(restored.get("attribution"), None);
+        assert_eq!(
+            keys(&restored),
+            ["env", "permissions", "hooks", "model", "theme"]
+        );
+    }
 }
