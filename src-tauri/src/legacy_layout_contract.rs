@@ -133,6 +133,7 @@ mod tests {
                         role_models: Default::default(),
                         replaced: Default::default(),
                         origin_unknown: Default::default(),
+                        after_removal: false,
                         owned_values: None,
                     },
                     ManagedArtifactRecord {
@@ -142,6 +143,7 @@ mod tests {
                         role_models: Default::default(),
                         replaced: Default::default(),
                         origin_unknown: Default::default(),
+                        after_removal: false,
                         owned_values: None,
                     },
                 ],
@@ -485,6 +487,7 @@ mod tests {
                     role_models: Default::default(),
                     replaced: Default::default(),
                     origin_unknown: Default::default(),
+                    after_removal: false,
                     owned_values: None,
                 }],
             })

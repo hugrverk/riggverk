@@ -3866,6 +3866,7 @@ fn install_for(ws: &Path, home: &Path) {
             role_models: pinned_role_models(home),
             replaced: Default::default(),
             origin_unknown: Default::default(),
+            after_removal: false,
             owned_values: None,
         }],
     };

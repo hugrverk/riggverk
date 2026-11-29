@@ -3101,7 +3101,14 @@ pub fn plan_artifacts_for_surfaces_with(
         seen.insert(crate::managed_state::artifact_identity(&artifact));
         let surface = artifact.surface();
         let identity = crate::managed_state::artifact_identity(&artifact);
-        let managed_hash = managed_hash_for_artifact(&artifact, &identity, &records);
+        // After the removal of the app's values, the next write of an OpenCode file is planned as
+        // for a file without a record: the user may have changed anything meanwhile.
+        let managed_hash = managed_hash_for_artifact(&artifact, &identity, &records).filter(|_| {
+            !(is_opencode_file(&artifact)
+                && records
+                    .iter()
+                    .any(|record| record.identity == identity && record.after_removal))
+        });
         let rules = plan_rules_artifact(
             &artifact,
             workspace_root,

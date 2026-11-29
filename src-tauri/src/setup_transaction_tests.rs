@@ -966,6 +966,7 @@ fn refreshed_record_turns_the_next_source_change_into_update_not_conflict() {
             role_models: Default::default(),
             replaced: Default::default(),
             origin_unknown: Default::default(),
+            after_removal: false,
             owned_values: None,
         }],
     };
@@ -1117,6 +1118,7 @@ fn managed_opencode_rollback_restores_role_models_and_matches_the_backup() {
                     .collect(),
                 replaced: Default::default(),
                 origin_unknown: Default::default(),
+                after_removal: false,
                 owned_values: None,
             }],
         };
@@ -1551,6 +1553,7 @@ fn a_stale_artifact_at_a_wanted_destination_is_planned_once_as_the_wanted_one() 
                 role_models: Default::default(),
                 replaced: Default::default(),
                 origin_unknown: Default::default(),
+                after_removal: false,
                 owned_values: None,
             })
             .collect(),

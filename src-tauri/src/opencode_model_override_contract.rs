@@ -4812,4 +4812,180 @@ mod removal {
             }
         }
     }
+
+    /// A fresh install over the user's `share`, `permission` and Playwright entry, then the target
+    /// off and the removal applied; the user's edit while off (`edit`), then the target on.
+    fn on_again_after(label: &str, edit: impl FnOnce(&mut Value)) -> Env {
+        let env = Env::new(label);
+        env.write_config(&users_config());
+        env.apply();
+        set_target(false);
+        env.apply();
+        let mut config = env.read_config();
+        edit(&mut config);
+        env.write_config(&config);
+        set_target(true);
+        env
+    }
+
+    #[test]
+    fn after_a_removal_the_target_on_again_plans_an_update_whatever_the_user_changed() {
+        type Edit = fn(&mut Value);
+        let cases: [(&str, Edit); 4] = [
+            ("restored value edited", |config| {
+                config["share"] = json!("mine-later")
+            }),
+            ("removed key added back", |config| {
+                config["autoupdate"] = json!(false)
+            }),
+            ("unmanaged key only", |config| {
+                config["plugin"] = json!(["mine"])
+            }),
+            ("no edit", |_| {}),
+        ];
+        for (case, edit) in cases {
+            let env = on_again_after("on-again-cases", edit);
+            assert!(env.record().after_removal, "{case}");
+            assert_eq!(
+                kind_of(&env, &ArtifactId::OpenCodeConfig),
+                OperationKind::Update,
+                "{case}"
+            );
+            let plan = preview();
+            assert!(plan.conflicts.is_empty(), "{case}: {:?}", plan.conflicts);
+        }
+    }
+
+    #[test]
+    fn the_write_after_a_removal_points_to_the_values_it_goes_over_and_drops_the_mark() {
+        let env = on_again_after("on-again-record", |config| {
+            config["share"] = json!("mine-later");
+            config["autoupdate"] = json!(false);
+        });
+        let lines = review(&preview());
+        for line in [
+            r#"~ opencode.json share (now "mine-later"; becomes "disabled")"#,
+            r#"~ opencode.json autoupdate (now false; becomes "notify")"#,
+        ] {
+            assert!(lines.iter().any(|shown| shown == line), "{line}: {lines:?}");
+        }
+        let write = env.apply();
+        let record = env.record();
+        assert!(!record.after_removal);
+        for (path, value) in [("share", json!("mine-later")), ("autoupdate", json!(false))] {
+            let entry = &record.replaced[path];
+            assert_eq!(entry.transaction, write.transaction_id, "{path}");
+            assert_eq!(
+                entry.digest,
+                super::replaced_values::digest(&value),
+                "{path}"
+            );
+        }
+        env.assert_invariant();
+
+        // Off again: the user's values from before that write come back.
+        set_target(false);
+        env.apply();
+        let after = env.read_config();
+        assert_eq!(after["share"], "mine-later");
+        assert_eq!(after["autoupdate"], false);
+    }
+
+    #[test]
+    fn under_a_record_without_per_path_fields_an_entry_the_user_adds_while_off_is_theirs() {
+        let users_entry = json!({"type": "local", "command": ["mine"]});
+        for adds in [true, false] {
+            let env = Env::new("on-again-older");
+            env.apply();
+            env.make_records_older();
+            set_target(false);
+            env.apply();
+            assert!(env.read_config()["mcp"].get("playwright").is_none());
+            assert!(env.record().after_removal, "{adds}");
+            if adds {
+                let mut config = env.read_config();
+                config["mcp"]["playwright"] = users_entry.clone();
+                env.write_config(&config);
+            }
+            set_target(true);
+            assert_eq!(
+                kind_of(&env, &ArtifactId::OpenCodeConfig),
+                OperationKind::Update
+            );
+            let write = env.apply();
+            let record = env.record();
+            let owned = record.owned_values.clone().expect("per-path fields now");
+            assert!(owned.contains_key("mcp.playwright"), "{adds}");
+            if adds {
+                let entry = &record.replaced["mcp.playwright"];
+                assert_eq!(entry.transaction, write.transaction_id);
+                assert_eq!(entry.digest, super::replaced_values::digest(&users_entry));
+                set_target(false);
+                env.apply();
+                assert_eq!(env.read_config()["mcp"]["playwright"], users_entry);
+            } else {
+                assert!(!record.replaced.contains_key("mcp.playwright"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_undo_of_the_write_after_a_removal_gives_the_mark_back() {
+        let env = on_again_after("on-again-undo", |config| {
+            config["share"] = json!("mine-later")
+        });
+        let before = fs::read(env.config()).unwrap();
+        let write = env.apply();
+        let rolled = undo(&write);
+        assert!(rolled.success, "{}", rolled.message);
+        assert_eq!(fs::read(env.config()).unwrap(), before);
+        assert!(env.record().after_removal);
+        assert_eq!(
+            kind_of(&env, &ArtifactId::OpenCodeConfig),
+            OperationKind::Update
+        );
+    }
+
+    #[test]
+    fn only_a_removal_that_writes_sets_the_mark_and_without_it_the_record_gates_as_before() {
+        let env = Env::new("on-again-no-mark");
+        env.apply();
+        // Every value of the app's changed: the target off takes nothing out.
+        let mut config = env.read_config();
+        for path in TEMPLATE_PATHS {
+            set_at(&mut config, path, json!("mine"));
+        }
+        env.write_config(&config);
+        fs::remove_file(tui(&env)).unwrap();
+        set_target(false);
+        assert!(preview().operations.is_empty());
+        let _ = fs::remove_file(env.home.join(".config/opencode/AGENTS.md"));
+        env.apply_surfaces(&["open_code_rules"]);
+        assert!(!env.record().after_removal);
+        set_target(true);
+        assert_eq!(
+            kind_of(&env, &ArtifactId::OpenCodeConfig),
+            OperationKind::Conflict
+        );
+    }
+
+    #[test]
+    fn after_a_removal_a_file_with_comments_is_still_a_conflict_with_the_target_on() {
+        let env = on_again_after("on-again-jsonc", |_| {});
+        let text = fs::read_to_string(env.config()).unwrap();
+        fs::write(env.config(), format!("// mine\n{text}")).unwrap();
+        // `tui.json` as the app writes it: the surface is the conflict alone (beside an update of
+        // the other file, the preview cannot fingerprint the file today; see the report).
+        let template = crate::setup_roots::bundled_root()
+            .unwrap()
+            .join("templates/tui.json");
+        fs::copy(template, tui(&env)).unwrap();
+        assert_eq!(
+            kind_of(&env, &ArtifactId::OpenCodeConfig),
+            OperationKind::Conflict
+        );
+        let plan = preview();
+        let text = serde_json::to_string(&plan).unwrap();
+        assert!(text.contains("comments"), "{text}");
+    }
 }
