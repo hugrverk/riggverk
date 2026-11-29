@@ -1195,10 +1195,7 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
                 None => None,
                 Some(rel) => {
                     let backup = transaction.backup_dir.join(rel);
-                    // The trust check looks at the file itself, not where it is: a path that could
-                    // leave the transaction folder is refused here.
-                    if rel.contains("..")
-                        || Path::new(rel).is_absolute()
+                    if !is_plain_relative(rel)
                         || crate::setup_transaction::check_backup_trusted(
                             &backup,
                             transaction.backup_dir,
@@ -1232,6 +1229,16 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
     }
 }
 
+/// Whether `rel` names a file inside a folder it is joined to: a non-empty path of plain names.
+/// The trust check of a backup looks at the file itself, not where it is, and `join` would
+/// leave the folder for an absolute path, a parent step or (on Windows) a drive prefix.
+fn is_plain_relative(rel: &str) -> bool {
+    !rel.is_empty()
+        && Path::new(rel)
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+}
+
 /// The paths the undo of a write of `opencode.json` or `tui.json` (`artifact`) puts back: the ones
 /// the write's backup (`backup_rel` in `backup_dir`; none for a write that created the file) holds
 /// and the file lacks now. A write never takes `model` or `small_model` out, so an undo never puts
@@ -1243,8 +1250,7 @@ pub(crate) fn opencode_put_back_by_undo(
     workspace_root: &Path,
     home: &Path,
 ) -> Vec<String> {
-    let Some(rel) = backup_rel.filter(|rel| !rel.contains("..") && !Path::new(rel).is_absolute())
-    else {
+    let Some(rel) = backup_rel.filter(|rel| is_plain_relative(rel)) else {
         return Vec::new();
     };
     let backup = backup_dir.join(rel);
@@ -2179,6 +2185,18 @@ mod tests {
         assert!(record.replaced.is_empty());
         assert!(opencode_put_back_by_undo(&artifact, Some(&rel), &backups, &ws, &home).is_empty());
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_backup_path_is_accepted_only_as_plain_names() {
+        assert!(is_plain_relative("artifacts/opencode-config"));
+        for rel in ["", "..", "artifacts/../x", "./artifacts", "/etc/passwd"] {
+            assert!(!is_plain_relative(rel), "{rel}");
+        }
+        #[cfg(windows)]
+        for rel in [r"C:x", r"C:\x", r"\\server\share\x", r"\x"] {
+            assert!(!is_plain_relative(rel), "{rel}");
+        }
     }
 
     #[test]
