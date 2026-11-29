@@ -248,7 +248,9 @@ pub fn render_install(dest: &Path) -> Result<String, String> {
 /// before the attribution paths), the two values are put back as `backup` had them (and the ones
 /// it lacked taken out again), and an `attribution` object the apply created goes with them. An
 /// installed file or a backup that no longer reads as strict JSON, or whose `attribution` is not
-/// an object where it must be, is an error: nothing is written.
+/// an object where it must be, is an error: nothing is written. An undo gets here only while the
+/// attribution values are as the write left them (`artifact_unchanged_since_apply` compares them);
+/// a changed one refuses the undo of the file as a whole.
 pub fn render_restored(
     installed: &Path,
     backup: &Path,

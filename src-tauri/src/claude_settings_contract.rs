@@ -1822,4 +1822,23 @@ mod tests {
             env.plan_text()
         );
     }
+
+    #[test]
+    fn undo_is_refused_whole_once_an_attribution_leaf_was_changed_since() {
+        let env = Env::new("undo-refused-attribution-edit");
+        env.write_settings(USER_FILE);
+        let result = env.apply();
+        env.edit_settings(|config| {
+            config["attribution"]["commit"] = Value::String("mine".into());
+            config.insert("theme".into(), Value::String("dark".into()));
+        });
+        let edited = env.read_settings();
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(!rolled.success, "{}", rolled.message);
+        assert_eq!(
+            env.read_settings(),
+            edited,
+            "the file is left as the user has it"
+        );
+    }
 }
