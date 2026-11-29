@@ -735,26 +735,7 @@ pub fn keep_ended_ownership(
             .unwrap_or_default();
         if let Some(kept) = kept_by_undo(&record, now_record, put_back) {
             // The `hash` stays: it is the projection of the file, whatever the record owns.
-            let object = entry.as_object_mut()?;
-            object.insert(
-                "owned_values".into(),
-                serde_json::to_value(&kept.owned).ok()?,
-            );
-            for (key, value) in [
-                ("replaced", serde_json::to_value(&kept.replaced).ok()?),
-                (
-                    "origin_unknown",
-                    serde_json::to_value(&kept.origin_unknown).ok()?,
-                ),
-            ] {
-                if value.as_object().is_some_and(|map| map.is_empty())
-                    || value.as_array().is_some_and(|list| list.is_empty())
-                {
-                    object.remove(key);
-                } else {
-                    object.insert(key.into(), value);
-                }
-            }
+            put_earlier_values(entry, &kept)?;
             changed = true;
             continue;
         }
@@ -784,6 +765,79 @@ pub fn keep_ended_ownership(
         object.insert("owned_values".into(), serde_json::to_value(&kept).ok()?);
         object.insert("hash".into(), serde_json::Value::String(hash));
         changed = true;
+    }
+    if !changed {
+        return None;
+    }
+    serde_json::to_vec_pretty(&state).ok()
+}
+
+/// Writes the per-path fields of `values` into the record `entry` of a state as JSON, leaving
+/// its `hash` and every other field as they are.
+fn put_earlier_values(entry: &mut serde_json::Value, values: &EarlierValues) -> Option<()> {
+    let object = entry.as_object_mut()?;
+    object.insert(
+        "owned_values".into(),
+        serde_json::to_value(&values.owned).ok()?,
+    );
+    for (key, value) in [
+        ("replaced", serde_json::to_value(&values.replaced).ok()?),
+        (
+            "origin_unknown",
+            serde_json::to_value(&values.origin_unknown).ok()?,
+        ),
+    ] {
+        if value.as_object().is_some_and(|map| map.is_empty())
+            || value.as_array().is_some_and(|list| list.is_empty())
+        {
+            object.remove(key);
+        } else {
+            object.insert(key.into(), value);
+        }
+    }
+    Some(())
+}
+
+/// The state `raw` an undo puts back (after [`keep_ended_ownership`]), with each record of
+/// `opencode.json` and `tui.json` owning only what the file, as the undo left it, holds with the
+/// owned digest (see [`end_changed_paths`]): a path the undo took out is not the app's, and its
+/// earlier value stays. A file that cannot be read strictly keeps the record as it is. `None` when
+/// nothing changes. A retried undo finds the same files and writes the same bytes.
+pub fn end_opencode_ownership_the_files_lack(
+    raw: &[u8],
+    workspace_root: &Path,
+    home: &Path,
+) -> Option<Vec<u8>> {
+    let mut state: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let mut changed = false;
+    for entry in state.get_mut("artifacts")?.as_array_mut()? {
+        let Ok(record) = serde_json::from_value::<ManagedArtifactRecord>(entry.clone()) else {
+            continue;
+        };
+        let Ok(artifact) = crate::managed_bootstrap::artifact_from_identity(&record.identity)
+        else {
+            continue;
+        };
+        let Some(mut values) = EarlierValues::of(&record).filter(|_| is_opencode_file(&artifact))
+        else {
+            continue;
+        };
+        if !values.lists_a_path() {
+            continue;
+        }
+        let Some(file) = artifact
+            .resolve_dest(home, workspace_root)
+            .ok()
+            .and_then(|dest| read_opencode_file_paths(&artifact, &dest))
+        else {
+            continue;
+        };
+        let before = values.clone();
+        end_changed_paths(&mut values, &file);
+        if values != before {
+            put_earlier_values(entry, &values)?;
+            changed = true;
+        }
     }
     if !changed {
         return None;

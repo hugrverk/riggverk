@@ -2015,4 +2015,61 @@ pub(crate) mod replaced_values {
         );
         assert!(!record.origin_unknown.contains("mcp.playwright"));
     }
+
+    #[test]
+    fn an_override_change_over_a_hand_edit_is_a_conflict_and_ends_the_ownership() {
+        let env = Env::new("undo-edited");
+        env.write_config(&json!({}));
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            None,
+            Some("strong/one".into()),
+        )
+        .expect("override");
+        env.apply();
+        let mut edited = env.read_config();
+        edited["agent"]["inspector"]["model"] = json!("mine/hand");
+        env.write_config(&edited);
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            None,
+            Some("strong/two".into()),
+        )
+        .expect("override");
+        // The planner leaves the hand edit to the user: the change of the override is a conflict,
+        // so there is no write to undo, and the next apply ends the ownership.
+        let plan = preview_setup(vec![SURFACE.to_string()]).expect("preview");
+        assert!(!plan.conflicts.is_empty(), "{}", plan.summary);
+        env.apply_surfaces(&["open_code_rules"]);
+        assert!(!env.owned().contains(&"agent.inspector.model".to_string()));
+        assert_owns_only_what_the_file_holds(&env);
+    }
+
+    #[test]
+    fn after_the_undo_of_a_write_that_recreated_the_file_the_record_owns_nothing_absent() {
+        let env = Env::new("undo-recreated");
+        env.write_config(&json!({}));
+        env.apply();
+        fs::remove_file(env.config()).unwrap();
+        let plan = preview_setup(vec![SURFACE.to_string()]).expect("preview");
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        let recreated = env.apply();
+        let rolled =
+            rollback_setup_transaction(recreated.transaction_id.clone(), false).expect("undo");
+        assert!(rolled.success, "undo: {}", rolled.message);
+        assert!(!env.config().exists());
+        let record = env.record();
+        assert_eq!(record.owned_values, Some(Default::default()), "{record:?}");
+        // A retried undo finds the same file: nothing more to end.
+        assert_eq!(
+            crate::managed_state::end_opencode_ownership_the_files_lack(
+                env.state_text().as_bytes(),
+                &env.ws,
+                &env.home,
+            ),
+            None
+        );
+    }
 }

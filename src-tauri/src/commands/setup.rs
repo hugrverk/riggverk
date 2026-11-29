@@ -356,6 +356,7 @@ fn restore_previous_managed_state(
     manifest: &ArtifactTransactionManifest,
     backup_dir: &Path,
     workspace_root: &Path,
+    home: &Path,
 ) -> Result<(), String> {
     let state_path = crate::managed_state::managed_state_path(workspace_root);
     if manifest.previous_managed_state_present {
@@ -394,6 +395,11 @@ fn restore_previous_managed_state(
             &put_back,
         )
         .unwrap_or(raw);
+        // The records of the OpenCode files own only what those files, as this undo left them,
+        // hold with the owned digest.
+        let raw =
+            crate::managed_state::end_opencode_ownership_the_files_lack(&raw, workspace_root, home)
+                .unwrap_or(raw);
         let digest = crate::stable_digest::bytes(&raw);
         crate::managed_state::restore_managed_state_raw_atomic(workspace_root, &raw)?;
         let restored =
@@ -421,11 +427,12 @@ fn restore_auxiliary_records(
     manifest: &ArtifactTransactionManifest,
     backup_dir: &Path,
     workspace_root: &Path,
+    home: &Path,
 ) -> Result<(), String> {
     if newer_completed_transaction(backup_dir, &manifest.workspace_key)?.is_some() {
         return Ok(());
     }
-    restore_previous_managed_state(manifest, backup_dir, workspace_root)?;
+    restore_previous_managed_state(manifest, backup_dir, workspace_root, home)?;
     crate::skill_sources::restore_record(workspace_root, backup_dir)
 }
 
@@ -671,7 +678,7 @@ fn run_persisted_rollback(
     }
     progress.report(ApplyPhase::Apply, total, Some(total), || None);
 
-    if let Err(error) = restore_auxiliary_records(manifest, backup_dir, workspace_root) {
+    if let Err(error) = restore_auxiliary_records(manifest, backup_dir, workspace_root, home) {
         errors.push(error);
         manifest.transaction_status = setup_transaction::TransactionStatus::RollbackFailed;
         let _ = persist_setup_manifest(
@@ -2340,7 +2347,9 @@ pub fn rollback_transaction(
             let mut manifest_mut = manifest;
             // Every artifact is back, but the records may not be: the pass that ended
             // rollback-failed may have failed only on them, so they are restored again first.
-            if let Err(error) = restore_auxiliary_records(&manifest_mut, &backup_dir, &ws_root) {
+            if let Err(error) =
+                restore_auxiliary_records(&manifest_mut, &backup_dir, &ws_root, &home)
+            {
                 let mut failed = vec![error];
                 if let Err(persist_err) = persist_setup_manifest(
                     &manifest_path,
