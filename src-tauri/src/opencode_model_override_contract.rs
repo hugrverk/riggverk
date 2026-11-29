@@ -1615,7 +1615,21 @@ pub(crate) mod replaced_values {
             record.owned_values.unwrap()["share"],
             digest(&json!("manual"))
         );
+        // Every leaf the template sets was in the file at the first write: all of unknown origin,
+        // except the Playwright entry, which is the app's.
+        let template = real_template();
+        let mut expected: std::collections::BTreeSet<String> = template
+            .keys()
+            .filter(|key| !["mcp", "agent"].contains(&key.as_str()))
+            .cloned()
+            .collect();
+        for name in template["agent"].as_object().unwrap().keys() {
+            expected.insert(format!("agent.{name}.permission"));
+        }
+        assert_eq!(record.origin_unknown, expected);
         assert!(record.origin_unknown.contains("share"));
+        assert!(record.origin_unknown.contains("agent.plan.permission"));
+        assert!(!record.origin_unknown.contains("mcp.playwright"));
         assert!(record.replaced.is_empty(), "{:?}", record.replaced);
         env.assert_invariant();
     }
