@@ -2412,6 +2412,8 @@ fn opencode_plan_when_off(
             Some(crate::light_mcp::EntryState::Refused(refusal)),
             None,
         ),
+        // The leaves mark the operation as this removal for the record pass
+        // (`managed_state::record_opencode_values`): a regular write of these files carries none.
         RemovalPlan::Write {
             content,
             expected_installed_digest,
@@ -2445,6 +2447,9 @@ pub(crate) fn opencode_planned_while_off(artifact: &ArtifactId) -> bool {
 /// value. A file whose values are all left (changed, of unknown origin, not provable, a model), and
 /// one the app does not edit, do not retire. Such a surface is planned although its target is off.
 pub(crate) fn opencode_retiring(workspace_root: &Path, home: &Path) -> bool {
+    // The records on disk are all the planner has for these two files too: the bootstrap never
+    // infers a record of them (`managed_bootstrap::historical_identity_and_path_class` knows no
+    // config file, and its other sources are workspace files and skills).
     let records = crate::managed_state::read_managed_state(workspace_root)
         .map(|state| state.artifacts)
         .unwrap_or_default();
