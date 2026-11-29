@@ -153,6 +153,18 @@ impl Document {
             Inner::Toml { doc, .. } => doc.contains_key(&spec.root_key),
         }
     }
+
+    /// Whether the servers table has a header line of its own (`[mcp_servers]`). The app creates
+    /// it without one, so such a table is the user's. Always false for a JSON file.
+    pub fn servers_have_header(&self, spec: &LightMcp) -> bool {
+        match &self.inner {
+            Inner::Json(_) => false,
+            Inner::Toml { doc, .. } => doc
+                .get(&spec.root_key)
+                .and_then(toml_edit::Item::as_table)
+                .is_some_and(|servers| !servers.is_implicit()),
+        }
+    }
 }
 
 /// Reads the MCP file at `path`: `Ok(None)` when there is none, a [`Refusal`] when there is one
@@ -709,7 +721,9 @@ mod toml_file {
     }
 
     /// `doc` without the managed table (see [`take_entry`]), and whether the servers table went
-    /// too: only with `drop_servers` and nothing left in it. Nothing else of the file changes.
+    /// too: only with `drop_servers`, nothing left in it, and no header line of its own (the app
+    /// creates it without one: a `[<root_key>]` header makes it the user's, with every line above
+    /// it). Nothing else of the file changes.
     pub(super) fn remove(
         spec: &LightMcp,
         mut doc: DocumentMut,
@@ -719,7 +733,7 @@ mod toml_file {
         let root = doc.as_table_mut();
         let mut dropped = false;
         if let Some(Item::Table(servers)) = root.get_mut(&spec.root_key) {
-            if drop_servers && servers.is_empty() {
+            if drop_servers && servers.is_empty() && servers.is_implicit() {
                 root.remove(&spec.root_key);
                 dropped = true;
             } else if servers.is_empty() {
@@ -765,7 +779,7 @@ mod toml_file {
                 take_entry(spec, &mut doc);
                 let root = doc.as_table_mut();
                 if let Some(Item::Table(servers)) = root.get_mut(&spec.root_key) {
-                    if servers.is_empty() && !had_servers {
+                    if servers.is_empty() && !had_servers && servers.is_implicit() {
                         root.remove(&spec.root_key);
                     }
                 }
@@ -1084,6 +1098,57 @@ mod tests {
                 render_without_entry(grok(), doc(HarnessId::Grok, &added).unwrap(), true).unwrap();
             assert_eq!(removed, before);
         }
+    }
+
+    /// The brief's case: the app created the servers key (so the record owns it), the user then
+    /// added a comment block above the entry and an explicit `[mcp_servers]` header below it.
+    const SERVERS_HEADER_BELOW: &str = "a = 1\n\n# [mcp_servers.old]\n# command = \"old\"\n[mcp_servers.playwright]\ncommand = \"npx\"\nargs = [\"-y\"]\n\n[mcp_servers]\n";
+
+    #[test]
+    fn a_servers_table_with_its_own_header_is_never_dropped_by_a_removal() {
+        let (removed, dropped) = render_without_entry(
+            grok(),
+            doc(HarnessId::Grok, SERVERS_HEADER_BELOW).unwrap(),
+            true,
+        )
+        .unwrap();
+        assert!(!dropped, "{removed}");
+        assert!(
+            removed.contains("# [mcp_servers.old]\n# command = \"old\"\n"),
+            "{removed}"
+        );
+        assert!(removed.contains("[mcp_servers]\n"), "{removed}");
+        // A comment above the user's own header stays too.
+        let own =
+            "a = 1\n\n# my servers\n[mcp_servers]\n\n[mcp_servers.playwright]\ncommand = \"npx\"\n";
+        let (removed, dropped) =
+            render_without_entry(grok(), doc(HarnessId::Grok, own).unwrap(), true).unwrap();
+        assert!(!dropped, "{removed}");
+        assert_eq!(removed, "a = 1\n\n# my servers\n[mcp_servers]\n");
+    }
+
+    #[test]
+    fn the_undo_of_a_write_never_drops_a_servers_table_with_its_own_header() {
+        let dir = std::env::temp_dir().join(format!(
+            "aw-light-mcp-toml-header-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let installed = dir.join("config.toml");
+        let backup = dir.join("backup.toml");
+        fs::write(&backup, "a = 1\n").unwrap();
+        fs::write(&installed, SERVERS_HEADER_BELOW).unwrap();
+        let restored = render_restored(grok(), &installed, &backup).unwrap();
+        assert!(
+            restored.contains("# [mcp_servers.old]\n# command = \"old\"\n"),
+            "{restored}"
+        );
+        assert!(restored.contains("[mcp_servers]\n"), "{restored}");
+        assert!(!restored.contains("playwright"), "{restored}");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

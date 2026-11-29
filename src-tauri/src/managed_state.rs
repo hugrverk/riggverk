@@ -620,11 +620,14 @@ fn record_mcp_entry_values(
             None => {}
         }
         if let Some((servers, digest)) = &presence {
+            // A servers table the user gave a header line of its own is theirs from then on.
+            let users_servers = owned.contains_key(&root)
+                && crate::setup_transaction::mcp_servers_have_header(&artifact, runtime_root, home);
             owned.retain(|path, owned_digest| {
                 if *path == entry {
                     digest == owned_digest
                 } else {
-                    *servers
+                    *servers && !users_servers
                 }
             });
         }

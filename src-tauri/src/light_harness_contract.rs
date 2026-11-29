@@ -3766,6 +3766,40 @@ mod tests {
                     "{after}"
                 );
             }
+
+            #[test]
+            fn a_servers_table_the_user_gave_a_header_is_theirs_and_never_dropped() {
+                let env = mcp_env("grok-servers-header", GROK);
+                env.put("a = 1\n");
+                assert!(env.apply_mcp().success);
+                assert_eq!(
+                    env.owned(),
+                    Some(vec![
+                        "mcp_servers".to_string(),
+                        "mcp_servers.playwright".to_string()
+                    ])
+                );
+                env.put(format!("{}\n[mcp_servers]\n", text(&env)));
+                env.set_mcp_target(false);
+                let removal = env.apply_mcp();
+                assert!(removal.success, "{}", removal.message);
+                assert_eq!(text(&env), "a = 1\n\n[mcp_servers]\n", "{}", text(&env));
+                assert_eq!(
+                    env.owned(),
+                    Some(vec![]),
+                    "the servers table is the user's now"
+                );
+                // Writing and removing again never drops it.
+                env.set_mcp_target(true);
+                assert!(env.apply_mcp().success);
+                assert_eq!(
+                    env.owned(),
+                    Some(vec!["mcp_servers.playwright".to_string()])
+                );
+                env.set_mcp_target(false);
+                assert!(env.apply_mcp().success);
+                assert!(text(&env).contains("[mcp_servers]\n"), "{}", text(&env));
+            }
         }
     }
 }

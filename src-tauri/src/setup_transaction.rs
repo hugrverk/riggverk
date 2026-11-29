@@ -2066,6 +2066,26 @@ pub(crate) fn mcp_entry_presence(
     Some((servers, digest))
 }
 
+/// Whether the servers table of the MCP file of `artifact` has a header line of its own: the user's
+/// then, whatever the record says (see [`crate::light_mcp::Document::servers_have_header`]).
+pub(crate) fn mcp_servers_have_header(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+) -> bool {
+    let ArtifactId::HarnessMcp(harness) = artifact else {
+        return false;
+    };
+    let (Some(spec), Ok(dest)) = (harness.mcp(), artifact.resolve_dest(home, workspace_root))
+    else {
+        return false;
+    };
+    crate::light_mcp::read(&dest, spec)
+        .ok()
+        .flatten()
+        .is_some_and(|document| document.servers_have_header(spec))
+}
+
 /// Whether the enabled targets want the Playwright entry of `artifact`, and whether its harness is
 /// on, from the settings file. `None` when the settings cannot be read: nothing is removed from a
 /// guess.
