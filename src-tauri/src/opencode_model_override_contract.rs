@@ -4497,4 +4497,25 @@ mod removal {
             );
         }
     }
+
+    #[test]
+    fn the_hash_alone_proves_the_entry_when_the_file_holds_a_model_of_the_users() {
+        // The record's hash leaves out a `model` the render lacks; `opencode_record_holds` hashes
+        // the projection with it, so only the hash proof sees that the file is as the app left it.
+        let env = Env::new("off-older-hash-model");
+        env.write_config(&json!({"model": "mine/large"}));
+        env.apply();
+        env.make_records_older();
+        assert!(!crate::setup_fingerprint::opencode_record_holds(
+            &env.ws,
+            &env.home,
+            &env.record().hash
+        ));
+        unsafe { std::env::set_var("PLAYWRIGHT_MCP_VERSION", "0.0.1-other") };
+        set_target(false);
+        assert_eq!(
+            review(&preview()),
+            [removed_line("opencode.json", "mcp.playwright")]
+        );
+    }
 }

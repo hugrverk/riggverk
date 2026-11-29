@@ -198,7 +198,9 @@ fn restorable_backups(
 /// Whether the Playwright entry `installed` holds is the app's under a record without per-path
 /// fields: the planner's gate holds for the record (its `hash` is the file's managed projection,
 /// or [`crate::setup_fingerprint::opencode_record_holds`]), or the entry is the one this version
-/// renders. Decided from the installed file, never from the record alone.
+/// renders. Decided from the installed file, never from the record alone. The `hash` proof is
+/// not part of the gate's second test: it leaves out a `model` or `small_model` the render lacks,
+/// which `opencode_record_holds` counts.
 fn older_playwright_is_apps(
     workspace_root: &Path,
     home: &Path,
