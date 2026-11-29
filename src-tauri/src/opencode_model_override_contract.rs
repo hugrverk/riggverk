@@ -3091,3 +3091,579 @@ mod backup_lookup {
         assert!(!missing.exists() && !missing.parent().unwrap().exists());
     }
 }
+
+/// Turning the OpenCode target off: the next reviewed Update takes the app's values out of
+/// `opencode.json` and `tui.json`, through real previews and applies against a temp HOME.
+mod removal {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use serde_json::{json, Value};
+
+    use super::replaced_values::Env;
+    use crate::artifact_registry::ArtifactId;
+    use crate::commands::setup::preview_setup;
+    use crate::setup_lifecycle::{OperationKind, SetupPlan, SetupSurfaceId};
+
+    const SURFACE: &str = "open_code_config";
+    const TARGET: &str = "opencode_config";
+
+    pub(super) fn set_target(on: bool) {
+        let mut settings = crate::settings::load();
+        settings
+            .enabled_target_ids
+            .retain(|enabled| enabled != TARGET);
+        if on {
+            settings.enabled_target_ids.push(TARGET.to_string());
+        }
+        settings.enabled_target_ids =
+            crate::agent_targets::normalize_enabled_ids(&settings.enabled_target_ids);
+        crate::settings::save_with_revision_check(settings, None).expect("settings");
+    }
+
+    fn set_harness(on: bool) {
+        use crate::agent_targets::HarnessId;
+        let mut settings = crate::settings::load();
+        settings
+            .enabled_harness_ids
+            .retain(|id| *id != HarnessId::OpenCode);
+        if on {
+            settings.enabled_harness_ids.push(HarnessId::OpenCode);
+        }
+        crate::settings::save_with_revision_check(settings, None).expect("settings");
+    }
+
+    pub(super) fn tui(env: &Env) -> PathBuf {
+        env.home.join(".config/opencode/tui.json")
+    }
+
+    fn sidecar(env: &Env) -> PathBuf {
+        crate::commands::cursor_profile::default_playwright_mcp_config_path(&env.home)
+    }
+
+    pub(super) fn preview() -> SetupPlan {
+        preview_setup(vec![SURFACE.to_string()]).expect("preview")
+    }
+
+    /// The review lines of the surface, in order.
+    pub(super) fn review(plan: &SetupPlan) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for op in plan
+            .operations
+            .iter()
+            .filter(|op| op.surface == SetupSurfaceId::OpenCodeConfig)
+        {
+            for line in &op.details {
+                if !lines.contains(line) {
+                    lines.push(line.clone());
+                }
+            }
+        }
+        lines
+    }
+
+    pub(super) fn planned(env: &Env) -> Vec<crate::setup_transaction::PlannedArtifact> {
+        crate::setup_transaction::plan_artifacts_for_surfaces(
+            &[SetupSurfaceId::OpenCodeConfig],
+            &env.ws,
+            &env.home,
+        )
+        .expect("plan")
+    }
+
+    fn kind_of(env: &Env, artifact: &ArtifactId) -> OperationKind {
+        planned(env)
+            .into_iter()
+            .find(|p| p.artifact == *artifact)
+            .expect("planned")
+            .kind
+    }
+
+    /// `config` with the value at a managed path (`agent.plan.permission`) set.
+    pub(super) fn set_at(config: &mut Value, path: &str, value: Value) {
+        let parts: Vec<&str> = if let Some(rest) = path.strip_prefix("agent.") {
+            let (name, field) = rest.split_once('.').unwrap();
+            vec!["agent", name, field]
+        } else if let Some(server) = path.strip_prefix("mcp.") {
+            vec!["mcp", server]
+        } else {
+            vec![path]
+        };
+        let mut target = config;
+        for part in &parts[..parts.len() - 1] {
+            target = target.get_mut(*part).expect("parent");
+        }
+        target[parts[parts.len() - 1]] = value;
+    }
+
+    pub(super) const TEMPLATE_PATHS: [&str; 12] = [
+        "$schema",
+        "agent.explore.permission",
+        "agent.plan.permission",
+        "autoupdate",
+        "compaction",
+        "default_agent",
+        "lsp",
+        "mcp.playwright",
+        "permission",
+        "share",
+        "snapshot",
+        "watcher",
+    ];
+
+    pub(super) const TUI_KEYS: [&str; 6] = [
+        "$schema",
+        "diff_style",
+        "leader_timeout",
+        "mouse",
+        "scroll_acceleration",
+        "theme",
+    ];
+
+    fn removed_line(file: &str, path: &str) -> String {
+        if path == "permission" || path.ends_with(".permission") {
+            format!("~ {file} {path} (removed; OpenCode's own default rules apply)")
+        } else {
+            format!("~ {file} {path} (removed)")
+        }
+    }
+
+    pub(super) fn restored_line(path: &str) -> String {
+        if path == "permission" || path.ends_with(".permission") {
+            format!("~ opencode.json {path} (restored: your earlier rules)")
+        } else {
+            format!("~ opencode.json {path} (restored: your earlier value)")
+        }
+    }
+
+    /// A user's file with their own `share`, `permission` and Playwright entry, a server and a
+    /// provider of theirs, each with a distinctive dummy string.
+    pub(super) fn users_config() -> Value {
+        json!({
+            "share": "manual",
+            "permission": {"bash": {"*": "allow", "rm DUMMY-RULE-5a1": "deny"}},
+            "mcp": {
+                "playwright": {"type": "local", "environment": {"TOKEN": "DUMMY-TOKEN-6b2"}},
+                "theirs": {"type": "remote", "url": "https://example.invalid/DUMMY-URL-7c3"},
+            },
+            "provider": {"mine": {"options": {"apiKey": "DUMMY-KEY-8d4"}}},
+            "agent": {"mine": {"description": "DUMMY-AGENT-9e5"}},
+        })
+    }
+
+    pub(super) const DUMMIES: [&str; 5] = [
+        "DUMMY-RULE-5a1",
+        "DUMMY-TOKEN-6b2",
+        "DUMMY-URL-7c3",
+        "DUMMY-KEY-8d4",
+        "DUMMY-AGENT-9e5",
+    ];
+
+    #[test]
+    fn target_off_after_a_fresh_install_reviews_one_line_per_value_the_app_added() {
+        let env = Env::new("off-fresh-review");
+        env.apply();
+        let before = (
+            fs::read(env.config()).unwrap(),
+            fs::read(tui(&env)).unwrap(),
+            fs::read(sidecar(&env)).unwrap(),
+        );
+        set_target(false);
+        let plan = preview();
+        let mut expected: Vec<String> = TEMPLATE_PATHS
+            .iter()
+            .map(|path| removed_line("opencode.json", path))
+            .collect();
+        expected.extend(TUI_KEYS.iter().map(|key| removed_line("tui.json", key)));
+        assert_eq!(review(&plan), expected);
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        assert_eq!(
+            kind_of(&env, &ArtifactId::OpenCodePlaywrightMcp),
+            OperationKind::NoChange
+        );
+        // A preview writes nothing.
+        assert_eq!(
+            (
+                fs::read(env.config()).unwrap(),
+                fs::read(tui(&env)).unwrap(),
+                fs::read(sidecar(&env)).unwrap(),
+            ),
+            before
+        );
+    }
+
+    #[test]
+    fn target_off_after_a_write_over_the_users_values_reviews_them_as_restored() {
+        let env = Env::new("off-users-review");
+        env.write_config(&users_config());
+        env.apply();
+        set_target(false);
+        let plan = preview();
+        let lines = review(&plan);
+        for path in ["mcp.playwright", "permission", "share"] {
+            assert!(lines.contains(&restored_line(path)), "{path}: {lines:?}");
+        }
+        for path in TEMPLATE_PATHS
+            .iter()
+            .filter(|path| !["mcp.playwright", "permission", "share"].contains(path))
+        {
+            assert!(
+                lines.contains(&removed_line("opencode.json", path)),
+                "{path}: {lines:?}"
+            );
+        }
+        let text = serde_json::to_string(&plan).unwrap();
+        for dummy in DUMMIES {
+            assert!(!text.contains(dummy), "{dummy} in the plan");
+        }
+    }
+
+    #[test]
+    fn a_value_the_user_changed_has_no_line_and_alone_does_not_retire() {
+        let env = Env::new("off-changed");
+        env.apply();
+        let mut config = env.read_config();
+        config["share"] = json!("manual");
+        env.write_config(&config);
+        set_target(false);
+        let lines = review(&preview());
+        assert!(
+            !lines.iter().any(|line| line.contains(" share ")),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&removed_line("opencode.json", "snapshot")));
+
+        // Every value of the app changed: nothing is left to take out, nothing retires.
+        for path in TEMPLATE_PATHS {
+            set_at(&mut config, path, json!("mine"));
+        }
+        env.write_config(&config);
+        let mut tui_config: Value =
+            serde_json::from_str(&fs::read_to_string(tui(&env)).unwrap()).unwrap();
+        for key in TUI_KEYS {
+            tui_config[key] = json!("mine");
+        }
+        fs::write(
+            tui(&env),
+            serde_json::to_string_pretty(&tui_config).unwrap(),
+        )
+        .unwrap();
+        let plan = preview();
+        assert!(plan.operations.is_empty(), "{:?}", plan.operations);
+        assert!(!crate::setup_transaction::opencode_retiring(
+            &env.ws, &env.home
+        ));
+    }
+
+    #[test]
+    fn a_reordered_permission_block_counts_as_changed() {
+        let env = Env::new("off-reordered");
+        env.apply();
+        let mut config = env.read_config();
+        let reordered: serde_json::Map<String, Value> = config["permission"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .rev()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        assert!(reordered.len() > 1);
+        config["permission"] = Value::Object(reordered);
+        env.write_config(&config);
+        set_target(false);
+        let lines = review(&preview());
+        assert!(
+            !lines.iter().any(|line| line.contains(" permission ")),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&removed_line("opencode.json", "share")));
+    }
+
+    /// A first write over the user's `share`; its transaction id.
+    pub(super) fn write_over_users_share(env: &Env) -> String {
+        env.write_config(&json!({"share": "manual"}));
+        env.apply().transaction_id
+    }
+
+    #[test]
+    fn an_earlier_value_that_cannot_be_proven_is_left_with_no_line() {
+        for case in ["folder gone", "backup changed", "path missing"] {
+            let env = Env::new("off-unproven");
+            let id = write_over_users_share(&env);
+            let backup = env.backup(&id);
+            match case {
+                "folder gone" => {
+                    fs::remove_dir_all(backup.parent().unwrap().parent().unwrap()).unwrap()
+                }
+                "backup changed" => fs::write(&backup, r#"{"share": "auto"}"#).unwrap(),
+                _ => fs::write(&backup, r#"{"snapshot": true}"#).unwrap(),
+            }
+            set_target(false);
+            let lines = review(&preview());
+            assert!(
+                !lines.iter().any(|line| line.contains(" share ")),
+                "{case}: {lines:?}"
+            );
+            assert!(
+                lines.contains(&removed_line("opencode.json", "snapshot")),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_without_per_path_fields_takes_out_only_an_unchanged_playwright_entry() {
+        let only_playwright = vec![removed_line("opencode.json", "mcp.playwright")];
+        // The record's hash is the file's managed projection; this version renders another
+        // entry (a newer Playwright MCP), so only the hash proves it.
+        let env = Env::new("off-older-hash");
+        env.apply();
+        env.make_records_older();
+        unsafe { std::env::set_var("PLAYWRIGHT_MCP_VERSION", "0.0.1-other") };
+        set_target(false);
+        assert_eq!(review(&preview()), only_playwright);
+        drop(env);
+
+        // The hash no longer holds, but the entry is the one this version renders.
+        let env = Env::new("off-older-entry");
+        env.apply();
+        env.make_records_older();
+        let mut config = env.read_config();
+        config["share"] = json!("manual");
+        env.write_config(&config);
+        set_target(false);
+        assert_eq!(review(&preview()), only_playwright);
+        drop(env);
+
+        // The hash of an older version that also held a default model the file lacks: the
+        // planner's gate holds (`opencode_record_holds`), the entry differs from this version's.
+        let env = Env::new("off-older-holds");
+        env.apply();
+        let mut config = env.read_config();
+        config["mcp"]["playwright"]["environment"] = json!({"X": "older"});
+        env.write_config(&config);
+        let mut older = config.clone();
+        older["model"] = json!("opencode-go/glm-5.2");
+        let hash = crate::setup_fingerprint::opencode_projection_hash_for_tests(&older);
+        let mut state = crate::managed_state::read_managed_state(&env.ws).unwrap();
+        for record in &mut state.artifacts {
+            record.owned_values = None;
+            record.replaced.clear();
+            record.origin_unknown.clear();
+            if record.identity
+                == crate::managed_state::artifact_identity(&ArtifactId::OpenCodeConfig)
+            {
+                record.hash = hash.clone();
+            }
+        }
+        crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+        set_target(false);
+        assert_eq!(review(&preview()), only_playwright);
+        drop(env);
+
+        // The entry the user changed, and a hash that does not hold: nothing.
+        let env = Env::new("off-older-changed");
+        env.apply();
+        env.make_records_older();
+        let mut config = env.read_config();
+        config["mcp"]["playwright"]["environment"] = json!({"X": "mine"});
+        config["share"] = json!("manual");
+        env.write_config(&config);
+        set_target(false);
+        assert!(preview().operations.is_empty());
+        assert!(!crate::setup_transaction::opencode_retiring(
+            &env.ws, &env.home
+        ));
+    }
+
+    #[test]
+    fn no_record_or_an_adopted_one_plans_nothing_and_never_opens_the_file() {
+        for adopted in [false, true] {
+            let env = Env::new("off-no-record");
+            env.apply();
+            let mut state = crate::managed_state::read_managed_state(&env.ws).unwrap();
+            for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
+                let identity = crate::managed_state::artifact_identity(&artifact);
+                if adopted {
+                    let record = state
+                        .artifacts
+                        .iter_mut()
+                        .find(|record| record.identity == identity)
+                        .unwrap();
+                    record.owned_values = Some(Default::default());
+                    record.replaced.clear();
+                    record.origin_unknown.clear();
+                } else {
+                    state.artifacts.retain(|record| record.identity != identity);
+                }
+            }
+            crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+            // Files that would be conflicts if they were opened.
+            fs::write(env.config(), "{\n  // DUMMY-JSONC-1\n}\n").unwrap();
+            fs::write(tui(&env), "{\n  // DUMMY-JSONC-2\n}\n").unwrap();
+            set_target(false);
+            let plan = preview();
+            assert!(
+                plan.operations.is_empty(),
+                "{adopted}: {:?}",
+                plan.operations
+            );
+            assert!(plan.conflicts.is_empty(), "{adopted}");
+            for p in planned(&env) {
+                assert_eq!(
+                    p.kind,
+                    OperationKind::NoChange,
+                    "{adopted}: {:?}",
+                    p.artifact
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_the_app_does_not_edit_is_a_conflict_only_while_the_record_may_own_something() {
+        for (file, linked) in [
+            ("opencode.json", false),
+            ("opencode.json", true),
+            ("tui.json", false),
+            ("tui.json", true),
+        ] {
+            let env = Env::new("off-refused");
+            env.apply();
+            let path = if file == "tui.json" {
+                tui(&env)
+            } else {
+                env.config()
+            };
+            if linked {
+                let target = env.base.join("elsewhere.json");
+                fs::copy(&path, &target).unwrap();
+                fs::remove_file(&path).unwrap();
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&target, &path).unwrap();
+            } else {
+                fs::write(&path, "{\n  // DUMMY-JSONC-3\n  \"share\": \"x\"\n}\n").unwrap();
+            }
+            let bytes = fs::read(&path).unwrap();
+            set_target(false);
+            let artifact = if file == "tui.json" {
+                ArtifactId::OpenCodeTui
+            } else {
+                ArtifactId::OpenCodeConfig
+            };
+            // While the other file still has values to take out, the surface is an update of that
+            // file: the refused one is a conflict among its artifacts and is never written.
+            assert_eq!(
+                kind_of(&env, &artifact),
+                OperationKind::Conflict,
+                "{file} {linked}"
+            );
+            let other = if file == "tui.json" {
+                env.config()
+            } else {
+                tui(&env)
+            };
+            fs::remove_file(other).unwrap();
+            let plan = preview();
+            let text = serde_json::to_string(&plan).unwrap();
+            assert!(!plan.conflicts.is_empty(), "{file} {linked}: {text}");
+            let reason = if linked {
+                "not a regular file"
+            } else if file == "tui.json" {
+                "the file has comments"
+            } else {
+                "comments"
+            };
+            assert!(text.contains(reason), "{file} {linked}: {text}");
+            assert!(!text.contains("DUMMY-JSONC-3"));
+            assert_eq!(
+                kind_of(&env, &artifact),
+                OperationKind::Conflict,
+                "{file} {linked}"
+            );
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn with_the_target_off_no_record_form_ever_plans_a_write() {
+        let forms = ["none", "adopted", "per-path", "older", "stripped"];
+        for form in forms {
+            for files in ["installed", "absent"] {
+                let env = Env::new("off-table");
+                env.write_config(&users_config());
+                env.apply();
+                let mut state = crate::managed_state::read_managed_state(&env.ws).unwrap();
+                for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
+                    let identity = crate::managed_state::artifact_identity(&artifact);
+                    match form {
+                        "none" => state.artifacts.retain(|r| r.identity != identity),
+                        "per-path" => {}
+                        _ => {
+                            let record = state
+                                .artifacts
+                                .iter_mut()
+                                .find(|r| r.identity == identity)
+                                .unwrap();
+                            record.replaced.clear();
+                            record.origin_unknown.clear();
+                            record.owned_values = (form == "adopted").then(Default::default);
+                            if form == "stripped" {
+                                record.hash = crate::stable_digest::bytes(b"stale");
+                            }
+                        }
+                    }
+                }
+                crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+                if files == "absent" {
+                    fs::remove_file(env.config()).unwrap();
+                    fs::remove_file(tui(&env)).unwrap();
+                    fs::remove_file(sidecar(&env)).unwrap();
+                }
+                set_target(false);
+                for p in planned(&env) {
+                    let removal = p.kind == OperationKind::Update
+                        && p.rules_rewrite.is_some()
+                        && p.settings.is_some();
+                    assert!(
+                        matches!(p.kind, OperationKind::NoChange | OperationKind::Conflict)
+                            || removal,
+                        "{form} {files}: {:?} {:?}",
+                        p.artifact,
+                        p.kind
+                    );
+                    if p.artifact == ArtifactId::OpenCodePlaywrightMcp {
+                        assert_eq!(p.kind, OperationKind::NoChange, "{form} {files}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn with_the_harness_off_or_unreadable_settings_nothing_is_planned_or_retiring() {
+        let env = Env::new("off-harness");
+        env.apply();
+        set_target(false);
+        assert!(crate::setup_transaction::opencode_retiring(
+            &env.ws, &env.home
+        ));
+        set_harness(false);
+        assert!(!crate::setup_transaction::opencode_retiring(
+            &env.ws, &env.home
+        ));
+        for p in planned(&env) {
+            assert_eq!(p.kind, OperationKind::NoChange, "{:?}", p.artifact);
+        }
+        set_harness(true);
+        let settings = crate::platform_paths::settings_file_path(
+            &crate::platform_paths::PlatformEnv::from_process_env(),
+            crate::platform_paths::Platform::current(),
+        )
+        .unwrap();
+        fs::write(&settings, "not json").unwrap();
+        assert!(!crate::setup_transaction::opencode_retiring(
+            &env.ws, &env.home
+        ));
+    }
+}

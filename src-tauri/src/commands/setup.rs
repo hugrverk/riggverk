@@ -2787,8 +2787,8 @@ fn gate_requested_surfaces(
 
 /// The surfaces of `requested` the target gate drops that the next Update still has to clean up:
 /// every target of the surface is off, its harness is on, and the app's values are still in the
-/// file (see `setup_transaction::claude_settings_retiring` and
-/// `setup_transaction::mcp_entry_retiring`). Of Cursor's two surfaces only the MCP file retires:
+/// file (see `setup_transaction::claude_settings_retiring`,
+/// `setup_transaction::mcp_entry_retiring` and `setup_transaction::opencode_retiring`). Of Cursor's two surfaces only the MCP file retires:
 /// its agent files stay as they are.
 fn retiring_surfaces(
     requested: &[SetupSurfaceId],
@@ -2808,6 +2808,8 @@ fn retiring_surfaces(
         .filter(|surface| {
             if *surface == SetupSurfaceId::ClaudeConfig {
                 setup_transaction::claude_settings_retiring(ws_root, home)
+            } else if *surface == SetupSurfaceId::OpenCodeConfig {
+                setup_transaction::opencode_retiring(ws_root, home)
             } else {
                 setup_transaction::mcp_entry_artifact(*surface).is_some_and(|artifact| {
                     setup_transaction::mcp_entry_retiring(&artifact, ws_root, home)
@@ -3045,6 +3047,12 @@ fn attach_opencode_details(
                 p.artifact.resolve_dest(home, workspace_root),
                 p.artifact.resolve_source(sources),
             ) {
+                // A removal names each path it takes out or puts back.
+                _ if p.rules_rewrite.is_some() => p
+                    .settings
+                    .as_ref()
+                    .map(|leaves| crate::opencode_review::removal_lines(&p.artifact, leaves))
+                    .unwrap_or_default(),
                 (Ok(dest), Some(source)) => crate::opencode_review::artifact_lines(
                     &p.artifact,
                     p.kind,

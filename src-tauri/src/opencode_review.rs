@@ -64,6 +64,46 @@ pub(crate) fn artifact_lines(
     }
 }
 
+/// The review lines of the removal of the app's values from `opencode.json` or `tui.json`: one per
+/// path the removal takes out or puts back, in path order, never a value. A `permission` block that
+/// goes says that OpenCode's own default rules apply then.
+pub(crate) fn removal_lines(
+    artifact: &ArtifactId,
+    leaves: &crate::claude_settings::Leaves,
+) -> Vec<String> {
+    let file = match artifact {
+        ArtifactId::OpenCodeConfig => "opencode.json",
+        ArtifactId::OpenCodeTui => "tui.json",
+        _ => return Vec::new(),
+    };
+    let rules = |path: &str| {
+        *artifact == ArtifactId::OpenCodeConfig
+            && (path == "permission" || path.ends_with(".permission"))
+    };
+    let mut lines: Vec<(&String, String)> = leaves
+        .removed
+        .iter()
+        .map(|path| {
+            let note = if rules(path) {
+                "removed; OpenCode's own default rules apply"
+            } else {
+                "removed"
+            };
+            (path, format!("~ {file} {path} ({note})"))
+        })
+        .chain(leaves.restored.iter().map(|path| {
+            let note = if rules(path) {
+                "restored: your earlier rules"
+            } else {
+                "restored: your earlier value"
+            };
+            (path, format!("~ {file} {path} ({note})"))
+        }))
+        .collect();
+    lines.sort();
+    lines.into_iter().map(|(_, line)| line).collect()
+}
+
 fn config_file_lines(
     dest: &Path,
     source: &Path,

@@ -9,6 +9,12 @@ use std::path::Path;
 use super::{is_plain_relative, opencode_file_paths, EarlierValues};
 use crate::artifact_registry::ArtifactId;
 
+#[cfg(test)]
+thread_local! {
+    /// How many backup lookups this thread made: the tests count the reads a plan makes.
+    pub(crate) static BACKUP_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The most a transaction manifest is read with, far above what its operations can hold.
 pub(crate) const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -22,7 +28,6 @@ pub(crate) const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 /// a backup a later version made still resolves. Creates nothing, and no text of the manifest or
 /// the backup leaves this function. `_home` is not needed: the backup root follows the process
 /// environment, as for every transaction.
-#[allow(dead_code)] // Called by the planner, the apply and the undo from slice 6a-2 on.
 pub(crate) fn transaction_backup_object(
     workspace_root: &Path,
     _home: &Path,
@@ -30,6 +35,8 @@ pub(crate) fn transaction_backup_object(
     transaction: &str,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
     use crate::setup_transaction as transactions;
+    #[cfg(test)]
+    BACKUP_LOOKUPS.with(|count| count.set(count.get() + 1));
     if !crate::commands::setup::validate_transaction_id_format(transaction) {
         return None;
     }
@@ -73,8 +80,161 @@ pub(crate) fn transaction_backup_object(
     crate::light_mcp::read_object(&backup).ok()?
 }
 
+/// What taking the app's values out of `opencode.json` or `tui.json` plans to. The planned content
+/// is file text (an earlier value put back can hold a token): the type has neither `Debug` nor
+/// `Serialize`.
+pub(crate) enum RemovalPlan {
+    /// Nothing to write. The file is not opened when the record may own nothing removable.
+    Nothing,
+    /// The file is one the app does not edit (linked, not strict JSON, not an object), while the
+    /// record may own something removable there: never rewritten.
+    Refused(crate::light_mcp::Refusal),
+    /// Write `content` over the file whose whole-file digest is `expected_installed_digest`.
+    Write {
+        content: String,
+        expected_installed_digest: String,
+        leaves: crate::claude_settings::Leaves,
+    },
+}
+
+/// The removal of the app's values from the file of `artifact` (`opencode.json` or `tui.json`)
+/// under `record`, from one strict read of the file: its bytes give the digest the write is
+/// checked against, its parse what is taken out (see [`opencode_removal`]). A record that lists
+/// no path, and one without per-path fields for `tui.json`, plan nothing without opening the
+/// file. A backup is read once per transaction, and only for an earlier value that can be put
+/// back: owned, in the file with the owned digest, not of unknown origin.
+pub(crate) fn plan_removal(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+    record: &super::ManagedArtifactRecord,
+) -> RemovalPlan {
+    let known = EarlierValues::of(record);
+    let may_own = match &known {
+        Some(known) => known.lists_a_path(),
+        None => *artifact == ArtifactId::OpenCodeConfig,
+    };
+    let Ok(dest) = artifact.resolve_dest(home, workspace_root) else {
+        return RemovalPlan::Nothing;
+    };
+    if !may_own {
+        return RemovalPlan::Nothing;
+    }
+    let (bytes, installed) = match crate::light_mcp::read_object_with_bytes(&dest) {
+        Ok(Some(read)) => read,
+        Ok(None) => return RemovalPlan::Nothing,
+        Err(refusal) => return RemovalPlan::Refused(refusal),
+    };
+    let removal = match &known {
+        Some(known) => {
+            let backups = restorable_backups(artifact, workspace_root, home, known, &installed);
+            opencode_removal(artifact, &installed, RecordKnows::PerPath(known), &backups)
+        }
+        None => opencode_removal(
+            artifact,
+            &installed,
+            RecordKnows::Older {
+                playwright_is_apps: older_playwright_is_apps(
+                    workspace_root,
+                    home,
+                    record,
+                    &installed,
+                ),
+            },
+            &BTreeMap::new(),
+        ),
+    };
+    if !removal.changes_values() {
+        return RemovalPlan::Nothing;
+    }
+    let content = match artifact {
+        ArtifactId::OpenCodeConfig => std::str::from_utf8(&bytes)
+            .map_err(|_| String::new())
+            .and_then(|text| render_opencode_config_removal(text, &removal.config)),
+        _ => render_opencode_tui_removal(removal.config),
+    };
+    match content {
+        Ok(content) => RemovalPlan::Write {
+            content,
+            expected_installed_digest: crate::stable_digest::bytes(&bytes),
+            leaves: removal.leaves,
+        },
+        Err(_) => RemovalPlan::Nothing,
+    }
+}
+
+/// The backups the earlier values of `known` that could be put back are read from, by
+/// transaction: one lookup per transaction, none for an entry the removal would leave anyway.
+fn restorable_backups(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+    known: &EarlierValues,
+    installed: &serde_json::Map<String, serde_json::Value>,
+) -> BTreeMap<String, serde_json::Map<String, serde_json::Value>> {
+    let file = opencode_file_paths(artifact, installed);
+    let transactions: std::collections::BTreeSet<&str> = known
+        .owned
+        .iter()
+        .filter(|(path, owned)| {
+            !file.objects.contains(*path)
+                && file.values.get(*path) == Some(*owned)
+                && !known.origin_unknown.contains(*path)
+                && !(*artifact == ArtifactId::OpenCodeConfig
+                    && matches!(path.as_str(), "model" | "small_model"))
+        })
+        .filter_map(|(path, _)| known.replaced.get(path))
+        .map(|entry| entry.transaction.as_str())
+        .collect();
+    transactions
+        .into_iter()
+        .filter_map(|id| {
+            transaction_backup_object(workspace_root, home, artifact, id)
+                .map(|backup| (id.to_string(), backup))
+        })
+        .collect()
+}
+
+/// Whether the Playwright entry `installed` holds is the app's under a record without per-path
+/// fields: the planner's gate holds for the record (its `hash` is the file's managed projection,
+/// or [`crate::setup_fingerprint::opencode_record_holds`]), or the entry is the one this version
+/// renders. Decided from the installed file, never from the record alone.
+fn older_playwright_is_apps(
+    workspace_root: &Path,
+    home: &Path,
+    record: &super::ManagedArtifactRecord,
+    installed: &serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(entry) = installed.get("mcp").and_then(|mcp| mcp.get("playwright")) else {
+        return false;
+    };
+    let artifact = ArtifactId::OpenCodeConfig;
+    let gate_holds = crate::setup_fingerprint::artifact_installed_managed_digest(
+        &artifact,
+        workspace_root,
+        home,
+    )
+    .is_ok_and(|digest| digest == record.hash)
+        || crate::setup_fingerprint::opencode_record_holds(workspace_root, home, &record.hash);
+    gate_holds
+        || rendered_playwright_entry(workspace_root, home).is_some_and(|rendered| {
+            crate::claude_settings::value_digest(&rendered)
+                == crate::claude_settings::value_digest(entry)
+        })
+}
+
+/// The Playwright entry of `opencode.json` as this version renders it for `home`.
+fn rendered_playwright_entry(workspace_root: &Path, home: &Path) -> Option<serde_json::Value> {
+    let template = crate::setup_roots::bundled_root_for(workspace_root)
+        .ok()?
+        .join("templates/opencode.json");
+    let template: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(template).ok()?).ok()?;
+    let rendered = crate::commands::render_expected_opencode_config(&template, home)?;
+    rendered.get("mcp")?.get("playwright").cloned()
+}
+
 /// What a record of `opencode.json` or `tui.json` knows when the app takes its values out.
-#[allow(dead_code)] // Built by the planner, the apply and the undo from slice 6a-2 on.
 pub(crate) enum RecordKnows<'a> {
     /// The per-path fields of a record of this version.
     PerPath(&'a EarlierValues),
@@ -103,11 +263,12 @@ pub(crate) enum PathOutcome {
 /// A file of `opencode.json` or `tui.json` with the app's values taken out. `config` is file
 /// content: kept in memory, never printed or serialized, so the type has neither `Debug` nor
 /// `Serialize`.
-#[allow(dead_code)] // Read by the planner, the apply and the undo from slice 6a-2 on.
 pub(crate) struct Removal {
     pub(crate) config: serde_json::Map<String, serde_json::Value>,
     /// One outcome per managed value path the record lists and the file holds (`model` and
     /// `small_model` whether the file holds them or not).
+    #[allow(dead_code)]
+    // The review, the record and the undo use the leaves; the tests read this.
     pub(crate) outcomes: BTreeMap<String, PathOutcome>,
     /// The paths removed and restored, as the manifest keeps them for the undo.
     pub(crate) leaves: crate::claude_settings::Leaves,
@@ -116,7 +277,6 @@ pub(crate) struct Removal {
 impl Removal {
     /// Whether a value was removed or restored: only then is the file to be written. Dropping an
     /// empty object alone is no change.
-    #[allow(dead_code)] // Called by the planner from slice 6a-2 on.
     pub(crate) fn changes_values(&self) -> bool {
         !self.leaves.removed.is_empty() || !self.leaves.restored.is_empty()
     }
@@ -132,7 +292,6 @@ impl Removal {
 /// stays, also when empty. A record of an older version takes out only a Playwright entry proven
 /// the app's, and drops no object. A path that is not a managed path of `artifact` is never
 /// touched, whatever the record lists.
-#[allow(dead_code)] // Called by the planner, the apply and the undo from slice 6a-2 on.
 pub(crate) fn opencode_removal(
     artifact: &ArtifactId,
     installed: &serde_json::Map<String, serde_json::Value>,
@@ -309,7 +468,6 @@ fn put_in_place(
 /// The bytes a removal writes to `opencode.json`: `config` (see [`opencode_removal`]) through
 /// the apply's writer, which keeps the raw bytes of a `model` or `small_model` the removal leaves
 /// as `current` (the file's text now) holds it.
-#[allow(dead_code)] // Called by the apply from slice 6a-2 on.
 pub(crate) fn render_opencode_config_removal(
     current: &str,
     config: &serde_json::Map<String, serde_json::Value>,
@@ -322,7 +480,6 @@ pub(crate) fn render_opencode_config_removal(
 
 /// The bytes a removal writes to `tui.json`: `config` through the apply's writer, which keeps no
 /// bytes of the file as it is.
-#[allow(dead_code)] // Called by the apply from slice 6a-2 on.
 pub(crate) fn render_opencode_tui_removal(
     config: serde_json::Map<String, serde_json::Value>,
 ) -> Result<String, String> {
