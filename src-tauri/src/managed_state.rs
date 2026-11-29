@@ -1180,6 +1180,8 @@ fn read_opencode_file_paths(artifact: &ArtifactId, path: &Path) -> Option<Paths>
 /// an older version is left as it is until a write. Without a write, a file that cannot be read
 /// strictly keeps the record as it was; after a write that cannot be read (the backup or the file
 /// it left), the record knows nothing per path, as one of an older version.
+/// A removal of the app's values records no value as the app's: it only ends what the file, as
+/// the removal left it, no longer holds.
 fn record_opencode_values<R: SourceRoot + ?Sized>(
     records: &mut HashMap<String, ManagedArtifactRecord>,
     bundled_root: &R,
@@ -1225,6 +1227,27 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
             }
             continue;
         };
+        // A removal of the app's values (it carries the paths it changed): a path it took out or
+        // put back is not the app's any more, and every path it left stays as it was, all decided
+        // by the file as the removal left it. A record without per-path fields keeps none. The
+        // role models stay the record's proof of what the app wrote: a role model the removal left
+        // (of unknown origin, or not provable) is still the app's.
+        if operation.settings_leaves.is_some() {
+            if let Some(mut known) = known {
+                let file = artifact
+                    .resolve_dest(home, runtime_root)
+                    .ok()
+                    .and_then(|dest| read_opencode_file_paths(&artifact, &dest));
+                if let Some(file) = file {
+                    end_changed_paths(&mut known, &file);
+                    known.put_into(record);
+                }
+            }
+            if let Some(before) = before {
+                record.role_models = before.role_models.clone();
+            }
+            continue;
+        }
         let written = transaction.and_then(|transaction| {
             let backup = match &operation.backup_rel {
                 None => None,

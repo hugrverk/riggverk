@@ -3808,4 +3808,117 @@ mod removal {
         env.apply();
         assert_eq!(fs::read_to_string(env.config()).unwrap(), USERS_WRITER_FORM);
     }
+
+    #[test]
+    fn after_a_removal_the_record_owns_neither_removed_nor_restored_paths() {
+        let env = Env::new("off-record");
+        env.write_config(&users_config());
+        let first = env.apply();
+        set_target(false);
+        let removal = env.apply();
+        let record = env.record();
+        let owned = record.owned_values.clone().expect("per-path fields stay");
+        assert!(owned.is_empty(), "{owned:?}");
+        assert!(record.replaced.is_empty(), "{:?}", record.replaced);
+        assert!(record.origin_unknown.is_empty());
+        let tui_record = env.record_of(&ArtifactId::OpenCodeTui).expect("tui record");
+        assert_eq!(tui_record.owned_values, Some(Default::default()));
+        // The hash is what the removal left: the planner's gate holds for the next write.
+        assert_eq!(
+            Some(record.hash.clone()),
+            crate::setup_fingerprint::artifact_installed_managed_digest(
+                &ArtifactId::OpenCodeConfig,
+                &env.ws,
+                &env.home
+            )
+            .ok()
+        );
+        assert_ne!(first.transaction_id, removal.transaction_id);
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn a_value_left_unproven_stays_owned_with_its_entry_and_alone_does_not_retire() {
+        let env = Env::new("off-record-unproven");
+        let id = write_over_users_share(&env);
+        fs::write(env.backup(&id), r#"{"share": "auto"}"#).unwrap();
+        let entry = env.record().replaced["share"].clone();
+        set_target(false);
+        env.apply();
+        let record = env.record();
+        assert_eq!(
+            record.owned_values.unwrap().keys().collect::<Vec<_>>(),
+            ["share"]
+        );
+        assert_eq!(record.replaced["share"], entry);
+        assert_eq!(env.read_config()["share"], "disabled");
+        assert!(preview().operations.is_empty());
+        assert!(!crate::setup_transaction::opencode_retiring(
+            &env.ws, &env.home
+        ));
+    }
+
+    #[test]
+    fn a_removal_carries_the_role_models_of_the_record_forward() {
+        let env = Env::new("off-role-models");
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            Some("cheap/fast".into()),
+            None,
+        )
+        .expect("override");
+        env.apply();
+        let role_models = env.record().role_models;
+        assert!(!role_models.is_empty());
+        set_target(false);
+        env.apply();
+        assert_eq!(env.record().role_models, role_models);
+        // The role models the app pinned went with the removal; the main models stay (6a leaves
+        // `model` and `small_model` alone).
+        let after = env.read_config();
+        assert!(after.get("agent").is_none(), "{after}");
+        assert_eq!(after["model"], "main/large");
+    }
+
+    #[test]
+    fn after_a_removal_under_a_record_without_per_path_fields_it_has_none_still() {
+        let env = Env::new("off-record-older");
+        env.apply();
+        env.make_records_older();
+        set_target(false);
+        env.apply();
+        let record = env.record();
+        assert_eq!(record.owned_values, None);
+        assert!(record.replaced.is_empty() && record.origin_unknown.is_empty());
+        assert!(env.read_config()["mcp"].get("playwright").is_none());
+        assert_eq!(
+            Some(record.hash),
+            crate::setup_fingerprint::artifact_installed_managed_digest(
+                &ArtifactId::OpenCodeConfig,
+                &env.ws,
+                &env.home
+            )
+            .ok()
+        );
+    }
+
+    #[test]
+    fn the_target_on_again_writes_over_the_restored_values_and_points_to_them_again() {
+        let env = Env::new("off-on-again");
+        env.write_config(&users_config());
+        env.apply();
+        set_target(false);
+        env.apply();
+        set_target(true);
+        let again = env.apply();
+        let record = env.record();
+        let replaced: Vec<&String> = record.replaced.keys().collect();
+        assert_eq!(replaced, ["mcp.playwright", "permission", "share"]);
+        for entry in record.replaced.values() {
+            assert_eq!(entry.transaction, again.transaction_id);
+        }
+        assert_eq!(env.read_config()["share"], "disabled");
+        env.assert_invariant();
+    }
 }
