@@ -1967,15 +1967,17 @@ fn claude_settings_mcp_plan(outcome: Result<crate::claude_settings::Outcome, ()>
     }
 }
 
-/// Whether the record of `settings.json` owns any value (an older record by its hash). Without one
+/// Whether the record of `settings.json` owns any leaf (an older record by its hash). Without one
 /// the file is not read for a removal: a user whose values were never written sees nothing of
-/// this.
+/// this. An object the app created is not enough: nothing is removed for it alone.
 fn claude_settings_owns_values(workspace_root: &Path) -> bool {
     let identity = crate::managed_state::artifact_identity(&ArtifactId::ClaudeSettings);
     crate::managed_state::read_managed_state(workspace_root).is_some_and(|state| {
         state.artifacts.iter().any(|record| {
             record.identity == identity
-                && !crate::managed_state::claude_settings_owned(record).is_empty()
+                && crate::managed_state::claude_settings_owned(record)
+                    .keys()
+                    .any(|path| path.contains('.'))
         })
     })
 }

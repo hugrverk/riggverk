@@ -1796,4 +1796,30 @@ mod tests {
             "the user's object stays"
         );
     }
+
+    #[test]
+    fn an_off_surface_that_owns_only_an_object_is_not_planned_for_a_conflict() {
+        let env = Env::new("retiring-object-only");
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.edit_settings(|config| {
+            config.insert(
+                "attribution".into(),
+                serde_json::json!({"commit": "x", "pr": "y"}),
+            );
+        });
+        env.apply_rules();
+        assert_eq!(env.attribution_paths(), ["attribution"]);
+        env.set_target(SURFACE, false);
+        let text = env
+            .read_settings()
+            .replacen('{', "{\n  // SECRET-MARKER", 1);
+        env.write_settings(&text);
+        let plan = preview_setup(vec![SURFACE.to_string()]).unwrap();
+        assert!(
+            plan.operations.is_empty() && !plan.has_pending_changes,
+            "{}",
+            env.plan_text()
+        );
+    }
 }
