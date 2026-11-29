@@ -354,6 +354,10 @@ pub struct Leaves {
     /// The same for the `attribution` object.
     pub created_attribution: bool,
     pub dropped_attribution: bool,
+    /// `opencode.json` and `tui.json` only: the paths whose earlier value of the user's the write
+    /// put back in place of the app's. Left out when empty, so the other manifests read as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub restored: Vec<String>,
 }
 
 impl Leaves {
@@ -1084,5 +1088,66 @@ mod tests {
         let error = render_restored(&dest, &backup, None).expect_err("refused");
         assert!(!error.contains("SECRET-MARKER"), "{error}");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn leaves_without_restored_paths_are_written_as_before() {
+        let claude = Leaves {
+            attribution: true,
+            added: vec!["attribution.commit".into(), "skillOverrides.retro".into()],
+            removed: vec!["skillOverrides.grill-me".into()],
+            created_object: true,
+            created_attribution: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&claude).unwrap(),
+            r#"{"attribution":true,"added":["attribution.commit","skillOverrides.retro"],"removed":["skillOverrides.grill-me"],"created_object":true,"dropped_object":false,"created_attribution":true,"dropped_attribution":false}"#
+        );
+        let mcp = Leaves {
+            removed: vec!["mcpServers.playwright".into()],
+            dropped_object: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&mcp).unwrap(),
+            r#"{"attribution":false,"added":[],"removed":["mcpServers.playwright"],"created_object":false,"dropped_object":true,"created_attribution":false,"dropped_attribution":false}"#
+        );
+    }
+
+    #[test]
+    fn restored_paths_are_additive_and_the_earlier_reader_loses_only_them() {
+        // `Leaves` as the version before the restored paths reads and writes it.
+        #[derive(Default, serde::Serialize, serde::Deserialize)]
+        #[serde(default)]
+        struct LeavesBefore {
+            attribution: bool,
+            added: Vec<String>,
+            removed: Vec<String>,
+            created_object: bool,
+            dropped_object: bool,
+            created_attribution: bool,
+            dropped_attribution: bool,
+        }
+        let leaves = Leaves {
+            removed: vec!["share".into()],
+            restored: vec!["mcp.playwright".into(), "permission".into()],
+            ..Default::default()
+        };
+        let written = serde_json::to_value(&leaves).unwrap();
+        assert_eq!(
+            written["restored"],
+            serde_json::json!(["mcp.playwright", "permission"])
+        );
+        let earlier: LeavesBefore = serde_json::from_value(written).expect("earlier reader");
+        let rewritten: Leaves =
+            serde_json::from_value(serde_json::to_value(&earlier).unwrap()).unwrap();
+        assert_eq!(
+            rewritten,
+            Leaves {
+                restored: Vec::new(),
+                ..leaves
+            }
+        );
     }
 }
