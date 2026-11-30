@@ -1839,9 +1839,15 @@ fn run_planned_artifacts(
                 &home,
             )
             .map_err(|e| format!("post-apply full digest: {e}"))?;
-            Ok((managed, full))
+            let ordered = crate::setup_fingerprint::artifact_installed_ordered_managed_digest(
+                &p.artifact,
+                &ws_root,
+                &home,
+            )
+            .map_err(|e| format!("post-apply ordered digest: {e}"))?;
+            Ok((managed, full, ordered))
         });
-        let (post_apply_digest, post_apply_full_digest) = match validation {
+        let (post_apply_digest, post_apply_full_digest, ordered_digest) = match validation {
             Ok(digests) => digests,
             Err(e) => {
                 manifest.operations[operation_index].apply_status =
@@ -1877,6 +1883,7 @@ fn run_planned_artifacts(
         operation.validation_status = setup_transaction::ValidationStatus::Passed;
         operation.post_apply_digest = Some(post_apply_digest);
         operation.post_apply_full_digest = Some(post_apply_full_digest);
+        operation.post_apply_ordered_digest = ordered_digest;
         // The Applied status and digests are not persisted here: the next
         // operation's in-flight persist (always before its mutation) and the
         // persist after the loop write the whole in-memory manifest, so they
@@ -3014,6 +3021,8 @@ fn attach_opencode_details(
         matches!(op.surface, SetupSurfaceId::OpenCodeConfig) && op.kind == OperationKind::Update
     }) {
         op.details = details.clone();
+        op.details
+            .extend(opencode_config_left_line(&planned, workspace_root, home));
     }
 }
 
@@ -3072,9 +3081,14 @@ fn attach_file_count_details(
                 Some((p.kind, dest))
             })
             .collect();
-        // One file is the row the surface already has, and a file without a path leaves it too.
-        if let Some(written) = written.filter(|written| written.len() > 1) {
+        let left = matches!(op.surface, SetupSurfaceId::OpenCodeConfig)
+            .then(|| opencode_config_left_line(&planned, workspace_root, home))
+            .flatten();
+        // One file is the row the surface already has, and a file without a path leaves it too;
+        // a file left beside it needs rows of its own.
+        if let Some(written) = written.filter(|written| written.len() > 1 || left.is_some()) {
             op.details = file_count_lines(&written, home);
+            op.details.extend(left);
         }
     }
 }
@@ -3231,6 +3245,35 @@ fn attach_workspace_details(plan: &mut SetupPlan, workspace_root: &Path, home: &
     {
         op.details = details.clone();
     }
+}
+
+/// Why the review leaves `opencode.json` when nothing more specific is known (a link, a file over
+/// the size bound or one that cannot be read).
+const OPENCODE_CONFIG_LEFT: &str =
+    "opencode.json is left as it is; the app does not edit this file";
+
+/// The `opencode.json` the plan leaves as a conflict while the surface still writes its other
+/// files: a conflict line with the reason the review shows when the file is the surface's only
+/// change. Nothing is read for a file the plan writes. Fixed phrases only, never the file's text.
+fn opencode_config_left_line(
+    planned: &[setup_transaction::PlannedArtifact],
+    workspace_root: &Path,
+    home: &Path,
+) -> Option<String> {
+    let artifact = crate::artifact_registry::ArtifactId::OpenCodeConfig;
+    if !planned
+        .iter()
+        .any(|p| p.artifact == artifact && p.kind == OperationKind::Conflict)
+    {
+        return None;
+    }
+    let dest = artifact.resolve_dest(home, workspace_root).ok()?;
+    let reason = setup_transaction::opencode_config_conflict_reason(workspace_root, home)
+        .unwrap_or_else(|| OPENCODE_CONFIG_LEFT.to_string());
+    Some(format!(
+        "! {} ({reason})",
+        crate::skill_loads::display_path(&dest, home)
+    ))
 }
 
 fn workspace_plan_details(planned: &[setup_transaction::PlannedArtifact]) -> Vec<String> {
