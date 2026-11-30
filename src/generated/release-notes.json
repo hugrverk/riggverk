@@ -1,6 +1,43 @@
 {
   "releases": [
     {
+      "version": "2026.11.15",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Shorten the skill descriptions",
+            "Give orchestrate a final review and a ledger template",
+            "Add a Decisions setting",
+            "Show the skill listing against its budget",
+            "Let plain words start grill-me, raise-the-bar and retro",
+            "Ask for the full final report when two or more files change",
+            "Note on 1.x that shell rules are a filter",
+            "Ask grill-me rounds through the harness's question tool",
+            "Add read-only status and check subcommands"
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Preview beside an opencode.json the app does not edit",
+            "Refuse an undo after rules were reordered in opencode.json",
+            "Keep probe folders out of the ambient app data directory",
+            "Turn subagents off in the Codex recipes with agents.enabled",
+            "Refuse a CI Linux build of a released version"
+          ]
+        },
+        {
+          "title": "Other",
+          "items": [
+            "Record the check of agy and the shared skills folder",
+            "Rewrite the introduction",
+            "Record OpenCode 1.19.6 as checked"
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.11.14",
       "sections": [
         {
