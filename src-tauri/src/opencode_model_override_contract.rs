@@ -799,6 +799,12 @@ fn assert_config_synced() {
 
 /// A real Install of the OpenCode config, through preview and apply.
 fn install_config(config_path: &Path) -> serde_json::Value {
+    install_config_transaction();
+    read_config(config_path)
+}
+
+/// [`install_config`], returning the id of its transaction.
+fn install_config_transaction() -> String {
     let plan = preview_config();
     assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
     let result = crate::commands::apply_setup(
@@ -809,7 +815,7 @@ fn install_config(config_path: &Path) -> serde_json::Value {
     )
     .expect("apply");
     assert!(result.success, "{}", result.message);
-    read_config(config_path)
+    result.transaction_id
 }
 
 #[test]
@@ -1020,5 +1026,213 @@ fn pins_from_a_record_without_role_models_stay_after_a_reset_and_are_no_conflict
             assert_eq!(updated["agent"][role]["model"], "cheap/fast", "{role}");
         }
         assert_config_synced();
+    });
+}
+
+/// Installs the OpenCode config over a file with a user `provider` block, then makes a second
+/// write (a role-model override). Returns the config path, the file as the first install left
+/// it, and the id of the second transaction, the one the tests undo.
+fn install_then_override(home: &Path) -> (PathBuf, String, String) {
+    let config_path = seed_real_config(
+        home,
+        &serde_json::json!({"provider": {"first": {}, "second": {}}}),
+    );
+    install_config(&config_path);
+    let first = fs::read_to_string(&config_path).expect("read installed config");
+    crate::commands::update_opencode_model_selection(
+        String::new(),
+        String::new(),
+        Some("role/model".into()),
+        None,
+    )
+    .expect("save override");
+    let second = install_config_transaction();
+    assert_eq!(
+        read_config(&config_path)["agent"]["inspector"]["model"],
+        "role/model"
+    );
+    (config_path, first, second)
+}
+
+/// The object at `pointer` with its keys in reverse order.
+fn reverse_keys(config: &mut serde_json::Value, pointer: &str) {
+    let value = config.pointer_mut(pointer).expect("object to reorder");
+    let reversed: serde_json::Map<String, serde_json::Value> = value
+        .as_object()
+        .expect("an object")
+        .iter()
+        .rev()
+        .map(|(key, child)| (key.clone(), child.clone()))
+        .collect();
+    assert!(reversed.len() > 1, "{pointer} has one key");
+    *value = serde_json::Value::Object(reversed);
+}
+
+fn edit_config(path: &Path, edit: impl FnOnce(&mut serde_json::Value)) {
+    let mut config = read_config(path);
+    edit(&mut config);
+    write_config(path, &config);
+}
+
+fn managed_state(home: &Path) -> Option<crate::managed_state::ManagedState> {
+    crate::managed_state::read_managed_state(&home.join("workspace"))
+}
+
+fn undo(transaction_id: &str) -> crate::commands::setup::SetupResult {
+    crate::commands::setup::rollback_setup_transaction(transaction_id.to_string(), false)
+        .expect("rollback")
+}
+
+/// The managed keys of `config`, serialized in the order the file holds them.
+fn ordered_managed(config: &serde_json::Value) -> String {
+    serde_json::to_string(&crate::commands::extract_managed_opencode_config(config)).unwrap()
+}
+
+/// The Undo refuses: the file and the managed state stay exactly as they are.
+fn assert_undo_refused(home: &Path, config_path: &Path, transaction_id: &str) {
+    let bytes = fs::read(config_path).expect("read config");
+    let state = managed_state(home);
+    let result = undo(transaction_id);
+    assert!(!result.success, "{}", result.message);
+    assert_eq!(
+        result.message,
+        "Rollback preflight failed: artifact changed since apply: artifact changed since apply"
+    );
+    // Compared without printing the file.
+    assert!(
+        fs::read(config_path).expect("read config") == bytes,
+        "the file is unchanged"
+    );
+    assert_eq!(managed_state(home), state);
+}
+
+/// The Undo restores the managed keys as the first install left them, in their order.
+fn assert_undo_restored(
+    config_path: &Path,
+    first: &str,
+    transaction_id: &str,
+) -> serde_json::Value {
+    let result = undo(transaction_id);
+    assert!(result.success, "{}", result.message);
+    let restored = read_config(config_path);
+    let first: serde_json::Value = serde_json::from_str(first).expect("first install");
+    assert_eq!(ordered_managed(&restored), ordered_managed(&first));
+    restored
+}
+
+#[test]
+fn undo_refuses_a_permission_block_whose_rules_were_reordered() {
+    with_isolated_home("undo-permission-order", |home| {
+        let (config_path, _, transaction) = install_then_override(home);
+        edit_config(&config_path, |config| reverse_keys(config, "/permission"));
+        assert_undo_refused(home, &config_path, &transaction);
+    });
+}
+
+#[test]
+fn undo_refuses_a_reordered_object_inside_the_permission_block() {
+    with_isolated_home("undo-nested-order", |home| {
+        let (config_path, _, transaction) = install_then_override(home);
+        edit_config(&config_path, |config| {
+            reverse_keys(config, "/permission/bash")
+        });
+        assert_undo_refused(home, &config_path, &transaction);
+    });
+}
+
+#[test]
+fn undo_refuses_a_reordered_plan_agent_permission_block() {
+    with_isolated_home("undo-plan-order", |home| {
+        let (config_path, _, transaction) = install_then_override(home);
+        edit_config(&config_path, |config| {
+            reverse_keys(config, "/agent/plan/permission")
+        });
+        assert_undo_refused(home, &config_path, &transaction);
+    });
+}
+
+#[test]
+fn undo_still_restores_beside_an_edit_of_an_unmanaged_key() {
+    with_isolated_home("undo-unmanaged-edit", |home| {
+        let (config_path, first, transaction) = install_then_override(home);
+        edit_config(&config_path, |config| {
+            config["provider"]["third"] = serde_json::json!({});
+        });
+        let restored = assert_undo_restored(&config_path, &first, &transaction);
+        assert!(restored["agent"].get("inspector").is_none(), "{restored}");
+        assert_eq!(restored["provider"]["third"], serde_json::json!({}));
+    });
+}
+
+#[test]
+fn undo_still_restores_beside_reordered_keys_of_an_unmanaged_value() {
+    with_isolated_home("undo-unmanaged-order", |home| {
+        let (config_path, first, transaction) = install_then_override(home);
+        edit_config(&config_path, |config| reverse_keys(config, "/provider"));
+        let restored = assert_undo_restored(&config_path, &first, &transaction);
+        let providers: Vec<&String> = restored["provider"].as_object().unwrap().keys().collect();
+        assert_eq!(providers, ["second", "first"], "the user's order stays");
+    });
+}
+
+#[test]
+fn undo_still_restores_after_top_level_keys_moved_around() {
+    with_isolated_home("undo-top-level-order", |home| {
+        let (config_path, first, transaction) = install_then_override(home);
+        edit_config(&config_path, |config| {
+            let object = config.as_object_mut().unwrap();
+            let permission = object.shift_remove("permission").expect("permission");
+            let mut moved = serde_json::Map::new();
+            moved.insert("permission".into(), permission);
+            moved.extend(std::mem::take(object));
+            *object = moved;
+        });
+        let restored = assert_undo_restored(&config_path, &first, &transaction);
+        assert_eq!(
+            restored.as_object().unwrap().keys().next().unwrap(),
+            "permission"
+        );
+    });
+}
+
+#[test]
+fn undo_without_an_edit_restores_the_file_byte_for_byte() {
+    with_isolated_home("undo-no-edit", |home| {
+        let (config_path, first, transaction) = install_then_override(home);
+        assert_undo_restored(&config_path, &first, &transaction);
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), first);
+    });
+}
+
+#[test]
+fn undo_of_a_manifest_without_the_order_digest_restores_a_reordered_permission_block() {
+    with_isolated_home("undo-older-manifest", |home| {
+        let (config_path, first, transaction) = install_then_override(home);
+        // The manifest as a version before the order digest wrote it.
+        let manifest_path = crate::commands::backups::backup_root()
+            .expect("backup root")
+            .join("setup")
+            .join(&transaction)
+            .join("manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        let operation = manifest["operations"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|op| op["artifact"] == serde_json::json!({"type": "OpenCodeConfig"}))
+            .expect("the opencode.json operation");
+        assert!(
+            operation
+                .as_object_mut()
+                .unwrap()
+                .remove("post_apply_ordered_digest")
+                .is_some(),
+            "the apply recorded the order digest"
+        );
+        fs::write(&manifest_path, manifest.to_string()).unwrap();
+
+        edit_config(&config_path, |config| reverse_keys(config, "/permission"));
+        assert_undo_restored(&config_path, &first, &transaction);
     });
 }
