@@ -207,6 +207,24 @@ describe("HarnessPage", () => {
     expect(p.onToggleTarget).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ["opencode", "open_code_config", "opencode_config", "opencode.json"],
+    ["cursor", "cursor_mcp", "cursor_setup", "mcp.json"],
+  ] as const)("shows an off target's backend note for %s", (harness, surface, target, file) => {
+    const note = `off · Riggverk's values stay in ${file}: the file has comments`;
+    const settings = settingsOf();
+    settings.enabled_target_ids = settings.enabled_target_ids.filter(id => id !== target);
+    const p = props({ appSettings: settings, overview: overviewOf({ [harness]: installationStatus("current", [surfaceStatus(surface, "current", note)]) }) });
+    renderInFrame(harness === "opencode" ? <OpenCodeView {...p} runtimeHealth={null} /> : <CursorView {...p} runtimeHealth={null} />);
+    const page = screen.getByRole("region", { name: harness === "opencode" ? "OpenCode" : "Cursor" });
+    const row = cell(surface, page);
+    expect(row.querySelector(".hp-ch b")!.textContent).toBe(note);
+    expect(row.querySelector(".state-pill")!.textContent!.toLowerCase()).toBe("not managed");
+    expect(row.textContent!.toLowerCase()).not.toContain("up to date");
+    expect(within(row).getByRole("switch").getAttribute("aria-checked")).toBe("false");
+    expect(within(row).queryAllByRole("button")).toHaveLength(0);
+  });
+
   it("names the other surface a toggle also gates", () => {
     const cursorTargets: AgentTargetMeta[] = [
       { id: "cursor_setup", label: "cursor global agents", harness: "cursor", kind: "agents", target_rel: ".cursor/agents", source_rel: "templates/cursor/agents" },

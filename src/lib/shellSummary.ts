@@ -37,7 +37,8 @@ export function harnessUiItems(
       dataFolderVerdict,
       entryError: entry?.error,
     });
-    return { key: `${harness}:${row.surface}`, owner: harness, surface: row.surface, state, subline };
+    const offNote = state === "ok" && row.targetId !== null && row.state === "current" && row.detail !== "";
+    return { key: `${harness}:${row.surface}`, owner: harness, surface: row.surface, state: offNote ? "off" : state, subline: offNote ? row.detail : subline };
   });
 }
 
