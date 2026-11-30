@@ -386,27 +386,10 @@ pub fn artifact_installed_managed_digest_from_path(
             }
         }
         ArtifactKind::ConfigFile if artifact == &ArtifactId::OpenCodeConfig => {
-            if !path.is_file() {
-                return Ok(ABSENT_DIGEST.into());
+            match opencode_managed_projection(path, workspace_root, home)? {
+                Some(projection) => hash_json_value(&projection),
+                None => Ok(ABSENT_DIGEST.into()),
             }
-            let installed_json = read_opencode_config(path)?;
-            // The user's own role models are not the app's: they never count as drift.
-            let app = AppRoleModels::load(Some(workspace_root), home);
-            let template_path = crate::setup_roots::bundled_root_for(workspace_root)?
-                .join("templates/opencode.json");
-            let template = read_opencode_config(&template_path)?;
-            let expected = render_expected_opencode_config(&template, home)
-                .ok_or_else(|| "cannot render expected opencode config".to_string())?;
-            let mut projection =
-                extract_managed_opencode_config(&without_user_role_models(&installed_json, &app));
-            if let Some(object) = projection.as_object_mut() {
-                for key in ["model", "small_model"] {
-                    if expected.get(key).is_none() {
-                        object.shift_remove(key);
-                    }
-                }
-            }
-            hash_json_value(&projection)
         }
         ArtifactKind::ConfigFile if artifact == &ArtifactId::CodexConfig => {
             if !path.is_file() {
@@ -466,6 +449,59 @@ pub fn artifact_installed_managed_digest(
         );
     }
     artifact_installed_managed_digest_from_path(artifact, &dest, workspace_root, home)
+}
+
+/// The managed keys of the `opencode.json` at `path` as the managed digest covers them, or `None`
+/// when there is no file.
+fn opencode_managed_projection(
+    path: &Path,
+    workspace_root: &Path,
+    home: &Path,
+) -> Result<Option<serde_json::Value>, String> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let installed_json = read_opencode_config(path)?;
+    // The user's own role models are not the app's: they never count as drift.
+    let app = AppRoleModels::load(Some(workspace_root), home);
+    let template_path =
+        crate::setup_roots::bundled_root_for(workspace_root)?.join("templates/opencode.json");
+    let template = read_opencode_config(&template_path)?;
+    let expected = render_expected_opencode_config(&template, home)
+        .ok_or_else(|| "cannot render expected opencode config".to_string())?;
+    let mut projection =
+        extract_managed_opencode_config(&without_user_role_models(&installed_json, &app));
+    if let Some(object) = projection.as_object_mut() {
+        for key in ["model", "small_model"] {
+            if expected.get(key).is_none() {
+                object.shift_remove(key);
+            }
+        }
+    }
+    Ok(Some(projection))
+}
+
+/// Digest of the managed keys of the installed `opencode.json` with the keys inside every managed
+/// value in the order the file holds them ([`ABSENT_DIGEST`] when there is no file); `None` for
+/// every other artifact. OpenCode reads `permission` rules in key order, which the sorted managed
+/// digest cannot see. The managed keys themselves come in a fixed order, so moving one among the
+/// file's other keys leaves the digest as it is.
+pub fn artifact_installed_ordered_managed_digest(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+) -> Result<Option<String>, String> {
+    if artifact != &ArtifactId::OpenCodeConfig {
+        return Ok(None);
+    }
+    let dest = artifact.resolve_dest(home, workspace_root)?;
+    let digest = match opencode_managed_projection(&dest, workspace_root, home)? {
+        Some(projection) => serde_json::to_string(&projection)
+            .map(|text| hash_bytes(text.as_bytes()))
+            .map_err(|e| format!("serialize json: {e}"))?,
+        None => ABSENT_DIGEST.into(),
+    };
+    Ok(Some(digest))
 }
 
 fn read_opencode_config(path: &Path) -> Result<serde_json::Value, String> {
@@ -696,6 +732,57 @@ mod tests {
             r#"{"browserName":"chromium"}"#,
         );
         let _ = home;
+    }
+
+    #[test]
+    fn ordered_opencode_digest_sees_key_order_inside_managed_values_only() {
+        let _env = crate::test_env::guard::default_xdg_config_home();
+        let home = temp("oc-ordered-home");
+        let ws = temp("oc-ordered-ws");
+        write_opencode_config_fixture(&ws, &home, r#"{"$schema":"x"}"#);
+        let path = home.join(".config/opencode/opencode.json");
+        let digests = |text: &str| {
+            write(&path, text);
+            let artifact = ArtifactId::OpenCodeConfig;
+            (
+                artifact_installed_managed_digest(&artifact, &ws, &home).unwrap(),
+                artifact_installed_ordered_managed_digest(&artifact, &ws, &home)
+                    .unwrap()
+                    .expect("opencode.json has an ordered digest"),
+            )
+        };
+        let base = digests(
+            r#"{"provider":{"a":{},"b":{}},"permission":{"*":"ask","bash":{"*":"ask","rm *":"deny"}},"lsp":true,"agent":{"plan":{"permission":{"*":"deny","edit":"allow"}}}}"#,
+        );
+        // A managed key moved among the others and an unmanaged value reordered change neither.
+        assert_eq!(
+            digests(
+                r#"{"lsp":true,"agent":{"plan":{"permission":{"*":"deny","edit":"allow"}}},"permission":{"*":"ask","bash":{"*":"ask","rm *":"deny"}},"provider":{"b":{},"a":{}}}"#,
+            ),
+            base
+        );
+        // Rules reordered inside a managed value, at its top or deeper: only the ordered digest
+        // changes.
+        for reordered in [
+            r#"{"provider":{"a":{},"b":{}},"permission":{"bash":{"*":"ask","rm *":"deny"},"*":"ask"},"lsp":true,"agent":{"plan":{"permission":{"*":"deny","edit":"allow"}}}}"#,
+            r#"{"provider":{"a":{},"b":{}},"permission":{"*":"ask","bash":{"rm *":"deny","*":"ask"}},"lsp":true,"agent":{"plan":{"permission":{"*":"deny","edit":"allow"}}}}"#,
+            r#"{"provider":{"a":{},"b":{}},"permission":{"*":"ask","bash":{"*":"ask","rm *":"deny"}},"lsp":true,"agent":{"plan":{"permission":{"edit":"allow","*":"deny"}}}}"#,
+        ] {
+            let (sorted, ordered) = digests(reordered);
+            assert_eq!(sorted, base.0);
+            assert_ne!(ordered, base.1);
+        }
+        fs::remove_file(&path).unwrap();
+        assert_eq!(
+            artifact_installed_ordered_managed_digest(&ArtifactId::OpenCodeConfig, &ws, &home)
+                .unwrap(),
+            Some(ABSENT_DIGEST.to_string())
+        );
+        assert_eq!(
+            artifact_installed_ordered_managed_digest(&ArtifactId::OpenCodeTui, &ws, &home)
+                .unwrap(),
+            None
+        );
     }
 
     #[test]

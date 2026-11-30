@@ -1650,6 +1650,129 @@ fn mark_interrupted(env: &TempSetupEnv, transaction_id: &str) {
     fs::write(&path, manifest.to_string()).expect("write manifest");
 }
 
+/// Every merge-managed config the plan leaves alone for its text: neither a preview beside other
+/// pending work nor the fingerprint of its own surface fails on it. Cursor's `mcp.json` plans as
+/// unavailable, not as a conflict, and its surface is then never pending.
+#[test]
+fn a_config_the_app_does_not_edit_never_fails_a_preview_or_its_fingerprint() {
+    let conflict = OperationKind::Conflict;
+    for (surface, text, kind) in [
+        (
+            SetupSurfaceId::OpenCodeConfig,
+            "{\n  // mine\n  \"theme\": \"dark\"\n}\n",
+            conflict,
+        ),
+        (SetupSurfaceId::CodexConfig, "model = [not toml\n", conflict),
+        (
+            SetupSurfaceId::CursorMcp,
+            "{\"mcpServers\": {} // mine\n}\n",
+            OperationKind::Unavailable,
+        ),
+        (
+            SetupSurfaceId::ClaudeConfig,
+            "{\"env\": {} // mine\n}\n",
+            conflict,
+        ),
+        (
+            SetupSurfaceId::CopilotMcp,
+            "{\"mcpServers\": {} // mine\n}\n",
+            conflict,
+        ),
+    ] {
+        let env = TempSetupEnv::new("unedited-config");
+        // A harness that is off plans no write of its files; every row is about a write.
+        let settings = crate::settings::AppSettings {
+            enabled_harness_ids: crate::agent_targets::HarnessId::ALL.to_vec(),
+            ..crate::settings::AppSettings::default()
+        };
+        crate::settings::save_with_revision_check(settings, None).expect("settings");
+        // A moved Claude config folder is a conflict of its own. Tests never see one unless they
+        // set it (`claude_settings::test_override`), so the file's text is the reason here.
+        assert!(!crate::claude_settings::config_dir_override());
+        let planned = env.plan(&[surface]);
+        // The file the surface merges into; `tui.json` beside a missing `opencode.json`.
+        let artifact = if surface == SetupSurfaceId::OpenCodeConfig {
+            ArtifactId::OpenCodeTui
+        } else {
+            assert_eq!(planned.len(), 1, "{surface:?}");
+            planned[0].artifact.clone()
+        };
+        let dest = artifact.resolve_dest(&env.home, &env.ws).expect("dest");
+        assert!(
+            dest.starts_with(&env.base),
+            "{surface:?} writes in the temp home only"
+        );
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, text).unwrap();
+
+        let planned = env.plan(&[surface]);
+        let left = planned
+            .iter()
+            .find(|p| p.artifact == artifact)
+            .expect("planned");
+        assert_eq!(left.kind, kind, "{surface:?}");
+        if kind == OperationKind::Conflict {
+            setup_transaction::compute_plan_fingerprint(&env.ws, &[surface], &planned, &env.home)
+                .unwrap_or_else(|error| panic!("{surface:?} fingerprint: {error}"));
+        }
+        let plan = plan_surfaces(vec![surface, SetupSurfaceId::Skills], &env.ws, &env.home)
+            .unwrap_or_else(|error| panic!("{surface:?} preview: {error}"));
+        assert!(
+            plan.plan_fingerprint.is_some(),
+            "{surface:?}: skills are pending"
+        );
+        assert_eq!(fs::read_to_string(&dest).unwrap(), text, "{surface:?}");
+    }
+}
+
+#[test]
+fn reconcile_keeps_an_opencode_config_whose_permission_rules_were_reordered() {
+    let env = TempSetupEnv::new("reconcile-permission-order");
+    let config = env.home.join(".config/opencode/opencode.json");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "{}").unwrap();
+    let planned: Vec<_> = env
+        .plan(&[SetupSurfaceId::OpenCodeConfig])
+        .into_iter()
+        .filter(|p| p.artifact == ArtifactId::OpenCodeConfig)
+        .collect();
+    assert_eq!(planned.len(), 1);
+    assert_eq!(
+        planned[0].rollback_action,
+        setup_transaction::RollbackAction::RestoreManagedConfigFile
+    );
+    let result = apply_planned_artifacts(&planned, vec![], None, &mut ProgressReporter::silent());
+    assert!(result.success, "apply: {}", result.message);
+
+    // The app stopped before the apply finished; the user reordered the rules since.
+    mark_interrupted(&env, &result.transaction_id);
+    let mut installed: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    let reversed: serde_json::Map<String, serde_json::Value> = installed["permission"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .rev()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    installed["permission"] = serde_json::Value::Object(reversed);
+    fs::write(&config, installed.to_string()).unwrap();
+    let before = fs::read(&config).unwrap();
+
+    reconcile_interrupted_setup_transactions(&env.ws, &env.home)
+        .expect("a kept user edit does not block setup");
+    // Compared without printing the file.
+    assert!(
+        fs::read(&config).unwrap() == before,
+        "the reordered file is kept"
+    );
+    let manifest = read_manifest(&result.transaction_id);
+    assert_eq!(
+        manifest.operations[0].rollback_status,
+        setup_transaction::RollbackStatus::Failed
+    );
+}
+
 #[test]
 fn an_apply_reconciles_interrupted_transactions_before_it_checks_the_preview() {
     let env = TempSetupEnv::new("reconcile-before-check");
