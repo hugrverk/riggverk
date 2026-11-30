@@ -998,6 +998,9 @@ pub(crate) fn opencode_file_paths(
     let mut paths = Paths::default();
     if *artifact == ArtifactId::OpenCodeTui {
         for key in crate::opencode_tui::managed_keys().unwrap_or_default() {
+            if key == "$schema" {
+                continue;
+            }
             if let Some(value) = config.get(key) {
                 paths
                     .values
@@ -1007,6 +1010,9 @@ pub(crate) fn opencode_file_paths(
         return paths;
     }
     for (path, value) in crate::commands::managed_opencode_paths(config) {
+        if path == "$schema" {
+            continue;
+        }
         let digest = match value {
             Some(value) => crate::claude_settings::value_digest(value),
             None => {
@@ -1030,11 +1036,16 @@ pub(crate) struct EarlierValues {
 impl EarlierValues {
     /// What `record` knows per path; `None` for a record of an older version (no `owned_values`).
     fn of(record: &ManagedArtifactRecord) -> Option<Self> {
-        Some(Self {
+        // Schema is written by OpenCode itself; even records from earlier builds cannot own it.
+        let mut values = Self {
             owned: record.owned_values.clone()?,
             replaced: record.replaced.clone(),
             origin_unknown: record.origin_unknown.clone(),
-        })
+        };
+        values.owned.remove("$schema");
+        values.replaced.remove("$schema");
+        values.origin_unknown.remove("$schema");
+        Some(values)
     }
 
     fn lists_a_path(&self) -> bool {

@@ -1187,7 +1187,12 @@ mod tests {
         );
         assert!(!removal.leaves.removed.is_empty());
         let bytes = render_opencode_config_removal(&written, &removal.config).unwrap();
-        assert_eq!(bytes, USERS_OPENCODE_JSON);
+        let expected = USERS_OPENCODE_JSON
+            .strip_suffix("\n}\n")
+            .unwrap()
+            .to_owned()
+            + ",\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n";
+        assert_eq!(bytes, expected);
         let _ = fs::remove_dir_all(home.parent().unwrap());
     }
 
@@ -1208,7 +1213,10 @@ mod tests {
         );
         assert!(removal.changes_values());
         let bytes = render_opencode_config_removal(&written, &removal.config).unwrap();
-        assert_eq!(bytes, "{}\n");
+        assert_eq!(
+            bytes,
+            "{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n"
+        );
         let _ = fs::remove_dir_all(home.parent().unwrap());
     }
 
@@ -1236,13 +1244,14 @@ mod tests {
         let installed = object(serde_json::from_str(&written).unwrap());
         let removal = opencode_removal(&tui, &installed, RecordKnows::PerPath(&known), &backup);
         assert_eq!(removal.leaves.restored, ["theme"]);
-        assert_eq!(removal.outcomes.len(), 6, "{:?}", removal.outcomes);
+        assert_eq!(removal.outcomes.len(), 5, "{:?}", removal.outcomes);
         assert_eq!(
             render_opencode_tui_removal(removal.config).unwrap(),
-            USERS_TUI_JSON
+            USERS_TUI_JSON.strip_suffix("\n}\n").unwrap().to_owned()
+                + ",\n  \"$schema\": \"https://opencode.ai/tui.json\"\n}\n"
         );
 
-        // A file the write created ends as an empty object.
+        // A file the write created keeps its schema.
         let created = dir.join("created.json");
         let written = crate::opencode_tui::render_install(&template("tui.json"), &created).unwrap();
         let known = after(&tui, None, &written);
@@ -1253,7 +1262,10 @@ mod tests {
             RecordKnows::PerPath(&known),
             &BTreeMap::new(),
         );
-        assert_eq!(render_opencode_tui_removal(removal.config).unwrap(), "{}\n");
+        assert_eq!(
+            render_opencode_tui_removal(removal.config).unwrap(),
+            "{\n  \"$schema\": \"https://opencode.ai/tui.json\"\n}\n"
+        );
         let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 }

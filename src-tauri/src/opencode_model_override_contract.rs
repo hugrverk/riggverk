@@ -1528,7 +1528,6 @@ pub(crate) mod replaced_values {
         let record = env.record();
         let owned = record.owned_values.clone().expect("owned values");
         for path in [
-            "$schema",
             "share",
             "autoupdate",
             "snapshot",
@@ -1842,7 +1841,7 @@ pub(crate) mod replaced_values {
         let template = real_template();
         let mut expected: std::collections::BTreeSet<String> = template
             .keys()
-            .filter(|key| !["mcp", "agent"].contains(&key.as_str()))
+            .filter(|key| !["$schema", "mcp", "agent"].contains(&key.as_str()))
             .cloned()
             .collect();
         for name in template["agent"].as_object().unwrap().keys() {
@@ -3428,8 +3427,7 @@ mod removal {
         target[parts[parts.len() - 1]] = value;
     }
 
-    pub(super) const TEMPLATE_PATHS: [&str; 12] = [
-        "$schema",
+    pub(super) const TEMPLATE_PATHS: [&str; 11] = [
         "agent.explore.permission",
         "agent.plan.permission",
         "autoupdate",
@@ -3443,8 +3441,7 @@ mod removal {
         "watcher",
     ];
 
-    pub(super) const TUI_KEYS: [&str; 6] = [
-        "$schema",
+    pub(super) const TUI_KEYS: [&str; 5] = [
         "diff_style",
         "leader_timeout",
         "mouse",
@@ -3490,6 +3487,147 @@ mod removal {
         "DUMMY-KEY-8d4",
         "DUMMY-AGENT-9e5",
     ];
+
+    #[test]
+    fn schema_survives_real_install_and_removal() {
+        let env = Env::new("schema-survives");
+        env.write_config(&json!({"user": "keep"}));
+        env.apply();
+        for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
+            let record = env.record_of(&artifact).unwrap();
+            assert!(!record.owned_values.unwrap().contains_key("$schema"));
+            assert!(!record.replaced.contains_key("$schema"));
+            assert!(!record.origin_unknown.contains("$schema"));
+        }
+        set_target(false);
+        assert!(review(&preview())
+            .iter()
+            .all(|line| !line.contains("$schema")));
+        env.apply();
+        let config: Value = serde_json::from_slice(&fs::read(env.config()).unwrap()).unwrap();
+        let tui: Value = serde_json::from_slice(&fs::read(tui(&env)).unwrap()).unwrap();
+        assert_eq!(config.as_object().unwrap().len(), 2);
+        assert_eq!(config["user"], "keep");
+        assert!(config["$schema"].is_string());
+        assert_eq!(tui.as_object().unwrap().len(), 1);
+        assert!(tui["$schema"].is_string());
+    }
+
+    #[test]
+    fn undo_removal_after_schema_rewrite_and_reordering() {
+        for reorder in [false, true] {
+            let env = Env::new(if reorder {
+                "schema-reorder"
+            } else {
+                "schema-rewrite"
+            });
+            env.write_config(&json!({"user": "keep"}));
+            env.apply();
+            let installed = (
+                fs::read(env.config()).unwrap(),
+                fs::read(tui(&env)).unwrap(),
+            );
+            set_target(false);
+            let removal = env.apply();
+            let bytes = fs::read(env.config()).unwrap();
+            if reorder {
+                let mut object: serde_json::Map<String, Value> =
+                    serde_json::from_slice(&bytes).unwrap();
+                let schema = object.shift_remove("$schema").unwrap();
+                let mut reordered = serde_json::Map::new();
+                reordered.insert("$schema".to_string(), schema);
+                reordered.extend(object);
+                fs::write(env.config(), serde_json::to_vec_pretty(&reordered).unwrap()).unwrap();
+            } else {
+                fs::write(env.config(), bytes).unwrap();
+            }
+            let rolled = undo(&removal);
+            assert!(rolled.success, "reorder={reorder}: {}", rolled.message);
+            let config: Value = serde_json::from_slice(&fs::read(env.config()).unwrap()).unwrap();
+            let expected: Value = serde_json::from_slice(&installed.0).unwrap();
+            assert_eq!(config, expected);
+            assert_eq!(fs::read(tui(&env)).unwrap(), installed.1);
+        }
+    }
+
+    #[test]
+    fn old_schema_ownership_is_ignored_during_removal() {
+        let env = Env::new("old-schema-removal");
+        env.apply();
+        let mut state = crate::managed_state::read_managed_state(&env.ws).unwrap();
+        for (artifact, path) in [
+            (ArtifactId::OpenCodeConfig, env.config()),
+            (ArtifactId::OpenCodeTui, tui(&env)),
+        ] {
+            let file: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            let record = state
+                .artifacts
+                .iter_mut()
+                .find(|record| {
+                    record.identity == crate::managed_state::artifact_identity(&artifact)
+                })
+                .unwrap();
+            record.owned_values.as_mut().unwrap().insert(
+                "$schema".into(),
+                crate::claude_settings::value_digest(&file["$schema"]),
+            );
+        }
+        crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+        set_target(false);
+        assert!(review(&preview())
+            .iter()
+            .all(|line| !line.contains("$schema")));
+        env.apply();
+        for path in [env.config(), tui(&env)] {
+            let file: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert!(file["$schema"].is_string());
+        }
+    }
+
+    #[test]
+    fn old_schema_ownership_alone_does_not_retire() {
+        let env = Env::new("old-schema-only");
+        env.write_config(&json!({"user": "keep"}));
+        env.apply();
+        let config = env.read_config();
+        env.write_config(&json!({"$schema": config["$schema"], "user": "keep"}));
+        let tui_path = tui(&env);
+        let tui_value: Value = serde_json::from_slice(&fs::read(&tui_path).unwrap()).unwrap();
+        fs::write(
+            &tui_path,
+            serde_json::to_vec(&json!({"$schema": tui_value["$schema"]})).unwrap(),
+        )
+        .unwrap();
+        let mut state = crate::managed_state::read_managed_state(&env.ws).unwrap();
+        for record in &mut state.artifacts {
+            if [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui]
+                .iter()
+                .any(|a| record.identity == crate::managed_state::artifact_identity(a))
+            {
+                record
+                    .owned_values
+                    .as_mut()
+                    .unwrap()
+                    .insert("$schema".into(), "old".into());
+            }
+        }
+        crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+        set_target(false);
+        assert!(review(&preview()).is_empty());
+        for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
+            assert_eq!(kind_of(&env, &artifact), OperationKind::NoChange);
+        }
+        assert!(!crate::setup_transaction::opencode_retiring(
+            &env.ws, &env.home
+        ));
+        let detail = status_detail(&env);
+        assert!(
+            !detail.contains("stay")
+                && !detail.contains("taken out")
+                && !detail.contains("$schema"),
+            "{detail}"
+        );
+    }
 
     #[test]
     fn target_off_after_a_fresh_install_reviews_one_line_per_value_the_app_added() {
@@ -3862,8 +4000,12 @@ mod removal {
         let sidecar_bytes = fs::read(sidecar(&env)).unwrap();
         set_target(false);
         env.apply();
-        assert_eq!(fs::read_to_string(env.config()).unwrap(), "{}\n");
-        assert_eq!(fs::read_to_string(tui(&env)).unwrap(), "{}\n");
+        assert_eq!(
+            env.read_config(),
+            json!({"$schema": "https://opencode.ai/config.json"})
+        );
+        let tui: Value = serde_json::from_slice(&fs::read(tui(&env)).unwrap()).unwrap();
+        assert_eq!(tui, json!({"$schema": "https://opencode.ai/tui.json"}));
         assert_eq!(fs::read(sidecar(&env)).unwrap(), sidecar_bytes);
         // Nothing is left to take out.
         assert!(preview().operations.is_empty());
@@ -3888,10 +4030,11 @@ mod removal {
         for path in ["provider", "mcp.theirs", "agent"] {
             assert_eq!(at(&after, path), at(&users, path), "{path}");
         }
+        let mut expected = users.clone();
+        expected["$schema"] = json!("https://opencode.ai/config.json");
         assert_eq!(
             serde_json::to_string(&after).unwrap(),
-            serde_json::to_string(&users).unwrap(),
-            "every key of the user's in its place, nothing of the app's"
+            serde_json::to_string(&expected).unwrap()
         );
     }
 
@@ -3985,7 +4128,9 @@ mod removal {
         assert_ne!(fs::read_to_string(env.config()).unwrap(), USERS_WRITER_FORM);
         set_target(false);
         env.apply();
-        assert_eq!(fs::read_to_string(env.config()).unwrap(), USERS_WRITER_FORM);
+        let expected = USERS_WRITER_FORM.strip_suffix("\n}\n").unwrap().to_owned()
+            + ",\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n";
+        assert_eq!(fs::read_to_string(env.config()).unwrap(), expected);
     }
 
     #[test]
@@ -4728,7 +4873,9 @@ mod removal {
                 tui(&env)
             };
             let after = fs::read_to_string(other_path).unwrap();
-            assert_eq!(after, "{}\n", "{file}: the other file's removal landed");
+            let after: Value = serde_json::from_str(&after).unwrap();
+            assert_eq!(after.as_object().unwrap().len(), 1, "{file}");
+            assert!(after["$schema"].is_string(), "{file}");
             // Strict JSON again: the next preview takes the values out.
             let strict = String::from_utf8(bytes)
                 .unwrap()
@@ -4973,7 +5120,9 @@ mod removal {
                 "{file}: the link is not followed"
             );
             assert_eq!(env.record_text(&artifact), record, "{file}");
-            assert_eq!(fs::read_to_string(other_path).unwrap(), "{}\n", "{file}");
+            let after: Value = serde_json::from_slice(&fs::read(other_path).unwrap()).unwrap();
+            assert_eq!(after.as_object().unwrap().len(), 1, "{file}");
+            assert!(after["$schema"].is_string(), "{file}");
             // A regular file again: the next preview takes the values out.
             fs::remove_file(&path).unwrap();
             fs::write(&path, &bytes).unwrap();
@@ -5380,7 +5529,7 @@ mod removal {
         env.apply();
         assert_eq!(
             fs::read_to_string(tui(&env)).unwrap(),
-            "{\n  \"theme\": \"mine\"\n}\n"
+            "{\n  \"theme\": \"mine\",\n  \"$schema\": \"https://opencode.ai/tui.json\"\n}\n"
         );
     }
 
