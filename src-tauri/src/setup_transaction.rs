@@ -954,11 +954,27 @@ pub fn compute_plan_fingerprint_with(
         {
             "left-in-place".to_string()
         } else {
-            crate::setup_fingerprint::artifact_installed_managed_digest(
+            match crate::setup_fingerprint::artifact_installed_managed_digest(
                 artifact,
                 workspace_root,
                 home,
-            )?
+            ) {
+                Ok(digest) => digest,
+                // A conflict is never written. One whose managed keys cannot be read (a commented
+                // `opencode.json`) is fingerprinted by its bytes, so an edit after the preview
+                // still makes the plan stale.
+                Err(_) if planned_kind == Some(OperationKind::Conflict) => {
+                    match crate::setup_fingerprint::artifact_installed_full_digest(
+                        artifact,
+                        workspace_root,
+                        home,
+                    ) {
+                        Ok(digest) => format!("unreadable-conflict:{digest}"),
+                        Err(_) => "unreadable-conflict".to_string(),
+                    }
+                }
+                Err(error) => return Err(error),
+            }
         };
         parts.push(format!("installed:{installed_digest}"));
         if let Some(op) = artifact_ops.iter().find(|o| o.artifact == *artifact) {
@@ -1888,11 +1904,19 @@ pub(crate) fn claude_settings_conflict_reason(
 
 /// Why `opencode.json` is left alone, for the review, when its text is the reason: it has
 /// comments, trailing commas or a byte order mark (JSONC, which OpenCode reads but the app does
-/// not write), or it is not JSON at all. Only fixed phrases and file names.
-fn opencode_config_conflict_reason(workspace_root: &Path, home: &Path) -> Option<String> {
+/// not write), or it is not JSON at all. Only fixed phrases and file names. `None` for a link or
+/// a file over the planner's size bound: the text is then not why the file is left, and is not read.
+pub(crate) fn opencode_config_conflict_reason(
+    workspace_root: &Path,
+    home: &Path,
+) -> Option<String> {
     let dest = ArtifactId::OpenCodeConfig
         .resolve_dest(home, workspace_root)
         .ok()?;
+    let meta = fs::symlink_metadata(&dest).ok()?;
+    if !meta.is_file() || meta.len() > crate::setup_fingerprint::MAX_USER_CONFIG_BYTES {
+        return None;
+    }
     crate::opencode_precedence::conflict_reason(&dest)
 }
 

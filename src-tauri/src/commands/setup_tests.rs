@@ -1650,6 +1650,75 @@ fn mark_interrupted(env: &TempSetupEnv, transaction_id: &str) {
     fs::write(&path, manifest.to_string()).expect("write manifest");
 }
 
+/// Every merge-managed config the plan leaves alone for its text: neither a preview beside other
+/// pending work nor the fingerprint of its own surface fails on it. Cursor's `mcp.json` plans as
+/// unavailable, not as a conflict, and its surface is then never pending.
+#[test]
+fn a_config_the_app_does_not_edit_never_fails_a_preview_or_its_fingerprint() {
+    let conflict = OperationKind::Conflict;
+    for (surface, text, kind) in [
+        (
+            SetupSurfaceId::OpenCodeConfig,
+            "{\n  // mine\n  \"theme\": \"dark\"\n}\n",
+            conflict,
+        ),
+        (SetupSurfaceId::CodexConfig, "model = [not toml\n", conflict),
+        (
+            SetupSurfaceId::CursorMcp,
+            "{\"mcpServers\": {} // mine\n}\n",
+            OperationKind::Unavailable,
+        ),
+        (
+            SetupSurfaceId::ClaudeConfig,
+            "{\"env\": {} // mine\n}\n",
+            conflict,
+        ),
+        (
+            SetupSurfaceId::CopilotMcp,
+            "{\"mcpServers\": {} // mine\n}\n",
+            conflict,
+        ),
+    ] {
+        let env = TempSetupEnv::new("unedited-config");
+        // A moved Claude config folder is a conflict of its own. Tests never see one unless they
+        // set it (`claude_settings::test_override`), so the file's text is the reason here.
+        assert!(!crate::claude_settings::config_dir_override());
+        let planned = env.plan(&[surface]);
+        // The file the surface merges into; `tui.json` beside a missing `opencode.json`.
+        let artifact = if surface == SetupSurfaceId::OpenCodeConfig {
+            ArtifactId::OpenCodeTui
+        } else {
+            assert_eq!(planned.len(), 1, "{surface:?}");
+            planned[0].artifact.clone()
+        };
+        let dest = artifact.resolve_dest(&env.home, &env.ws).expect("dest");
+        assert!(
+            dest.starts_with(&env.base),
+            "{surface:?} writes in the temp home only"
+        );
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, text).unwrap();
+
+        let planned = env.plan(&[surface]);
+        let left = planned
+            .iter()
+            .find(|p| p.artifact == artifact)
+            .expect("planned");
+        assert_eq!(left.kind, kind, "{surface:?}");
+        if kind == OperationKind::Conflict {
+            setup_transaction::compute_plan_fingerprint(&env.ws, &[surface], &planned, &env.home)
+                .unwrap_or_else(|error| panic!("{surface:?} fingerprint: {error}"));
+        }
+        let plan = plan_surfaces(vec![surface, SetupSurfaceId::Skills], &env.ws, &env.home)
+            .unwrap_or_else(|error| panic!("{surface:?} preview: {error}"));
+        assert!(
+            plan.plan_fingerprint.is_some(),
+            "{surface:?}: skills are pending"
+        );
+        assert_eq!(fs::read_to_string(&dest).unwrap(), text, "{surface:?}");
+    }
+}
+
 #[test]
 fn reconcile_keeps_an_opencode_config_whose_permission_rules_were_reordered() {
     let env = TempSetupEnv::new("reconcile-permission-order");
