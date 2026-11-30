@@ -220,6 +220,8 @@ mod tests {
                 hash: stable_digest::bytes(bytes),
                 surface: None,
                 role_models: Default::default(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: None,
             });
             state.artifacts.sort_by(|a, b| a.identity.cmp(&b.identity));

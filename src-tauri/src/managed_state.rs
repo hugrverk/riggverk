@@ -3,7 +3,7 @@
 //! Records only app-owned artifacts that Riggverk has successfully applied.
 //! Unknown files are never added merely because they live inside a managed parent.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -50,6 +50,26 @@ pub struct ManagedArtifactRecord {
     /// field owns the entry while the installed one has its `hash` (see [`mcp_entry_owned`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owned_values: Option<BTreeMap<String, String>>,
+    /// `opencode.json` and `tui.json` only: the owned paths whose value went over one the app had
+    /// not written, each with the digest of that earlier value and the transaction whose backup
+    /// holds the file as it was before. Never the value. An entry stays while the path is owned
+    /// or absent from the file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub replaced: BTreeMap<String, ReplacedValue>,
+    /// `opencode.json` and `tui.json` only: owned paths that a record of an older version (one
+    /// without `owned_values`) held with another value at the first write of this version. Whose
+    /// that value was is not known, so the earlier value is never recorded as the user's.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub origin_unknown: BTreeSet<String>,
+}
+
+/// Where the value a path held before the app wrote over it can be found.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReplacedValue {
+    /// The digest of the earlier value, as `owned_values` digests a value.
+    pub digest: String,
+    /// The transaction whose backup holds the file with the earlier value.
+    pub transaction: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -265,11 +285,21 @@ fn drop_case_variants(
     });
 }
 
+/// The transaction whose apply a new state follows: its id and the folder of its backups.
+#[derive(Debug, Clone, Copy)]
+pub struct Transaction<'a> {
+    pub id: &'a str,
+    pub backup_dir: &'a Path,
+}
+
+/// The state after an apply. `transaction` is the apply's; without it a write of `opencode.json`
+/// or `tui.json` records no paths (see [`record_opencode_values`]).
 pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
     previous: Option<&ManagedState>,
     bundled_root: &R,
     runtime_root: &Path,
     home: &Path,
+    transaction: Option<Transaction<'_>>,
     operations: &[crate::setup_transaction::ArtifactManifestOperation],
     selected: &[crate::setup_transaction::PlannedArtifact],
 ) -> Result<ManagedState, String> {
@@ -297,6 +327,8 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
                             .ok()
                             .and_then(|value| value.as_str().map(str::to_string)),
                         role_models: Default::default(),
+                        replaced: Default::default(),
+                        origin_unknown: Default::default(),
                         owned_values: None,
                     },
                 );
@@ -339,6 +371,8 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
                     .ok()
                     .and_then(|value| value.as_str().map(str::to_string)),
                 role_models: Default::default(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: None,
             },
         );
@@ -353,6 +387,15 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
         selected,
         runtime_root,
         home,
+    );
+    record_opencode_values(
+        &mut records,
+        bundled_root,
+        previous,
+        operations,
+        runtime_root,
+        home,
+        transaction,
     );
     refresh_records_matching_source(&mut records, bundled_root, runtime_root, home);
     record_opencode_role_models(&mut records, bundled_root, runtime_root, home);
@@ -639,13 +682,17 @@ fn record_mcp_entry_values(
     }
 }
 
-/// What a record of `settings.json` or of an MCP file with a Playwright entry owns as far as the
-/// record alone tells: an MCP record without `owned_values` (an older version's) may own its entry
-/// by its `hash`. `None` for every other record.
+/// What a record of `settings.json`, of an MCP file with a Playwright entry, or of `opencode.json`
+/// or `tui.json` owns as far as the record alone tells: an MCP record without `owned_values` (an
+/// older version's) may own its entry by its `hash`; an OpenCode record without them owns nothing.
+/// `None` for every other record.
 fn owned_by_record(record: &ManagedArtifactRecord) -> Option<crate::claude_settings::Owned> {
     let artifact = crate::managed_bootstrap::artifact_from_identity(&record.identity).ok()?;
     if artifact == ArtifactId::ClaudeSettings {
         return Some(claude_settings_owned(record));
+    }
+    if is_opencode_file(&artifact) {
+        return Some(record.owned_values.clone().unwrap_or_default());
     }
     crate::setup_transaction::mcp_entry_paths(&artifact)?;
     Some(mcp_entry_owned(record, Some(&record.hash)))
@@ -657,7 +704,9 @@ fn owned_by_record(record: &ManagedArtifactRecord) -> Option<crate::claude_setti
 /// wrote nothing there. What the undo wrote back (`put_back`, by record identity: leaves and
 /// objects the undone write had removed, absent when the undo ran) keeps the ownership `raw` gives
 /// it. A record whose ownership changes is given it explicitly, so the rule for older records can
-/// never bring it back. `None` when nothing changes (and for a state that cannot be read): the
+/// never bring it back. The records of `opencode.json` and `tui.json` keep their `hash` and lose
+/// the earlier values and origin marks of the paths they no longer own (see [`kept_by_undo`]).
+/// `None` when nothing changes (and for a state that cannot be read): the
 /// bytes go back as they are. A retried undo reads the same snapshot and finds its own result as
 /// `current`, so it writes the same bytes.
 pub fn keep_ended_ownership(
@@ -675,16 +724,24 @@ pub fn keep_ended_ownership(
         let Some(before) = owned_by_record(&record) else {
             continue;
         };
-        let now = current
+        let now_record = current
             .artifacts
             .iter()
-            .find(|now| now.identity == record.identity)
-            .and_then(owned_by_record)
-            .unwrap_or_default();
+            .find(|now| now.identity == record.identity);
+        let now = now_record.and_then(owned_by_record).unwrap_or_default();
         let put_back = put_back
             .get(&record.identity)
             .map(Vec::as_slice)
             .unwrap_or_default();
+        if let Some(kept) = kept_by_undo(&record, now_record, put_back) {
+            // The `hash` stays: it is the projection of the file, whatever the record owns.
+            put_earlier_values(entry, &kept)?;
+            changed = true;
+            continue;
+        }
+        if is_opencode_record(&record) {
+            continue;
+        }
         let kept: crate::claude_settings::Owned = before
             .iter()
             .filter(|(path, _)| now.contains_key(*path) || put_back.contains(path))
@@ -713,6 +770,590 @@ pub fn keep_ended_ownership(
         return None;
     }
     serde_json::to_vec_pretty(&state).ok()
+}
+
+/// Writes the per-path fields of `values` into the record `entry` of a state as JSON, leaving
+/// its `hash` and every other field as they are.
+fn put_earlier_values(entry: &mut serde_json::Value, values: &EarlierValues) -> Option<()> {
+    let object = entry.as_object_mut()?;
+    object.insert(
+        "owned_values".into(),
+        serde_json::to_value(&values.owned).ok()?,
+    );
+    for (key, value) in [
+        ("replaced", serde_json::to_value(&values.replaced).ok()?),
+        (
+            "origin_unknown",
+            serde_json::to_value(&values.origin_unknown).ok()?,
+        ),
+    ] {
+        if value.as_object().is_some_and(|map| map.is_empty())
+            || value.as_array().is_some_and(|list| list.is_empty())
+        {
+            object.remove(key);
+        } else {
+            object.insert(key.into(), value);
+        }
+    }
+    Some(())
+}
+
+/// Whether a rollback leaves the record of `artifact` without per-path fields for its operation
+/// of `kind` that ended with `apply` and `rollback`: a `Create` or `Update` of `opencode.json` or
+/// `tui.json` that may have written the file and that the rollback did not restore. What such a
+/// record knows per path is not known to describe the file (the state may predate the write, the
+/// restore may have half run), so it knows nothing: the next write takes the route of a record of
+/// an older version.
+///
+/// | apply status \ rollback status | `Pending` | `InFlight` | `Restored` | `Failed` |
+/// |--------------------------------|-----------|------------|------------|----------|
+/// | `Pending` (never started)      | keep      | keep       | keep       | keep     |
+/// | `InFlight`                     | strip     | strip      | keep       | strip    |
+/// | `Applied`                      | strip     | strip      | keep       | strip    |
+/// | `Failed`                       | strip     | strip      | keep       | strip    |
+///
+/// "keep" is the rule of every other undo (see [`keep_ended_ownership`]); every other kind and
+/// every other artifact keep too. This is one of the two triggers of the strip; the other is a
+/// current record that has no per-path fields to keep (see [`unknown_to_current`]).
+pub fn strips_after_rollback(
+    artifact: &ArtifactId,
+    kind: crate::setup_lifecycle::OperationKind,
+    apply: crate::setup_transaction::ApplyStatus,
+    rollback: crate::setup_transaction::RollbackStatus,
+) -> bool {
+    use crate::setup_lifecycle::OperationKind;
+    use crate::setup_transaction::{ApplyStatus, RollbackStatus};
+    is_opencode_file(artifact)
+        && matches!(kind, OperationKind::Create | OperationKind::Update)
+        && apply != ApplyStatus::Pending
+        && rollback != RollbackStatus::Restored
+}
+
+/// The records of `opencode.json` and `tui.json` an undo or rollback must also strip (see
+/// [`strip_opencode_values`]), by identity: those the state it replaces (`current`) has no
+/// per-path fields for, because it has no record of the artifact or one in the older form. What
+/// the current record does not know, no undo can give back from the snapshot: the ownership it
+/// would keep could be the app's or the user's. An unreadable current state decides nothing
+/// here (the snapshot goes back as [`keep_ended_ownership`] leaves it).
+pub fn unknown_to_current(current: Option<&ManagedState>) -> BTreeSet<String> {
+    let Some(current) = current else {
+        return BTreeSet::new();
+    };
+    [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui]
+        .iter()
+        .map(artifact_identity)
+        .filter(|identity| {
+            current
+                .artifacts
+                .iter()
+                .find(|record| record.identity == *identity)
+                .is_none_or(|record| record.owned_values.is_none())
+        })
+        .collect()
+}
+
+/// The state `raw` a rollback puts back, with the records in `stripped` (by identity; see
+/// [`strips_after_rollback`]) left without `owned_values`, `replaced` and `origin_unknown`. Every
+/// other field, `hash` included, stays the snapshot's; a record the snapshot does not have is not
+/// added. `None` when nothing changes.
+pub fn strip_opencode_values(raw: &[u8], stripped: &BTreeSet<String>) -> Option<Vec<u8>> {
+    if stripped.is_empty() {
+        return None;
+    }
+    let mut state: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let mut changed = false;
+    for entry in state.get_mut("artifacts")?.as_array_mut()? {
+        let Some(object) = entry.as_object_mut() else {
+            continue;
+        };
+        if !object
+            .get("identity")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|identity| stripped.contains(identity))
+        {
+            continue;
+        }
+        for key in ["owned_values", "replaced", "origin_unknown"] {
+            changed |= object.remove(key).is_some();
+        }
+    }
+    if !changed {
+        return None;
+    }
+    serde_json::to_vec_pretty(&state).ok()
+}
+
+/// The state `raw` an undo puts back (after [`keep_ended_ownership`]), with each record of
+/// `opencode.json` and `tui.json` owning only what the file, as the undo left it, holds with the
+/// owned digest (see [`end_changed_paths`]): a path the undo took out is not the app's, and its
+/// earlier value stays. A file that cannot be read strictly keeps the record as it is. `None` when
+/// nothing changes. A retried undo finds the same files and writes the same bytes.
+pub fn end_opencode_ownership_the_files_lack(
+    raw: &[u8],
+    workspace_root: &Path,
+    home: &Path,
+) -> Option<Vec<u8>> {
+    let mut state: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let mut changed = false;
+    for entry in state.get_mut("artifacts")?.as_array_mut()? {
+        let Ok(record) = serde_json::from_value::<ManagedArtifactRecord>(entry.clone()) else {
+            continue;
+        };
+        let Ok(artifact) = crate::managed_bootstrap::artifact_from_identity(&record.identity)
+        else {
+            continue;
+        };
+        let Some(mut values) = EarlierValues::of(&record).filter(|_| is_opencode_file(&artifact))
+        else {
+            continue;
+        };
+        if !values.lists_a_path() {
+            continue;
+        }
+        let Some(file) = artifact
+            .resolve_dest(home, workspace_root)
+            .ok()
+            .and_then(|dest| read_opencode_file_paths(&artifact, &dest))
+        else {
+            continue;
+        };
+        let before = values.clone();
+        end_changed_paths(&mut values, &file);
+        if values != before {
+            put_earlier_values(entry, &values)?;
+            changed = true;
+        }
+    }
+    if !changed {
+        return None;
+    }
+    serde_json::to_vec_pretty(&state).ok()
+}
+
+fn is_opencode_file(artifact: &ArtifactId) -> bool {
+    matches!(
+        artifact,
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui
+    )
+}
+
+fn is_opencode_record(record: &ManagedArtifactRecord) -> bool {
+    crate::managed_bootstrap::artifact_from_identity(&record.identity)
+        .is_ok_and(|artifact| is_opencode_file(&artifact))
+}
+
+/// What a record of `opencode.json` or `tui.json` an undo puts back (`record`, from the state
+/// before the undone transaction) keeps, against the record it replaces (`now`): a path stays
+/// owned while `now` owns it or the undo put it back (`put_back`); an earlier value stays while
+/// its path stays owned or `now` still holds the same entry (the path is gone from the file);
+/// a path of unknown origin stays while it is owned. `None` when nothing changes, and for a
+/// record of an older version (it owns nothing).
+fn kept_by_undo(
+    record: &ManagedArtifactRecord,
+    now: Option<&ManagedArtifactRecord>,
+    put_back: &[String],
+) -> Option<EarlierValues> {
+    if !is_opencode_record(record) {
+        return None;
+    }
+    let before = EarlierValues::of(record)?;
+    let now = now.and_then(EarlierValues::of).unwrap_or_default();
+    let mut kept = before.clone();
+    let EarlierValues {
+        owned,
+        replaced,
+        origin_unknown,
+    } = &mut kept;
+    owned.retain(|path, _| now.owned.contains_key(path) || put_back.contains(path));
+    replaced
+        .retain(|path, entry| owned.contains_key(path) || now.replaced.get(path) == Some(&*entry));
+    origin_unknown.retain(|path| owned.contains_key(path));
+    (kept != before).then_some(kept)
+}
+
+/// The managed paths a file of `opencode.json` or `tui.json` holds, each with the digest of its
+/// value (see [`crate::claude_settings::value_digest`]); an object the app may create
+/// (`mcp`, `agent`, `agent.<name>`) is listed with [`created_object_digest`] and in `objects`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Paths {
+    values: crate::claude_settings::Owned,
+    objects: BTreeSet<String>,
+}
+
+/// The paths of `config`, a file of `artifact` (`opencode.json` or `tui.json`).
+pub(crate) fn opencode_file_paths(
+    artifact: &ArtifactId,
+    config: &serde_json::Map<String, serde_json::Value>,
+) -> Paths {
+    let mut paths = Paths::default();
+    if *artifact == ArtifactId::OpenCodeTui {
+        for key in crate::opencode_tui::managed_keys().unwrap_or_default() {
+            if let Some(value) = config.get(key) {
+                paths
+                    .values
+                    .insert(key.clone(), crate::claude_settings::value_digest(value));
+            }
+        }
+        return paths;
+    }
+    for (path, value) in crate::commands::managed_opencode_paths(config) {
+        let digest = match value {
+            Some(value) => crate::claude_settings::value_digest(value),
+            None => {
+                paths.objects.insert(path.clone());
+                created_object_digest()
+            }
+        };
+        paths.values.insert(path, digest);
+    }
+    paths
+}
+
+/// The per-path part of a record of `opencode.json` or `tui.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct EarlierValues {
+    owned: crate::claude_settings::Owned,
+    replaced: BTreeMap<String, ReplacedValue>,
+    origin_unknown: BTreeSet<String>,
+}
+
+impl EarlierValues {
+    /// What `record` knows per path; `None` for a record of an older version (no `owned_values`).
+    fn of(record: &ManagedArtifactRecord) -> Option<Self> {
+        Some(Self {
+            owned: record.owned_values.clone()?,
+            replaced: record.replaced.clone(),
+            origin_unknown: record.origin_unknown.clone(),
+        })
+    }
+
+    fn lists_a_path(&self) -> bool {
+        !self.owned.is_empty() || !self.replaced.is_empty() || !self.origin_unknown.is_empty()
+    }
+
+    fn put_into(self, record: &mut ManagedArtifactRecord) {
+        record.owned_values = Some(self.owned);
+        record.replaced = self.replaced;
+        record.origin_unknown = self.origin_unknown;
+    }
+}
+
+/// What a record that knew `previous` (`None`: no record) knows after a write that turned the
+/// file `before` into `after`, in transaction `transaction`, path by path:
+///
+/// - a path the file did not hold is the app's from now on;
+/// - a value equal to the one the app writes is never adopted;
+/// - the app's own value it writes over is the app's, with the new digest;
+/// - any other value it writes over is the app's from now on, and the record points to the earlier
+///   value: its digest and this transaction, whose backup holds `before`.
+///
+/// An object the app writes into (`mcp`, `agent`, `agent.<name>`) is the app's only when this write
+/// created it. A path the record listed and `before` no longer holds as the app wrote it was the
+/// user's before this write (see [`end_changed_paths`]).
+fn after_write(
+    previous: Option<EarlierValues>,
+    before: &Paths,
+    after: &Paths,
+    transaction: &str,
+) -> EarlierValues {
+    let mut values = previous.unwrap_or_default();
+    end_changed_paths(&mut values, before);
+    for (path, digest) in &after.values {
+        let owned_before = values.owned.contains_key(path);
+        match before.values.get(path) {
+            None => {}
+            Some(_) if owned_before => {}
+            Some(earlier) if earlier == digest || after.objects.contains(path) => continue,
+            Some(earlier) => {
+                values.replaced.insert(
+                    path.clone(),
+                    ReplacedValue {
+                        digest: earlier.clone(),
+                        transaction: transaction.to_string(),
+                    },
+                );
+                values.origin_unknown.remove(path);
+            }
+        }
+        values.owned.insert(path.clone(), digest.clone());
+    }
+    end_changed_paths(&mut values, after);
+    values
+}
+
+/// What a record of an older version (one without `owned_values`, so it knows nothing per path)
+/// knows after the first write of this version, as [`after_write`] with one difference: a value
+/// the app writes over may be one an older version wrote. So every path this write sets (`set`,
+/// see [`opencode_written_paths`]) that the file already held is the app's from now on and of
+/// unknown origin, equal or not, never a value of the user's. A path the write does not set (a
+/// `model` no override sets, the user's own role model) and an object that was there stay as they
+/// are. The Playwright entry is the exception: it holds the app's own paths and pinned version, and
+/// the planner writes over a recorded file only while its record holds, so the entry is the app's,
+/// with no mark.
+fn after_older_write(before: &Paths, after: &Paths, set: &BTreeSet<String>) -> EarlierValues {
+    const PLAYWRIGHT: &str = "mcp.playwright";
+    let mut values = EarlierValues::default();
+    for (path, digest) in &after.values {
+        match before.values.get(path) {
+            None => {}
+            Some(_) if after.objects.contains(path) || !set.contains(path) => continue,
+            Some(_) if path == PLAYWRIGHT => {}
+            Some(_) => {
+                values.origin_unknown.insert(path.clone());
+            }
+        }
+        values.owned.insert(path.clone(), digest.clone());
+    }
+    end_changed_paths(&mut values, after);
+    values
+}
+
+/// The managed paths a write of `artifact` sets in this apply: those of the projection the merge
+/// writes, rendered from the template and the saved model override as the apply renders them
+/// (`tui.json`: the template's managed keys). The user's own role models, which the merge keeps,
+/// and a `model` or `small_model` no override sets are not among them. `None` when the template
+/// cannot be read.
+fn opencode_written_paths<R: SourceRoot + ?Sized>(
+    artifact: &ArtifactId,
+    bundled_root: &R,
+    home: &Path,
+) -> Option<BTreeSet<String>> {
+    let source = artifact.resolve_source(bundled_root)?;
+    if *artifact == ArtifactId::OpenCodeTui {
+        let template = crate::opencode_tui::bundled(&source).ok()?;
+        let keys = crate::opencode_tui::managed_keys().ok()?;
+        return Some(
+            crate::opencode_tui::managed_projection(&template, keys)
+                .keys()
+                .cloned()
+                .collect(),
+        );
+    }
+    let template: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(source).ok()?).ok()?;
+    let rendered = crate::commands::render_expected_opencode_config(&template, home)?;
+    let managed = crate::commands::extract_managed_opencode_config(&rendered);
+    Some(
+        crate::commands::managed_opencode_paths(managed.as_object()?)
+            .into_iter()
+            .filter_map(|(path, value)| value.map(|_| path))
+            .collect(),
+    )
+}
+
+/// Ends the ownership of each path `file` no longer holds with the owned digest. A path the file
+/// holds with another value is the user's: its earlier value goes with it, nothing is to be put
+/// back over theirs. A path that is gone from the file keeps its earlier value, the only pointer
+/// to the one the app wrote over.
+fn end_changed_paths(values: &mut EarlierValues, file: &Paths) {
+    let EarlierValues {
+        owned,
+        replaced,
+        origin_unknown,
+    } = values;
+    owned.retain(|path, digest| match file.values.get(path) {
+        Some(installed) if installed == digest => true,
+        Some(_) => {
+            replaced.remove(path);
+            false
+        }
+        None => false,
+    });
+    replaced.retain(|path, _| owned.contains_key(path) || !file.values.contains_key(path));
+    origin_unknown.retain(|path| owned.contains_key(path));
+}
+
+/// The paths of the file of `artifact` at `path`, read in memory with the strict reader of the
+/// MCP files; an empty set when there is no file. `None` for a link, a file that is not strict
+/// JSON or not an object: nothing is decided from it. No text of the file leaves this function.
+fn read_opencode_file_paths(artifact: &ArtifactId, path: &Path) -> Option<Paths> {
+    let config = crate::light_mcp::read_object(path).ok()?;
+    Some(opencode_file_paths(artifact, &config.unwrap_or_default()))
+}
+
+/// The records of `opencode.json` and `tui.json` after any apply. A write records, path by path,
+/// what it added and what it wrote over (see [`after_write`], and [`after_older_write`] for the
+/// first write over a record of an older version), from this transaction's backup of the file (the
+/// file as it was) and the file it left; the backup is read only for a write. A record that lists
+/// a path follows the file as it is now (see [`end_changed_paths`]), the file read only then. A
+/// record that only proves the file was already the app's (`NoChange`) owns nothing. A record of
+/// an older version is left as it is until a write. Without a write, a file that cannot be read
+/// strictly keeps the record as it was; after a write that cannot be read (the backup or the file
+/// it left), the record knows nothing per path, as one of an older version.
+fn record_opencode_values<R: SourceRoot + ?Sized>(
+    records: &mut HashMap<String, ManagedArtifactRecord>,
+    bundled_root: &R,
+    previous: Option<&ManagedState>,
+    operations: &[crate::setup_transaction::ArtifactManifestOperation],
+    runtime_root: &Path,
+    home: &Path,
+    transaction: Option<Transaction<'_>>,
+) {
+    use crate::setup_lifecycle::OperationKind;
+    for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
+        let identity = artifact_identity(&artifact);
+        let Some(record) = records.get_mut(&identity) else {
+            continue;
+        };
+        let before = previous
+            .into_iter()
+            .flat_map(|state| state.artifacts.iter())
+            .find(|record| record.identity == identity);
+        let known = before.and_then(EarlierValues::of);
+        let operation = operations.iter().find(|operation| {
+            operation.artifact == artifact
+                && matches!(
+                    operation.kind,
+                    OperationKind::Create | OperationKind::Update
+                )
+        });
+        let Some(operation) = operation else {
+            match (before, known) {
+                // An adoption: the file proves nothing about who wrote its values.
+                (None, _) => record.owned_values = Some(Default::default()),
+                (Some(_), Some(mut known)) if known.lists_a_path() => {
+                    let file = artifact
+                        .resolve_dest(home, runtime_root)
+                        .ok()
+                        .and_then(|dest| read_opencode_file_paths(&artifact, &dest));
+                    if let Some(file) = file {
+                        end_changed_paths(&mut known, &file);
+                        known.put_into(record);
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        };
+        let written = transaction.and_then(|transaction| {
+            let backup = match &operation.backup_rel {
+                None => None,
+                Some(rel) => {
+                    let backup = transaction.backup_dir.join(rel);
+                    if !is_plain_relative(rel)
+                        || crate::setup_transaction::check_backup_trusted(
+                            &backup,
+                            transaction.backup_dir,
+                        )
+                        .is_err()
+                    {
+                        return None;
+                    }
+                    Some(backup)
+                }
+            };
+            let file_before = match &backup {
+                None => Paths::default(),
+                Some(backup) => read_opencode_file_paths(&artifact, backup)?,
+            };
+            let dest = artifact.resolve_dest(home, runtime_root).ok()?;
+            let file_after = read_opencode_file_paths(&artifact, &dest)?;
+            Some(match (before, known.clone()) {
+                (Some(_), None) => {
+                    let set = opencode_written_paths(&artifact, bundled_root, home)?;
+                    after_older_write(&file_before, &file_after, &set)
+                }
+                (_, known) => after_write(known, &file_before, &file_after, transaction.id),
+            })
+        });
+        // A write the pass could not read leaves the record knowing nothing per path (the older
+        // form the record was rebuilt in): its earlier fields describe a file that is gone.
+        if let Some(written) = written {
+            written.put_into(record);
+        }
+    }
+}
+
+/// Whether `rel` names a file inside a folder it is joined to: a non-empty path of plain names.
+/// The trust check of a backup looks at the file itself, not where it is, and `join` would
+/// leave the folder for an absolute path, a parent step or (on Windows) a drive prefix.
+fn is_plain_relative(rel: &str) -> bool {
+    !rel.is_empty()
+        && Path::new(rel)
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+}
+
+/// The paths the undo of a write of `opencode.json` or `tui.json` (`artifact`) puts back: the ones
+/// the write's backup (`backup_rel` in `backup_dir`; none for a write that created the file) holds
+/// and the file lacks now. A write never takes `model` or `small_model` out, so an undo never puts
+/// them back. Decided before the undo writes; nothing when either file cannot be read strictly.
+pub(crate) fn opencode_put_back_by_undo(
+    artifact: &ArtifactId,
+    backup_rel: Option<&str>,
+    backup_dir: &Path,
+    workspace_root: &Path,
+    home: &Path,
+) -> Vec<String> {
+    let Some(rel) = backup_rel.filter(|rel| is_plain_relative(rel)) else {
+        return Vec::new();
+    };
+    let backup = backup_dir.join(rel);
+    if crate::setup_transaction::check_backup_trusted(&backup, backup_dir).is_err() {
+        return Vec::new();
+    }
+    let current = artifact
+        .resolve_dest(home, workspace_root)
+        .ok()
+        .and_then(|dest| read_opencode_file_paths(artifact, &dest));
+    let (Some(backup), Some(current)) = (read_opencode_file_paths(artifact, &backup), current)
+    else {
+        return Vec::new();
+    };
+    backup
+        .values
+        .into_keys()
+        .filter(|path| !current.values.contains_key(path))
+        .filter(|path| {
+            *artifact != ArtifactId::OpenCodeConfig
+                || !matches!(path.as_str(), "model" | "small_model")
+        })
+        .collect()
+}
+
+/// Test helper: for the records of `opencode.json` and `tui.json` and the files as they are now,
+/// every `replaced` path is owned or absent from the file, every `origin_unknown` path is owned,
+/// and no path is in both.
+#[cfg(test)]
+pub(crate) fn assert_earlier_values_invariant(workspace_root: &Path, home: &Path) {
+    let Some(state) = read_managed_state(workspace_root) else {
+        return;
+    };
+    for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
+        let identity = artifact_identity(&artifact);
+        let Some(record) = state.artifacts.iter().find(|r| r.identity == identity) else {
+            continue;
+        };
+        let dest = artifact.resolve_dest(home, workspace_root).expect("dest");
+        let file = match crate::light_mcp::read_object(&dest) {
+            Ok(config) => opencode_file_paths(&artifact, &config.unwrap_or_default()),
+            Err(_) => continue,
+        };
+        let owned = record.owned_values.clone().unwrap_or_default();
+        for (path, digest) in &owned {
+            assert_eq!(
+                file.values.get(path),
+                Some(digest),
+                "{identity}: {path} is owned with a digest the file does not hold"
+            );
+        }
+        for path in record.replaced.keys() {
+            assert!(
+                owned.contains_key(path) || !file.values.contains_key(path),
+                "{identity}: replaced {path} is neither owned nor absent"
+            );
+            assert!(
+                !record.origin_unknown.contains(path),
+                "{identity}: {path} is replaced and of unknown origin"
+            );
+        }
+        for path in &record.origin_unknown {
+            assert!(
+                owned.contains_key(path),
+                "{identity}: {path} of unknown origin is not owned"
+            );
+        }
+    }
 }
 
 /// While the installed `opencode.json` is what an install makes of it, the role models it holds
@@ -883,6 +1524,8 @@ mod tests {
                 hash: crate::stable_digest::bytes(b"artifact"),
                 surface: None,
                 role_models: Default::default(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: None,
             }],
         };
@@ -904,6 +1547,8 @@ mod tests {
             hash: crate::stable_digest::bytes(bytes),
             surface: Some("claude_skills".into()),
             role_models: Default::default(),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
             owned_values: None,
         }
     }
@@ -1007,6 +1652,8 @@ mod tests {
                 hash: setup_fingerprint::ABSENT_DIGEST.to_string(),
                 surface: Some("claude_config".into()),
                 role_models: Default::default(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: Some(
                     owned
                         .iter()
@@ -1059,6 +1706,49 @@ mod tests {
     }
 
     #[test]
+    fn an_undo_keeps_the_end_of_opencode_ownership_and_the_record_hash() {
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let state = |owned: &[&str], replaced: &[&str]| ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts: vec![ManagedArtifactRecord {
+                identity: artifact_identity(&ArtifactId::OpenCodeConfig),
+                hash: digest("projection"),
+                surface: Some("open_code_config".into()),
+                role_models: Default::default(),
+                owned_values: Some(owned.iter().map(|p| (p.to_string(), digest(p))).collect()),
+                replaced: replaced
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.to_string(),
+                            ReplacedValue {
+                                digest: digest("earlier"),
+                                transaction: "1".into(),
+                            },
+                        )
+                    })
+                    .collect(),
+                origin_unknown: Default::default(),
+            }],
+        };
+        let previous =
+            serde_json::to_vec_pretty(&state(&["share", "permission"], &["share", "permission"]))
+                .unwrap();
+        // The user changed `share` since: the state the undo replaces no longer owns it.
+        let current = state(&["permission"], &["permission"]);
+        let adjusted =
+            keep_ended_ownership(&previous, Some(&current), &BTreeMap::new()).expect("adjusted");
+        let restored: ManagedState = serde_json::from_slice(&adjusted).unwrap();
+        assert_eq!(restored, current);
+        assert_eq!(restored.artifacts[0].hash, digest("projection"));
+        assert_eq!(
+            keep_ended_ownership(&previous, Some(&restored), &BTreeMap::new()),
+            Some(adjusted)
+        );
+    }
+
+    #[test]
     fn owned_values_are_additive_and_an_older_reader_loses_nothing_else() {
         // The record as versions before `owned_values` read it.
         #[derive(Serialize, Deserialize)]
@@ -1075,6 +1765,8 @@ mod tests {
             hash: crate::stable_digest::bytes(b"attribution"),
             surface: Some("claude_config".into()),
             role_models: [("build".to_string(), "model".to_string())].into(),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
             owned_values: Some(
                 [(
                     "skillOverrides.retro".to_string(),
@@ -1105,6 +1797,674 @@ mod tests {
             .unwrap()
             .get("owned_values")
             .is_none());
+    }
+
+    fn config_paths(config: serde_json::Value) -> Paths {
+        opencode_file_paths(
+            &ArtifactId::OpenCodeConfig,
+            config.as_object().expect("an object"),
+        )
+    }
+
+    fn value_digest(value: serde_json::Value) -> String {
+        crate::claude_settings::value_digest(&value)
+    }
+
+    fn earlier(value: serde_json::Value, transaction: &str) -> ReplacedValue {
+        ReplacedValue {
+            digest: value_digest(value),
+            transaction: transaction.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_write_owns_what_it_adds_and_points_to_the_values_it_replaces() {
+        use serde_json::json;
+        let before = config_paths(json!({
+            "share": "manual",
+            "snapshot": true,
+            "agent": {"repo-scout": {"description": "mine"}},
+            "provider": {"mine": {}},
+        }));
+        let after = config_paths(json!({
+            "share": "disabled",
+            "snapshot": true,
+            "agent": {
+                "repo-scout": {"description": "mine", "model": "cheap/fast"},
+                "plan": {"permission": {"edit": "deny"}},
+            },
+            "mcp": {"playwright": {"command": ["npx"]}},
+            "provider": {"mine": {}},
+        }));
+        let written = after_write(None, &before, &after, "1");
+        let owned: Vec<&str> = written.owned.keys().map(String::as_str).collect();
+        // `snapshot` already held the app's value and `agent.repo-scout` was the user's object.
+        assert_eq!(
+            owned,
+            [
+                "agent.plan",
+                "agent.plan.permission",
+                "agent.repo-scout.model",
+                "mcp",
+                "mcp.playwright",
+                "share",
+            ]
+        );
+        assert_eq!(written.owned["share"], value_digest(json!("disabled")));
+        assert_eq!(written.owned["mcp"], created_object_digest());
+        assert_eq!(
+            written.replaced,
+            [("share".to_string(), earlier(json!("manual"), "1"))].into()
+        );
+        assert!(written.origin_unknown.is_empty());
+    }
+
+    #[test]
+    fn a_later_write_keeps_the_first_earlier_value_and_follows_the_apps_new_one() {
+        use serde_json::json;
+        let user = config_paths(json!({"share": "manual", "permission": {"bash": "allow"}}));
+        let first = config_paths(json!({"share": "disabled", "permission": {"bash": "ask"}}));
+        let second = config_paths(json!({"share": "auto", "permission": {"bash": "deny"}}));
+        let once = after_write(None, &user, &first, "1");
+        let twice = after_write(Some(once.clone()), &first, &second, "2");
+        assert_eq!(twice.replaced, once.replaced);
+        assert_eq!(twice.replaced["share"], earlier(json!("manual"), "1"));
+        assert_eq!(twice.owned["share"], value_digest(json!("auto")));
+        assert_eq!(
+            twice.owned["permission"],
+            value_digest(json!({"bash": "deny"}))
+        );
+    }
+
+    #[test]
+    fn a_reordered_permission_block_is_another_value() {
+        use serde_json::json;
+        let rules = json!({"*": "ask", "git *": "allow"});
+        let reordered = json!({"git *": "allow", "*": "ask"});
+        assert_ne!(value_digest(rules.clone()), value_digest(reordered.clone()));
+        let written = after_write(
+            None,
+            &config_paths(json!({ "permission": reordered.clone() })),
+            &config_paths(json!({ "permission": rules })),
+            "1",
+        );
+        assert!(written.owned.contains_key("permission"));
+        assert_eq!(written.replaced["permission"], earlier(reordered, "1"));
+    }
+
+    #[test]
+    fn a_value_the_user_changes_is_theirs_and_its_entries_go() {
+        use serde_json::json;
+        let user = config_paths(json!({"share": "manual", "snapshot": false}));
+        let app = config_paths(json!({"share": "disabled", "snapshot": true}));
+        let mut record = after_write(None, &user, &app, "1");
+        end_changed_paths(
+            &mut record,
+            &config_paths(json!({"share": "auto", "snapshot": true})),
+        );
+        assert_eq!(
+            record.owned,
+            [("snapshot".to_string(), value_digest(json!(true)))].into()
+        );
+        assert_eq!(
+            record.replaced,
+            [("snapshot".to_string(), earlier(json!(false), "1"))].into()
+        );
+    }
+
+    /// The leaf paths of `config`: what a write that renders it sets.
+    fn set_paths(config: serde_json::Value) -> BTreeSet<String> {
+        let paths = config_paths(config);
+        paths
+            .values
+            .into_keys()
+            .filter(|path| !paths.objects.contains(path))
+            .collect()
+    }
+
+    #[test]
+    fn the_first_write_over_an_older_record_never_takes_a_value_for_the_users() {
+        use serde_json::json;
+        let entry = json!({"command": ["npx", "@playwright/mcp@1"]});
+        let before = config_paths(json!({
+            "share": "disabled",
+            "permission": {"bash": "ask"},
+            "model": "mine/main",
+            "mcp": {"playwright": entry.clone()},
+        }));
+        let rendered = json!({
+            "share": "auto",
+            "permission": {"bash": "ask"},
+            "lsp": true,
+            "mcp": {"playwright": entry.clone()},
+        });
+        let after = config_paths(json!({
+            "share": "auto",
+            "permission": {"bash": "ask"},
+            "lsp": true,
+            "model": "mine/main",
+            "mcp": {"playwright": entry.clone()},
+        }));
+        let written = after_older_write(&before, &after, &set_paths(rendered.clone()));
+        let owned: Vec<&str> = written.owned.keys().map(String::as_str).collect();
+        // `lsp` is added; `share` and `permission` were set over values nobody knows the origin
+        // of, equal or not; the unchanged Playwright entry is the app's; `model`, which the write
+        // does not set, and the `mcp` object that was there stay unowned.
+        assert_eq!(owned, ["lsp", "mcp.playwright", "permission", "share"]);
+        assert_eq!(
+            written.origin_unknown,
+            ["permission".to_string(), "share".to_string()].into()
+        );
+        assert!(written.replaced.is_empty(), "{:?}", written.replaced);
+
+        // An entry that differs is the app's too: the planner wrote over it.
+        let newer = json!({"mcp": {"playwright": {"command": ["npx", "x"]}}});
+        let changed = after_older_write(&before, &config_paths(newer.clone()), &set_paths(newer));
+        assert!(changed.owned.contains_key("mcp.playwright"));
+        assert!(changed.replaced.is_empty() && changed.origin_unknown.is_empty());
+    }
+
+    #[test]
+    fn a_value_of_unknown_origin_stays_so_through_later_template_changes() {
+        use serde_json::json;
+        let first = after_older_write(
+            &config_paths(json!({"share": "manual", "permission": {"bash": "ask"}})),
+            &config_paths(json!({"share": "disabled", "permission": {"bash": "ask"}})),
+            &set_paths(json!({"share": "disabled", "permission": {"bash": "ask"}})),
+        );
+        let second = after_write(
+            Some(first),
+            &config_paths(json!({"share": "disabled", "permission": {"bash": "ask"}})),
+            &config_paths(json!({"share": "auto", "permission": {"bash": "deny"}})),
+            "2",
+        );
+        assert_eq!(second.owned["share"], value_digest(json!("auto")));
+        // `permission` was equal at the first write and changed at the second: still of unknown
+        // origin, never the user's earlier value.
+        assert_eq!(
+            second.origin_unknown,
+            ["permission".to_string(), "share".to_string()].into()
+        );
+        assert!(second.replaced.is_empty(), "{:?}", second.replaced);
+    }
+
+    #[test]
+    fn a_later_value_of_the_users_the_app_writes_over_replaces_the_earlier_entry() {
+        use serde_json::json;
+        // The app wrote over `mine/one` and took its value out again (the entry stays); the user
+        // then wrote `mine/two` there, and the app writes over that.
+        let mut previous = after_write(
+            None,
+            &config_paths(json!({"agent": {"inspector": {"model": "mine/one"}}})),
+            &config_paths(json!({"agent": {"inspector": {"model": "strong/one"}}})),
+            "1",
+        );
+        end_changed_paths(
+            &mut previous,
+            &config_paths(json!({"agent": {"inspector": {}}})),
+        );
+        assert_eq!(
+            previous.replaced["agent.inspector.model"],
+            earlier(json!("mine/one"), "1")
+        );
+        let written = after_write(
+            Some(previous),
+            &config_paths(json!({"agent": {"inspector": {"model": "mine/two"}}})),
+            &config_paths(json!({"agent": {"inspector": {"model": "strong/two"}}})),
+            "2",
+        );
+        assert_eq!(
+            written.replaced["agent.inspector.model"],
+            earlier(json!("mine/two"), "2")
+        );
+    }
+
+    #[test]
+    fn the_undo_of_a_write_never_puts_back_a_model_it_did_not_take_out() {
+        let base = temp_dir("put-back");
+        let backups = base.join("backups");
+        fs::create_dir_all(backups.join("artifacts")).unwrap();
+        crate::safe_filesystem::create_private_leaf_directory(&backups).ok();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for dir in [&backups, &backups.join("artifacts")] {
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        let _guard = crate::test_env::guard::lock();
+        let _restore = crate::test_env::guard::EnvRestore::capture();
+        let home = base.join("home");
+        crate::test_env::set_test_user_dirs(&home);
+        let artifact = ArtifactId::OpenCodeConfig;
+        let dest = artifact.resolve_dest(&home, &base).unwrap();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, r#"{"share":"auto"}"#).unwrap();
+        let backup = backups.join("artifacts/opencode-config");
+        fs::write(
+            &backup,
+            r#"{"share":"auto","model":"a/b","small_model":"c/d","lsp":true,"agent":{"inspector":{"model":"e/f"}}}"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&backup, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let put_back = opencode_put_back_by_undo(
+            &artifact,
+            Some("artifacts/opencode-config"),
+            &backups,
+            &base,
+            &home,
+        );
+        assert_eq!(
+            put_back,
+            ["agent", "agent.inspector", "agent.inspector.model", "lsp"]
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_path_taken_out_of_the_file_keeps_its_earlier_value() {
+        use serde_json::json;
+        let user = config_paths(json!({"agent": {"inspector": {"model": "mine/pin"}}}));
+        let pinned = config_paths(json!({"agent": {"inspector": {"model": "strong/critic"}}}));
+        let mut record = after_write(None, &user, &pinned, "1");
+        assert_eq!(
+            record.replaced["agent.inspector.model"],
+            earlier(json!("mine/pin"), "1")
+        );
+        // The override is cleared and the merge takes the app's model out again.
+        end_changed_paths(&mut record, &config_paths(json!({})));
+        assert!(record.owned.is_empty(), "{:?}", record.owned);
+        assert_eq!(
+            record.replaced["agent.inspector.model"],
+            earlier(json!("mine/pin"), "1")
+        );
+        // A value the user writes there later is theirs: the entry goes.
+        end_changed_paths(
+            &mut record,
+            &config_paths(json!({"agent": {"inspector": {"model": "mine/new"}}})),
+        );
+        assert!(record.replaced.is_empty());
+    }
+
+    #[test]
+    fn a_write_the_record_pass_cannot_read_leaves_a_record_that_knows_nothing_per_path() {
+        let _guard = crate::test_env::guard::lock();
+        let _restore = crate::test_env::guard::EnvRestore::capture();
+        let base = temp_dir("unread-write");
+        let home = base.join("home");
+        let ws = base.join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        crate::test_env::set_test_user_dirs(&home);
+        let bundled = crate::setup_roots::bundled_root().unwrap();
+        let artifact = ArtifactId::OpenCodeConfig;
+        let dest = artifact.resolve_dest(&home, &ws).unwrap();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        // What the write left cannot be read strictly (no apply writes this; a seam for the rule).
+        fs::write(&dest, "{\n  // DUMMY-COMMENT\n  \"share\": \"auto\"\n}\n").unwrap();
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let previous = ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts: vec![ManagedArtifactRecord {
+                identity: artifact_identity(&artifact),
+                hash: digest("projection"),
+                surface: Some("open_code_config".into()),
+                role_models: Default::default(),
+                owned_values: Some([("share".to_string(), digest("app"))].into()),
+                replaced: [(
+                    "share".to_string(),
+                    ReplacedValue {
+                        digest: digest("earlier"),
+                        transaction: "0".into(),
+                    },
+                )]
+                .into(),
+                origin_unknown: Default::default(),
+            }],
+        };
+        let operation = crate::setup_transaction::ArtifactManifestOperation {
+            artifact: artifact.clone(),
+            surface: SetupSurfaceId::OpenCodeConfig,
+            kind: crate::setup_lifecycle::OperationKind::Update,
+            post_apply_digest: Some(digest("written")),
+            ..Default::default()
+        };
+        let next = next_state_from_operations(
+            Some(&previous),
+            &bundled,
+            &ws,
+            &home,
+            Some(Transaction {
+                id: "1",
+                backup_dir: &base,
+            }),
+            &[operation],
+            &[],
+        )
+        .unwrap();
+        let record = next
+            .artifacts
+            .iter()
+            .find(|record| record.identity == artifact_identity(&artifact))
+            .unwrap();
+        assert_eq!(record.owned_values, None);
+        assert!(record.replaced.is_empty() && record.origin_unknown.is_empty());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_backup_path_outside_the_transaction_folder_is_never_read() {
+        let _guard = crate::test_env::guard::lock();
+        let _restore = crate::test_env::guard::EnvRestore::capture();
+        let base = temp_dir("outside-backup");
+        let home = base.join("home");
+        let ws = base.join("ws");
+        let backups = base.join("backups");
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&backups).unwrap();
+        crate::test_env::set_test_user_dirs(&home);
+        let bundled = crate::setup_roots::bundled_root().unwrap();
+        let artifact = ArtifactId::OpenCodeConfig;
+        let dest = artifact.resolve_dest(&home, &ws).unwrap();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, r#"{"share":"disabled"}"#).unwrap();
+        // A file of the user's outside the transaction folder, named by an absolute path.
+        let outside = base.join("elsewhere.json");
+        fs::write(&outside, r#"{"share":"manual","lsp":true}"#).unwrap();
+        let rel = outside.to_string_lossy().into_owned();
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let previous = ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts: vec![ManagedArtifactRecord {
+                identity: artifact_identity(&artifact),
+                hash: digest("projection"),
+                surface: Some("open_code_config".into()),
+                role_models: Default::default(),
+                owned_values: Some(Default::default()),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
+            }],
+        };
+        let operation = crate::setup_transaction::ArtifactManifestOperation {
+            artifact: artifact.clone(),
+            surface: SetupSurfaceId::OpenCodeConfig,
+            kind: crate::setup_lifecycle::OperationKind::Update,
+            backup_rel: Some(rel.clone()),
+            post_apply_digest: Some(digest("written")),
+            ..Default::default()
+        };
+        let next = next_state_from_operations(
+            Some(&previous),
+            &bundled,
+            &ws,
+            &home,
+            Some(Transaction {
+                id: "1",
+                backup_dir: &backups,
+            }),
+            &[operation],
+            &[],
+        )
+        .unwrap();
+        let record = next
+            .artifacts
+            .iter()
+            .find(|record| record.identity == artifact_identity(&artifact))
+            .unwrap();
+        assert_eq!(record.owned_values, None, "{record:?}");
+        assert!(record.replaced.is_empty());
+        assert!(opencode_put_back_by_undo(&artifact, Some(&rel), &backups, &ws, &home).is_empty());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_backup_path_is_accepted_only_as_plain_names() {
+        assert!(is_plain_relative("artifacts/opencode-config"));
+        for rel in ["", "..", "artifacts/../x", "./artifacts", "/etc/passwd"] {
+            assert!(!is_plain_relative(rel), "{rel}");
+        }
+        #[cfg(windows)]
+        for rel in [r"C:x", r"C:\x", r"\\server\share\x", r"\x"] {
+            assert!(!is_plain_relative(rel), "{rel}");
+        }
+    }
+
+    use crate::setup_lifecycle::OperationKind as Kind;
+    use crate::setup_transaction::{ApplyStatus as Apply, RollbackStatus as Rollback};
+
+    /// Every variant; a new one fails to compile here until it is listed.
+    fn every_apply_status() -> [Apply; 4] {
+        let all = [
+            Apply::Pending,
+            Apply::InFlight,
+            Apply::Applied,
+            Apply::Failed,
+        ];
+        for status in all {
+            match status {
+                Apply::Pending | Apply::InFlight | Apply::Applied | Apply::Failed => {}
+            }
+        }
+        all
+    }
+
+    fn every_rollback_status() -> [Rollback; 4] {
+        let all = [
+            Rollback::Pending,
+            Rollback::InFlight,
+            Rollback::Restored,
+            Rollback::Failed,
+        ];
+        for status in all {
+            match status {
+                Rollback::Pending | Rollback::InFlight | Rollback::Restored | Rollback::Failed => {}
+            }
+        }
+        all
+    }
+
+    fn every_kind() -> [Kind; 7] {
+        let all = [
+            Kind::NoChange,
+            Kind::Create,
+            Kind::Update,
+            Kind::Conflict,
+            Kind::Manual,
+            Kind::Unavailable,
+            Kind::Remove,
+        ];
+        for kind in all {
+            match kind {
+                Kind::NoChange
+                | Kind::Create
+                | Kind::Update
+                | Kind::Conflict
+                | Kind::Manual
+                | Kind::Unavailable
+                | Kind::Remove => {}
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn a_rollback_strips_the_per_path_fields_of_every_write_it_did_not_restore() {
+        // For `Create` and `Update`: apply status, rollback status, strip.
+        let table = [
+            (Apply::Pending, Rollback::Pending, false),
+            (Apply::Pending, Rollback::InFlight, false),
+            (Apply::Pending, Rollback::Restored, false),
+            (Apply::Pending, Rollback::Failed, false),
+            (Apply::InFlight, Rollback::Pending, true),
+            (Apply::InFlight, Rollback::InFlight, true),
+            (Apply::InFlight, Rollback::Restored, false),
+            (Apply::InFlight, Rollback::Failed, true),
+            (Apply::Applied, Rollback::Pending, true),
+            (Apply::Applied, Rollback::InFlight, true),
+            (Apply::Applied, Rollback::Restored, false),
+            (Apply::Applied, Rollback::Failed, true),
+            (Apply::Failed, Rollback::Pending, true),
+            (Apply::Failed, Rollback::InFlight, true),
+            (Apply::Failed, Rollback::Restored, false),
+            (Apply::Failed, Rollback::Failed, true),
+        ];
+        assert_eq!(
+            table.len(),
+            every_apply_status().len() * every_rollback_status().len()
+        );
+        for artifact in [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui] {
+            for kind in every_kind() {
+                for apply in every_apply_status() {
+                    for rollback in every_rollback_status() {
+                        let listed = table
+                            .iter()
+                            .find(|(a, r, _)| *a == apply && *r == rollback)
+                            .map(|(_, _, strip)| *strip)
+                            .expect("every pair is listed");
+                        let expected = matches!(kind, Kind::Create | Kind::Update) && listed;
+                        assert_eq!(
+                            strips_after_rollback(&artifact, kind, apply, rollback),
+                            expected,
+                            "{artifact:?} {kind:?} {apply:?} {rollback:?}"
+                        );
+                    }
+                }
+            }
+        }
+        // Every other artifact keeps the rules it has.
+        assert!(!strips_after_rollback(
+            &ArtifactId::ClaudeSettings,
+            Kind::Update,
+            Apply::Applied,
+            Rollback::Failed
+        ));
+    }
+
+    #[test]
+    fn an_undo_keeps_per_path_fields_only_where_the_current_record_has_them() {
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let record = |artifact: &ArtifactId, owned: Option<&str>| ManagedArtifactRecord {
+            identity: artifact_identity(artifact),
+            hash: digest("projection"),
+            surface: Some("open_code_config".into()),
+            role_models: Default::default(),
+            owned_values: owned.map(|path| [(path.to_string(), digest(path))].into()),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
+        };
+        let state = |artifacts: Vec<ManagedArtifactRecord>| ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts,
+        };
+        let config = ArtifactId::OpenCodeConfig;
+        let tui = ArtifactId::OpenCodeTui;
+        // With fields: round 1's rule. Older form, or no record: nothing to keep.
+        let current = state(vec![record(&config, Some("share")), record(&tui, None)]);
+        assert_eq!(
+            unknown_to_current(Some(&current)),
+            [artifact_identity(&tui)].into()
+        );
+        let current = state(vec![record(&tui, Some("theme"))]);
+        assert_eq!(
+            unknown_to_current(Some(&current)),
+            [artifact_identity(&config)].into()
+        );
+        // An unreadable current state decides nothing here.
+        assert!(unknown_to_current(None).is_empty());
+    }
+
+    #[test]
+    fn the_file_pass_after_an_undo_leaves_a_record_without_per_path_fields_alone() {
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let state = ManagedState {
+            schema_version: MANAGED_STATE_SCHEMA_VERSION,
+            bundled_version: digest("bundle"),
+            artifacts: vec![ManagedArtifactRecord {
+                identity: artifact_identity(&ArtifactId::OpenCodeConfig),
+                hash: digest("projection"),
+                surface: Some("open_code_config".into()),
+                role_models: Default::default(),
+                owned_values: None,
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
+            }],
+        };
+        let raw = serde_json::to_vec_pretty(&state).unwrap();
+        let base = temp_dir("older-file-pass");
+        // No file at all: a record that listed paths would lose them; this one has none.
+        assert_eq!(
+            end_opencode_ownership_the_files_lack(&raw, &base, &base.join("home")),
+            None
+        );
+    }
+
+    #[test]
+    fn replaced_values_are_additive_and_the_2026_11_14_reader_loses_only_the_new_fields() {
+        // The record as 2026.11.14 reads and writes it.
+        #[derive(Serialize, Deserialize)]
+        struct Record2026_11_14 {
+            identity: String,
+            hash: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            surface: Option<String>,
+            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+            role_models: BTreeMap<String, String>,
+        }
+        let digest = |value: &str| crate::stable_digest::bytes(value.as_bytes());
+        let record = ManagedArtifactRecord {
+            identity: artifact_identity(&ArtifactId::OpenCodeConfig),
+            hash: digest("projection"),
+            surface: Some("open_code_config".into()),
+            role_models: [("inspector".to_string(), "strong/critic".to_string())].into(),
+            owned_values: Some(
+                [
+                    ("share".to_string(), digest("\"disabled\"")),
+                    ("permission".to_string(), digest("{}")),
+                ]
+                .into(),
+            ),
+            replaced: [(
+                "share".to_string(),
+                ReplacedValue {
+                    digest: digest("\"manual\""),
+                    transaction: "1764400000000000000".to_string(),
+                },
+            )]
+            .into(),
+            origin_unknown: ["permission".to_string()].into(),
+        };
+        let written = serde_json::to_value(&record).unwrap();
+        assert_eq!(
+            written["replaced"]["share"],
+            serde_json::json!({
+                "digest": digest("\"manual\""),
+                "transaction": "1764400000000000000",
+            })
+        );
+        assert_eq!(written["origin_unknown"], serde_json::json!(["permission"]));
+
+        let older: Record2026_11_14 = serde_json::from_value(written).expect("older reader");
+        let rewritten: ManagedArtifactRecord =
+            serde_json::from_value(serde_json::to_value(&older).unwrap()).unwrap();
+        assert_eq!(
+            rewritten,
+            ManagedArtifactRecord {
+                owned_values: None,
+                replaced: BTreeMap::new(),
+                origin_unknown: BTreeSet::new(),
+                ..record
+            }
+        );
+        // Empty fields are not written: a record without them reads as before.
+        let shown = serde_json::to_value(&rewritten).unwrap();
+        assert!(shown.get("replaced").is_none(), "{shown}");
+        assert!(shown.get("origin_unknown").is_none(), "{shown}");
     }
 
     #[test]
@@ -1164,6 +2524,8 @@ mod tests {
             hash: stale_hash.clone(),
             surface: None,
             role_models: Default::default(),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
             owned_values: None,
         };
         let previous = ManagedState {
@@ -1175,8 +2537,9 @@ mod tests {
             ],
         };
 
-        let next = next_state_from_operations(Some(&previous), &bundled, &ws, &home, &[], &[])
-            .expect("next state");
+        let next =
+            next_state_from_operations(Some(&previous), &bundled, &ws, &home, None, &[], &[])
+                .expect("next state");
 
         let hash_of = |artifact: &ArtifactId| {
             next.artifacts

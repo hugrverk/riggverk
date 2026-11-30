@@ -131,6 +131,8 @@ mod tests {
                         hash: body_digest(claude_body),
                         surface: Some("claude_rules".to_string()),
                         role_models: Default::default(),
+                        replaced: Default::default(),
+                        origin_unknown: Default::default(),
                         owned_values: None,
                     },
                     ManagedArtifactRecord {
@@ -138,6 +140,8 @@ mod tests {
                         hash: crate::stable_digest::bytes(MARKER_JSON.as_bytes()),
                         surface: None,
                         role_models: Default::default(),
+                        replaced: Default::default(),
+                        origin_unknown: Default::default(),
                         owned_values: None,
                     },
                 ],
@@ -479,6 +483,8 @@ mod tests {
                     hash: body_digest(&shipped_old_claude_base()),
                     surface: None,
                     role_models: Default::default(),
+                    replaced: Default::default(),
+                    origin_unknown: Default::default(),
                     owned_values: None,
                 }],
             })

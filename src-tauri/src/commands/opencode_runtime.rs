@@ -395,6 +395,45 @@ pub(crate) fn extract_managed_opencode_config(config: &serde_json::Value) -> ser
     serde_json::Value::Object(managed)
 }
 
+/// The managed paths `config` holds, each with its value: the top-level keys, `mcp.<server>`,
+/// `agent.<name>.permission` and `agent.<role>.model`; and, with `None`, each object those paths
+/// sit in (`mcp`, `agent`, `agent.<name>`) that `config` holds as an object.
+pub(crate) fn managed_opencode_paths(
+    config: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<(String, Option<&serde_json::Value>)> {
+    let mut paths = Vec::new();
+    for key in MANAGED_TOP_LEVEL_KEYS {
+        if let Some(value) = config.get(*key) {
+            paths.push(((*key).to_string(), Some(value)));
+        }
+    }
+    if let Some(mcp) = config.get("mcp").and_then(serde_json::Value::as_object) {
+        paths.push(("mcp".to_string(), None));
+        for server in MANAGED_MCP_SERVERS {
+            if let Some(entry) = mcp.get(*server) {
+                paths.push((format!("mcp.{server}"), Some(entry)));
+            }
+        }
+    }
+    if let Some(agent) = config.get("agent").and_then(serde_json::Value::as_object) {
+        paths.push(("agent".to_string(), None));
+        let fields = MANAGED_AGENT_PERMISSIONS
+            .iter()
+            .map(|name| (*name, "permission"))
+            .chain(SUBAGENT_MODEL_ROLES.iter().map(|role| (*role, "model")));
+        for (name, field) in fields {
+            let Some(entry) = agent.get(name).and_then(serde_json::Value::as_object) else {
+                continue;
+            };
+            paths.push((format!("agent.{name}"), None));
+            if let Some(value) = entry.get(field) {
+                paths.push((format!("agent.{name}.{field}"), Some(value)));
+            }
+        }
+    }
+    paths
+}
+
 /// Names of the managed keys `config` sets: top-level names, `mcp.<server>`,
 /// `agent.<plan|explore>.permission` and `agent.<role>.model`. `$schema` is left out: it changes
 /// nothing OpenCode runs. Only names, never values.

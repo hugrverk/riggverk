@@ -356,6 +356,7 @@ fn restore_previous_managed_state(
     manifest: &ArtifactTransactionManifest,
     backup_dir: &Path,
     workspace_root: &Path,
+    home: &Path,
 ) -> Result<(), String> {
     let state_path = crate::managed_state::managed_state_path(workspace_root);
     if manifest.previous_managed_state_present {
@@ -386,14 +387,40 @@ fn restore_previous_managed_state(
             })
             .collect();
         // Without a readable current state (or a parsable record in the snapshot) there is no
-        // ownership to keep from it: the snapshot goes back as it always did, and the next apply
-        // still ends the ownership of every leaf that no longer holds the app's value.
+        // ownership to keep from it: the snapshot goes back as it is. The next apply still ends
+        // the ownership of every leaf that no longer holds the app's value, except for the
+        // OpenCode records below, which the file pass decides at once.
         let raw = crate::managed_state::keep_ended_ownership(
             &raw,
             crate::managed_state::read_managed_state(workspace_root).as_ref(),
             &put_back,
         )
         .unwrap_or(raw);
+        // An OpenCode file whose write this rollback may have left in place, or half restored,
+        // is not known to match the snapshot's record, and what the current record does not
+        // know per path no rollback can give back: such a record knows nothing per path. Then
+        // the records of the OpenCode files own only what those files, as this rollback left
+        // them, hold with the owned digest.
+        let current = crate::managed_state::read_managed_state(workspace_root);
+        let mut stripped = crate::managed_state::unknown_to_current(current.as_ref());
+        stripped.extend(
+            manifest
+                .operations
+                .iter()
+                .filter(|op| {
+                    crate::managed_state::strips_after_rollback(
+                        &op.artifact,
+                        op.kind,
+                        op.apply_status,
+                        op.rollback_status,
+                    )
+                })
+                .map(|op| crate::managed_state::artifact_identity(&op.artifact)),
+        );
+        let raw = crate::managed_state::strip_opencode_values(&raw, &stripped).unwrap_or(raw);
+        let raw =
+            crate::managed_state::end_opencode_ownership_the_files_lack(&raw, workspace_root, home)
+                .unwrap_or(raw);
         let digest = crate::stable_digest::bytes(&raw);
         crate::managed_state::restore_managed_state_raw_atomic(workspace_root, &raw)?;
         let restored =
@@ -421,11 +448,12 @@ fn restore_auxiliary_records(
     manifest: &ArtifactTransactionManifest,
     backup_dir: &Path,
     workspace_root: &Path,
+    home: &Path,
 ) -> Result<(), String> {
     if newer_completed_transaction(backup_dir, &manifest.workspace_key)?.is_some() {
         return Ok(());
     }
-    restore_previous_managed_state(manifest, backup_dir, workspace_root)?;
+    restore_previous_managed_state(manifest, backup_dir, workspace_root, home)?;
     crate::skill_sources::restore_record(workspace_root, backup_dir)
 }
 
@@ -592,6 +620,19 @@ fn run_persisted_rollback(
                     ));
                 }
             }
+            if matches!(
+                op.artifact,
+                crate::artifact_registry::ArtifactId::OpenCodeConfig
+                    | crate::artifact_registry::ArtifactId::OpenCodeTui
+            ) {
+                op.settings_put_back = Some(crate::managed_state::opencode_put_back_by_undo(
+                    &op.artifact,
+                    op.backup_rel.as_deref(),
+                    backup_dir,
+                    workspace_root,
+                    home,
+                ));
+            }
         }
         if let Err(e) = persist_setup_manifest(
             manifest_path,
@@ -658,7 +699,7 @@ fn run_persisted_rollback(
     }
     progress.report(ApplyPhase::Apply, total, Some(total), || None);
 
-    if let Err(error) = restore_auxiliary_records(manifest, backup_dir, workspace_root) {
+    if let Err(error) = restore_auxiliary_records(manifest, backup_dir, workspace_root, home) {
         errors.push(error);
         manifest.transaction_status = setup_transaction::TransactionStatus::RollbackFailed;
         let _ = persist_setup_manifest(
@@ -1922,6 +1963,10 @@ fn run_planned_artifacts(
         &roots.sources,
         &roots.runtime_root,
         &roots.home,
+        Some(crate::managed_state::Transaction {
+            id: &transaction_id,
+            backup_dir: &backup_dir,
+        }),
         &manifest.operations,
         selected,
     ) {
@@ -2330,7 +2375,9 @@ pub fn rollback_transaction(
             let mut manifest_mut = manifest;
             // Every artifact is back, but the records may not be: the pass that ended
             // rollback-failed may have failed only on them, so they are restored again first.
-            if let Err(error) = restore_auxiliary_records(&manifest_mut, &backup_dir, &ws_root) {
+            if let Err(error) =
+                restore_auxiliary_records(&manifest_mut, &backup_dir, &ws_root, &home)
+            {
                 let mut failed = vec![error];
                 if let Err(persist_err) = persist_setup_manifest(
                     &manifest_path,

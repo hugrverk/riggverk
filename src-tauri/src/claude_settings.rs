@@ -439,7 +439,9 @@ fn override_digest() -> String {
     value_digest(&Value::String(OVERRIDE_VALUE.to_string()))
 }
 
-fn value_digest(value: &Value) -> String {
+/// The digest an ownership record keeps of a value. Keys count in the order they are written, so
+/// a reordered object (a `permission` block) is another value.
+pub(crate) fn value_digest(value: &Value) -> String {
     crate::stable_digest::bytes(serde_json::to_string(value).unwrap_or_default().as_bytes())
 }
 

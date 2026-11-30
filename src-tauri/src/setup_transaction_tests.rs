@@ -964,6 +964,8 @@ fn refreshed_record_turns_the_next_source_change_into_update_not_conflict() {
             hash: crate::stable_digest::bytes(b"older shipped version"),
             surface: None,
             role_models: Default::default(),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
             owned_values: None,
         }],
     };
@@ -976,6 +978,7 @@ fn refreshed_record_turns_the_next_source_change_into_update_not_conflict() {
         &bundled,
         &ws,
         &home,
+        None,
         &[],
         &[],
     )
@@ -1112,6 +1115,8 @@ fn managed_opencode_rollback_restores_role_models_and_matches_the_backup() {
                     .iter()
                     .map(|(role, model)| (role.to_string(), model.to_string()))
                     .collect(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: None,
             }],
         };
@@ -1544,6 +1549,8 @@ fn a_stale_artifact_at_a_wanted_destination_is_planned_once_as_the_wanted_one() 
                 hash: crate::stable_digest::bytes(&source),
                 surface: None,
                 role_models: Default::default(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: None,
             })
             .collect(),

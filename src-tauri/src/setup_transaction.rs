@@ -164,10 +164,10 @@ pub struct ArtifactManifestOperation {
     /// overrides as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_leaves: Option<crate::claude_settings::Leaves>,
-    /// Claude's `settings.json` and the MCP files with a Playwright entry only: what the undo of
-    /// this write puts back, decided before it writes and saved with its progress, so the restored
-    /// ownership record owns again only that (see `managed_state::keep_ended_ownership`). Absent
-    /// until an undo starts.
+    /// Claude's `settings.json`, the MCP files with a Playwright entry, `opencode.json` and
+    /// `tui.json` only: what the undo of this write puts back, decided before it writes and saved
+    /// with its progress, so the restored ownership record owns again only that (see
+    /// `managed_state::keep_ended_ownership`). Absent until an undo starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_put_back: Option<Vec<String>>,
 }

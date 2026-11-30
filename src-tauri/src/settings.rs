@@ -1659,6 +1659,8 @@ mod tests {
                 hash: crate::stable_digest::bytes(identity.as_bytes()),
                 surface: surface.map(str::to_string),
                 role_models: Default::default(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: None,
             }],
         };

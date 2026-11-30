@@ -217,6 +217,8 @@ mod tests {
                     hash: stable_digest::bytes(&bytes),
                     surface: None,
                     role_models: Default::default(),
+                    replaced: Default::default(),
+                    origin_unknown: Default::default(),
                     owned_values: None,
                 });
             }
@@ -242,6 +244,8 @@ mod tests {
                         hash: stable_digest::bytes(&bytes),
                         surface: None,
                         role_models: Default::default(),
+                        replaced: Default::default(),
+                        origin_unknown: Default::default(),
                         owned_values: None,
                     });
                 }
@@ -1159,6 +1163,8 @@ mod tests {
             hash: stable_digest::bytes(older),
             surface: None,
             role_models: Default::default(),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
             owned_values: None,
         }]);
 
@@ -1353,6 +1359,8 @@ mod tests {
                 hash: stable_digest::bytes(bytes),
                 surface: None,
                 role_models: Default::default(),
+                replaced: Default::default(),
+                origin_unknown: Default::default(),
                 owned_values: None,
             });
         };

@@ -1247,6 +1247,8 @@ mod tests {
             hash: crate::stable_digest::bytes(recorded.as_bytes()),
             surface: None,
             role_models: Default::default(),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
             owned_values: None,
         };
         // A shipped older version.
