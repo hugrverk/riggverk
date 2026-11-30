@@ -347,7 +347,8 @@ pub struct Leaves {
     /// ones removed.
     pub added: Vec<String>,
     pub removed: Vec<String>,
-    /// The write creates the `skillOverrides` object, or takes away the one the app created.
+    /// The write creates the `skillOverrides` object, or takes away the one the app created. For
+    /// the Playwright entry of an MCP file, which reuses these leaves, its servers key.
     pub created_object: bool,
     pub dropped_object: bool,
     /// The same for the `attribution` object.

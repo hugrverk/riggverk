@@ -40,12 +40,14 @@ pub struct ManagedArtifactRecord {
     /// from older versions have none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub role_models: BTreeMap<String, String>,
-    /// Claude's `settings.json` only: the leaves the app wrote, by JSON path
-    /// (`attribution.commit`, `skillOverrides.retro`), each with the digest of the value written,
-    /// never the value. A leaf is the app's only while its value still has that digest;
-    /// `attribution` and `skillOverrides` themselves are listed when the app created the object.
-    /// A record without an attribution entry (`None` included: a record of an older version)
-    /// owns the attribution leaves while its `hash` says so (see [`claude_settings_owned`]).
+    /// Claude's `settings.json` and the MCP files with a Playwright entry only: the leaves the app
+    /// wrote, by JSON path (`attribution.commit`, `skillOverrides.retro`, `mcpServers.playwright`),
+    /// each with the digest of the value written, never the value. A leaf is the app's only while
+    /// its value still has that digest; `attribution`, `skillOverrides` and the servers key
+    /// themselves are listed when the app created the object. A `settings.json` record without an
+    /// attribution entry (`None` included: a record of an older version) owns the attribution
+    /// leaves while its `hash` says so (see [`claude_settings_owned`]); an MCP record without the
+    /// field owns the entry while the installed one has its `hash` (see [`mcp_entry_owned`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owned_values: Option<BTreeMap<String, String>>,
 }
@@ -344,6 +346,14 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
     record_claude_settings_values(&mut records, previous, operations, selected);
     end_claude_settings_ownership_of_changed_leaves(&mut records, runtime_root, home);
     sync_claude_settings_hash(&mut records);
+    record_mcp_entry_values(
+        &mut records,
+        previous,
+        operations,
+        selected,
+        runtime_root,
+        home,
+    );
     refresh_records_matching_source(&mut records, bundled_root, runtime_root, home);
     record_opencode_role_models(&mut records, bundled_root, runtime_root, home);
     let mut artifacts: Vec<_> = records.into_values().collect();
@@ -378,7 +388,11 @@ fn refresh_records_matching_source<R: SourceRoot + ?Sized>(
         };
         // Attribution values equal to the app's are the user's own unless the app wrote them:
         // only an apply that writes them makes them the app's (see `record_claude_settings_values`).
-        if artifact == ArtifactId::ClaudeSettings {
+        // The same holds for the Playwright entry of an MCP file: its `hash` follows the record's
+        // ownership (see `record_mcp_entry_values`).
+        if artifact == ArtifactId::ClaudeSettings
+            || crate::setup_transaction::mcp_entry_paths(&artifact).is_some()
+        {
             continue;
         }
         let Ok(installed) =
@@ -495,47 +509,209 @@ fn sync_claude_settings_hash(records: &mut HashMap<String, ManagedArtifactRecord
     };
 }
 
-/// The previous state `raw` an undo puts back, without the ownership of `settings.json` leaves
-/// that the state it replaces (`current`) no longer has: a leaf the user changed after the app
-/// wrote it stays theirs through the undo of a later apply, even one that wrote nothing there.
-/// What the undo wrote back (`put_back`: leaves and objects the undone write had removed, absent
-/// when the undo ran) keeps the ownership `raw` gives it. `None` when nothing changes (and for a
-/// state that cannot be read): the bytes go back as they are. A retried undo reads the same
-/// snapshot and finds its own result as `current`, so it writes the same bytes.
-pub fn keep_ended_claude_settings_ownership(
+/// The digest an owned servers key is recorded with: that of an empty object, as for the objects
+/// of `settings.json`.
+fn created_object_digest() -> String {
+    crate::stable_digest::bytes(b"{}")
+}
+
+/// What the record of an MCP file with a Playwright entry owns: its `owned_values`, and for a record
+/// without them (one of an older version) the entry while `installed` (the digest of the entry the
+/// file holds now) is the record's `hash`. Such a record never owns the servers key.
+pub fn mcp_entry_owned(
+    record: &ManagedArtifactRecord,
+    installed: Option<&str>,
+) -> crate::claude_settings::Owned {
+    if let Some(owned) = &record.owned_values {
+        return owned.clone();
+    }
+    crate::managed_bootstrap::artifact_from_identity(&record.identity)
+        .ok()
+        .and_then(|artifact| crate::setup_transaction::mcp_entry_paths(&artifact))
+        .filter(|_| {
+            record.hash != setup_fingerprint::ABSENT_DIGEST
+                && installed == Some(record.hash.as_str())
+        })
+        .map(|(_, entry)| [(entry, record.hash.clone())].into())
+        .unwrap_or_default()
+}
+
+/// The records of the MCP files with a Playwright entry after any apply. Every one this version
+/// writes carries `owned_values`, so the rule for older records applies to one record at most
+/// once: an older record's ownership is carried forward (judged on the file as it is, while no
+/// operation touched it), a write adds the entry with the digest it wrote and the servers key when
+/// it created it, a removal takes away what it removed, and a record that only proves the entry
+/// was already there (`NoChange`) owns nothing: a user's own entry is never adopted. An owned
+/// entry the user changed is theirs from then on, whatever they write later. The `hash` follows:
+/// the owned entry's digest, [`setup_fingerprint::ABSENT_DIGEST`] while nothing is owned, so a
+/// version that knows no `owned_values` treats a differing entry as the user's too. A file that
+/// cannot be read keeps the record as it is.
+fn record_mcp_entry_values(
+    records: &mut HashMap<String, ManagedArtifactRecord>,
+    previous: Option<&ManagedState>,
+    operations: &[crate::setup_transaction::ArtifactManifestOperation],
+    selected: &[crate::setup_transaction::PlannedArtifact],
+    runtime_root: &Path,
+    home: &Path,
+) {
+    use crate::setup_lifecycle::OperationKind;
+    for (identity, record) in records.iter_mut() {
+        let Ok(artifact) = crate::managed_bootstrap::artifact_from_identity(identity) else {
+            continue;
+        };
+        let Some((root, entry)) = crate::setup_transaction::mcp_entry_paths(&artifact) else {
+            continue;
+        };
+        let before = previous
+            .into_iter()
+            .flat_map(|state| state.artifacts.iter())
+            .find(|record| record.identity == *identity);
+        let operation = operations.iter().find(|operation| {
+            operation.artifact == artifact
+                && matches!(
+                    operation.kind,
+                    OperationKind::Create | OperationKind::Update
+                )
+        });
+        // A file is opened only when there is something to decide from it.
+        let presence = (operation.is_some()
+            || before.is_some_and(|before| {
+                before
+                    .owned_values
+                    .as_ref()
+                    .is_none_or(|owned| !owned.is_empty())
+            }))
+        .then(|| crate::setup_transaction::mcp_entry_presence(&artifact, runtime_root, home))
+        .flatten();
+        let planned = selected.iter().find(|planned| planned.artifact == artifact);
+        let leaves = planned
+            .and_then(|planned| planned.settings.clone())
+            .unwrap_or_default();
+        let removal = planned.is_some_and(|planned| planned.rules_rewrite.is_some());
+        let mut owned = match (before, operation) {
+            (Some(before), _) if before.owned_values.is_some() => {
+                before.owned_values.clone().unwrap_or_default()
+            }
+            // A removal is planned only for an entry the record owned.
+            (Some(before), Some(_)) if removal => mcp_entry_owned(before, Some(&before.hash)),
+            (Some(before), None) => match &presence {
+                Some((_, digest)) => mcp_entry_owned(before, Some(digest)),
+                None => continue,
+            },
+            _ => Default::default(),
+        };
+        match operation {
+            Some(_) if removal => {
+                for path in &leaves.removed {
+                    owned.remove(path);
+                }
+                if leaves.dropped_object {
+                    owned.remove(&root);
+                }
+            }
+            Some(operation) => {
+                if let Some(digest) = &operation.post_apply_digest {
+                    owned.insert(entry.clone(), digest.clone());
+                }
+                if leaves.created_object {
+                    owned.insert(root.clone(), created_object_digest());
+                }
+            }
+            None => {}
+        }
+        if let Some((servers, digest)) = &presence {
+            // A servers table the user gave a header line of its own is theirs from then on.
+            let users_servers = owned.contains_key(&root)
+                && crate::setup_transaction::mcp_servers_have_header(&artifact, runtime_root, home);
+            owned.retain(|path, owned_digest| {
+                if *path == entry {
+                    digest == owned_digest
+                } else {
+                    *servers && !users_servers
+                }
+            });
+        }
+        record.hash = owned
+            .get(&entry)
+            .cloned()
+            .unwrap_or_else(|| setup_fingerprint::ABSENT_DIGEST.to_string());
+        record.owned_values = Some(owned);
+    }
+}
+
+/// What a record of `settings.json` or of an MCP file with a Playwright entry owns as far as the
+/// record alone tells: an MCP record without `owned_values` (an older version's) may own its entry
+/// by its `hash`. `None` for every other record.
+fn owned_by_record(record: &ManagedArtifactRecord) -> Option<crate::claude_settings::Owned> {
+    let artifact = crate::managed_bootstrap::artifact_from_identity(&record.identity).ok()?;
+    if artifact == ArtifactId::ClaudeSettings {
+        return Some(claude_settings_owned(record));
+    }
+    crate::setup_transaction::mcp_entry_paths(&artifact)?;
+    Some(mcp_entry_owned(record, Some(&record.hash)))
+}
+
+/// The previous state `raw` an undo puts back, without the ownership of `settings.json` leaves and
+/// of Playwright entries that the state it replaces (`current`) no longer has: a leaf the user
+/// changed after the app wrote it stays theirs through the undo of a later apply, even one that
+/// wrote nothing there. What the undo wrote back (`put_back`, by record identity: leaves and
+/// objects the undone write had removed, absent when the undo ran) keeps the ownership `raw` gives
+/// it. A record whose ownership changes is given it explicitly, so the rule for older records can
+/// never bring it back. `None` when nothing changes (and for a state that cannot be read): the
+/// bytes go back as they are. A retried undo reads the same snapshot and finds its own result as
+/// `current`, so it writes the same bytes.
+pub fn keep_ended_ownership(
     raw: &[u8],
     current: Option<&ManagedState>,
-    put_back: &[String],
+    put_back: &BTreeMap<String, Vec<String>>,
 ) -> Option<Vec<u8>> {
-    let identity = artifact_identity(&ArtifactId::ClaudeSettings);
-    let now = current?
-        .artifacts
-        .iter()
-        .find(|record| record.identity == identity)
-        .map(claude_settings_owned)
-        .unwrap_or_default();
+    let current = current?;
     let mut state: serde_json::Value = serde_json::from_slice(raw).ok()?;
-    let entry = state
-        .get_mut("artifacts")?
-        .as_array_mut()?
-        .iter_mut()
-        .find(|record| record.get("identity").and_then(|id| id.as_str()) == Some(&identity))?;
-    let before = claude_settings_owned(&serde_json::from_value(entry.clone()).ok()?);
-    let kept: crate::claude_settings::Owned = before
-        .iter()
-        .filter(|(path, _)| now.contains_key(*path) || put_back.contains(path))
-        .map(|(path, digest)| (path.clone(), digest.clone()))
-        .collect();
-    if kept == before {
+    let mut changed = false;
+    for entry in state.get_mut("artifacts")?.as_array_mut()? {
+        let Ok(record) = serde_json::from_value::<ManagedArtifactRecord>(entry.clone()) else {
+            continue;
+        };
+        let Some(before) = owned_by_record(&record) else {
+            continue;
+        };
+        let now = current
+            .artifacts
+            .iter()
+            .find(|now| now.identity == record.identity)
+            .and_then(owned_by_record)
+            .unwrap_or_default();
+        let put_back = put_back
+            .get(&record.identity)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let kept: crate::claude_settings::Owned = before
+            .iter()
+            .filter(|(path, _)| now.contains_key(*path) || put_back.contains(path))
+            .map(|(path, digest)| (path.clone(), digest.clone()))
+            .collect();
+        if kept == before {
+            continue;
+        }
+        let hash = if record.identity == artifact_identity(&ArtifactId::ClaudeSettings) {
+            match setup_fingerprint::claude_settings_attribution_digest() {
+                Ok(digest) if crate::claude_settings::owns_attribution(&kept) => digest,
+                _ => setup_fingerprint::ABSENT_DIGEST.to_string(),
+            }
+        } else {
+            kept.iter()
+                .find(|(path, _)| path.contains('.'))
+                .map(|(_, digest)| digest.clone())
+                .unwrap_or_else(|| setup_fingerprint::ABSENT_DIGEST.to_string())
+        };
+        let object = entry.as_object_mut()?;
+        object.insert("owned_values".into(), serde_json::to_value(&kept).ok()?);
+        object.insert("hash".into(), serde_json::Value::String(hash));
+        changed = true;
+    }
+    if !changed {
         return None;
     }
-    let hash = match setup_fingerprint::claude_settings_attribution_digest() {
-        Ok(digest) if crate::claude_settings::owns_attribution(&kept) => digest,
-        _ => setup_fingerprint::ABSENT_DIGEST.to_string(),
-    };
-    let record = entry.as_object_mut()?;
-    record.insert("owned_values".into(), serde_json::to_value(&kept).ok()?);
-    record.insert("hash".into(), serde_json::Value::String(hash));
     serde_json::to_vec_pretty(&state).ok()
 }
 
@@ -847,9 +1023,13 @@ mod tests {
         .unwrap();
         // The replaced state ended retro; the undo put orchestrate back.
         let current = state(&["skillOverrides.grill-me"]);
-        let put_back = vec!["skillOverrides.orchestrate".to_string()];
-        let adjusted = keep_ended_claude_settings_ownership(&previous, Some(&current), &put_back)
-            .expect("adjusted");
+        let put_back: BTreeMap<String, Vec<String>> = [(
+            artifact_identity(&ArtifactId::ClaudeSettings),
+            vec!["skillOverrides.orchestrate".to_string()],
+        )]
+        .into();
+        let adjusted =
+            keep_ended_ownership(&previous, Some(&current), &put_back).expect("adjusted");
         let restored: ManagedState = serde_json::from_slice(&adjusted).unwrap();
         let owned: Vec<&String> = restored.artifacts[0]
             .owned_values
@@ -864,15 +1044,15 @@ mod tests {
         // A retry reads the snapshot from the backup again and finds the adjusted state in place:
         // it writes the same bytes.
         assert_eq!(
-            keep_ended_claude_settings_ownership(&previous, Some(&restored), &put_back),
+            keep_ended_ownership(&previous, Some(&restored), &put_back),
             Some(adjusted.clone())
         );
         // Nothing ended: the snapshot goes back as it is.
         assert_eq!(
-            keep_ended_claude_settings_ownership(
+            keep_ended_ownership(
                 &previous,
                 Some(&serde_json::from_slice(&previous).unwrap()),
-                &[]
+                &BTreeMap::new()
             ),
             None
         );

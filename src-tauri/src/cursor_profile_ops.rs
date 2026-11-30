@@ -320,6 +320,54 @@ fn read_mcp_target(target_path: &Path) -> Result<serde_json::Value, String> {
     serde_json::from_str(&content).map_err(|_| "MCP target invalid JSON".to_string())
 }
 
+/// Whether `~/.cursor/mcp.json` has `mcpServers` and whether that holds a `playwright` entry, read
+/// as the merge reads the file; `Ok(None)` when there is no file. A file the merge would refuse is
+/// an error, without its text.
+pub(crate) fn read_playwright_presence(target_path: &Path) -> Result<Option<(bool, bool)>, String> {
+    if !target_path.is_file() {
+        return Ok(None);
+    }
+    let data = read_mcp_target(target_path)?;
+    let object = data
+        .as_object()
+        .ok_or_else(|| "MCP data must be an object".to_string())?;
+    match object.get("mcpServers") {
+        None => Ok(Some((false, false))),
+        Some(serde_json::Value::Object(servers)) => {
+            Ok(Some((true, servers.contains_key("playwright"))))
+        }
+        Some(_) => Err("mcpServers must be an object".into()),
+    }
+}
+
+/// `~/.cursor/mcp.json` without the `playwright` entry, written as the merge writes it, and whether
+/// `mcpServers` went with it: only with `drop_servers` (the app created it) and nothing left in it.
+/// Every other key keeps its value and its place.
+pub(crate) fn render_without_playwright(
+    target_path: &Path,
+    drop_servers: bool,
+) -> Result<(String, bool), String> {
+    let mut data = read_mcp_target(target_path)?;
+    let object = data
+        .as_object_mut()
+        .ok_or_else(|| "MCP data must be an object".to_string())?;
+    let mut dropped = false;
+    match object.get_mut("mcpServers") {
+        None => {}
+        Some(serde_json::Value::Object(servers)) => {
+            servers.shift_remove("playwright");
+            if drop_servers && servers.is_empty() {
+                object.shift_remove("mcpServers");
+                dropped = true;
+            }
+        }
+        Some(_) => return Err("mcpServers must be an object".into()),
+    }
+    serde_json::to_string_pretty(&data)
+        .map(|s| (s + "\n", dropped))
+        .map_err(|e| format!("serialize MCP: {e}"))
+}
+
 fn prepare_mcp_merge(
     template_path: &Path,
     target_path: &Path,

@@ -373,21 +373,22 @@ fn restore_previous_managed_state(
         if manifest.previous_managed_state_digest.as_deref() != Some(digest.as_str()) {
             return Err("managed-state backup digest mismatch".to_string());
         }
-        // Ownership of a settings.json leaf that ended since stays ended, and the leaves the undone
-        // write removed are owned again only where this undo put them back.
-        let put_back = manifest
+        // Ownership of a settings.json leaf or a Playwright entry that ended since stays ended,
+        // and what the undone write removed is owned again only where this undo put it back.
+        let put_back: std::collections::BTreeMap<String, Vec<String>> = manifest
             .operations
             .iter()
-            .find(|op| {
-                op.artifact == crate::artifact_registry::ArtifactId::ClaudeSettings
-                    && op.rollback_status == setup_transaction::RollbackStatus::Restored
+            .filter(|op| op.rollback_status == setup_transaction::RollbackStatus::Restored)
+            .filter_map(|op| {
+                op.settings_put_back
+                    .clone()
+                    .map(|paths| (crate::managed_state::artifact_identity(&op.artifact), paths))
             })
-            .and_then(|op| op.settings_put_back.clone())
-            .unwrap_or_default();
+            .collect();
         // Without a readable current state (or a parsable record in the snapshot) there is no
         // ownership to keep from it: the snapshot goes back as it always did, and the next apply
         // still ends the ownership of every leaf that no longer holds the app's value.
-        let raw = crate::managed_state::keep_ended_claude_settings_ownership(
+        let raw = crate::managed_state::keep_ended_ownership(
             &raw,
             crate::managed_state::read_managed_state(workspace_root).as_ref(),
             &put_back,
@@ -582,6 +583,13 @@ fn run_persisted_rollback(
                 if op.artifact == crate::artifact_registry::ArtifactId::ClaudeSettings {
                     op.settings_put_back =
                         Some(crate::claude_settings::put_back_by_undo(&dest, leaves));
+                } else if setup_transaction::mcp_entry_paths(&op.artifact).is_some() {
+                    op.settings_put_back = Some(setup_transaction::mcp_put_back_by_undo(
+                        &op.artifact,
+                        workspace_root,
+                        home,
+                        leaves,
+                    ));
                 }
             }
         }
@@ -963,6 +971,25 @@ fn apply_claude_settings(
     .map_err(|e| format!("write settings.json {}: {e}", dest.display()))
 }
 
+/// Write the planned content of an MCP file without the app's Playwright entry: every other key
+/// with its value and its place. It is written only over the file it was planned from.
+fn apply_mcp_entry_removal(
+    dest: &Path,
+    root: &Path,
+    rewrite: &setup_transaction::RulesRewrite,
+) -> Result<(), String> {
+    let installed = if dest.exists() {
+        crate::stable_digest::file(dest)?
+    } else {
+        crate::setup_fingerprint::ABSENT_DIGEST.to_string()
+    };
+    if installed != rewrite.expected_installed_digest {
+        return Err("the MCP file changed since preview; preview again".to_string());
+    }
+    crate::safe_filesystem::write_regular_file_atomic(dest, rewrite.content.as_bytes(), root)
+        .map_err(|e| format!("write MCP file {}: {e}", dest.display()))
+}
+
 /// A skill or agent file is replaced or removed only while it still holds what the backup holds
 /// (or is still absent when nothing was backed up). Otherwise someone edited it after the backup,
 /// and the write would lose that edit, since an undo restores the older backup. Other artifacts
@@ -1017,6 +1044,13 @@ fn apply_single_artifact(
         sources,
     )?;
     let root = artifact.allowlist_root(home, workspace_root)?;
+
+    // The removal of a Playwright entry carries the file without it.
+    if setup_transaction::mcp_entry_paths(artifact).is_some() {
+        if let Some(rewrite) = rules_rewrite.filter(|_| overwrite.is_none()) {
+            return apply_mcp_entry_removal(&dest, &root, rewrite);
+        }
+    }
 
     // A replacement the user asked for writes over their own file: only a skill or agent file, and
     // only while it is still the file they reviewed. Checked before any branch below can write.
@@ -1782,7 +1816,7 @@ fn run_planned_artifacts(
                         Err("removed artifact is still present".to_string())
                     }
                 })
-        } else if p.artifact == crate::artifact_registry::ArtifactId::ClaudeSettings {
+        } else if setup_transaction::writes_planned_content(p) {
             setup_transaction::validate_written_content(p, &ws_root, &home)
         } else {
             setup_transaction::validate_artifact_after_apply_with(
@@ -2713,23 +2747,34 @@ fn gate_requested_surfaces(
 
 /// The surfaces of `requested` the target gate drops that the next Update still has to clean up:
 /// every target of the surface is off, its harness is on, and the app's values are still in the
-/// file (see `setup_transaction::claude_settings_retiring`).
+/// file (see `setup_transaction::claude_settings_retiring` and
+/// `setup_transaction::mcp_entry_retiring`). Of Cursor's two surfaces only the MCP file retires:
+/// its agent files stay as they are.
 fn retiring_surfaces(
     requested: &[SetupSurfaceId],
     settings: &crate::settings::AppSettings,
     ws_root: &Path,
     home: &Path,
 ) -> Vec<SetupSurfaceId> {
-    let surface = SetupSurfaceId::ClaudeConfig;
-    if requested.contains(&surface)
-        && !crate::settings::surface_enabled(settings, surface)
-        && crate::settings::harness_enabled(settings, crate::agent_targets::HarnessId::Claude)
-        && setup_transaction::claude_settings_retiring(ws_root, home)
-    {
-        vec![surface]
-    } else {
-        Vec::new()
-    }
+    requested
+        .iter()
+        .copied()
+        .filter(|surface| {
+            !crate::settings::surface_enabled(settings, *surface)
+                && surface
+                    .harness()
+                    .is_some_and(|harness| crate::settings::harness_enabled(settings, harness))
+        })
+        .filter(|surface| {
+            if *surface == SetupSurfaceId::ClaudeConfig {
+                setup_transaction::claude_settings_retiring(ws_root, home)
+            } else {
+                setup_transaction::mcp_entry_artifact(*surface).is_some_and(|artifact| {
+                    setup_transaction::mcp_entry_retiring(&artifact, ws_root, home)
+                })
+            }
+        })
+        .collect()
 }
 
 /// [`gate_requested_surfaces`] plus the surfaces it drops that are retiring; an empty request is
@@ -2780,7 +2825,7 @@ fn plan_surfaces(
     attach_skill_details(&mut plan, ws_root, home, sources.as_ref().ok());
     attach_workspace_details(&mut plan, ws_root, home);
     attach_rules_details(&mut plan, home);
-    attach_mcp_details(&mut plan, home);
+    attach_mcp_details(&mut plan, ws_root, home);
     attach_claude_settings_details(&mut plan, ws_root, home);
     attach_opencode_details(&mut plan, ws_root, home, sources.as_ref().ok());
     attach_file_count_details(&mut plan, ws_root, home, sources.as_ref().ok());
@@ -2832,35 +2877,53 @@ fn surface_states(
         .collect()
 }
 
-/// The review of an MCP entry names the file it goes into: a new file, or the entry in a file the
-/// user keeps their other servers in.
-fn attach_mcp_details(plan: &mut SetupPlan, home: &Path) {
+/// The review of a Playwright entry names what changes in the MCP file: one line for the entry
+/// added, replaced or removed, with the file's name and the entry's path, after a line for a new
+/// file. Never the entry's value.
+fn attach_mcp_details(plan: &mut SetupPlan, workspace_root: &Path, home: &Path) {
     for op in plan
         .operations
         .iter_mut()
         .filter(|op| matches!(op.kind, OperationKind::Create | OperationKind::Update))
     {
-        let Some(harness) = op
-            .surface
-            .harness()
-            .and_then(crate::light_harness::descriptor)
-            .filter(|harness| harness.mcp.surface == op.surface)
-        else {
+        let Some(artifact) = setup_transaction::mcp_entry_artifact(op.surface) else {
             continue;
         };
-        let mcp = &harness.mcp;
-        let path = mcp.display_path(home);
-        op.details.push(if op.kind == OperationKind::Create {
-            format!(
-                "+ {path} (new file, owner-only; adds the {} entry)",
-                mcp.entry_key
-            )
+        let (Some((_, entry)), Ok(dest)) = (
+            setup_transaction::mcp_entry_paths(&artifact),
+            artifact.resolve_dest(home, workspace_root),
+        ) else {
+            continue;
+        };
+        let leaves =
+            setup_transaction::plan_artifacts_for_surfaces(&[op.surface], workspace_root, home)
+                .ok()
+                .and_then(|planned| planned.into_iter().find_map(|p| p.settings))
+                .unwrap_or_default();
+        let name = dest
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut lines = Vec::new();
+        if op.kind == OperationKind::Create {
+            let path = match &artifact {
+                crate::artifact_registry::ArtifactId::HarnessMcp(harness) => harness
+                    .mcp()
+                    .map(|mcp| mcp.display_path(home))
+                    .unwrap_or_default(),
+                _ => "~/.cursor/mcp.json".to_string(),
+            };
+            lines.push(format!("+ {path} (new file, owner-only)"));
+        }
+        let note = if !leaves.removed.is_empty() {
+            "removed"
+        } else if !leaves.added.is_empty() {
+            "added"
         } else {
-            format!(
-                "~ {path} (adds or updates the {} entry; your other servers stay)",
-                mcp.entry_key
-            )
-        });
+            "updated"
+        };
+        lines.push(format!("~ {name} {entry} ({note})"));
+        op.details = lines;
     }
 }
 

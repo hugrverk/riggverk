@@ -292,6 +292,7 @@ fn surface_status(
         .find_map(|p| {
             p.mcp
                 .and_then(|state| mcp_detail(state, p.kind, &p.artifact))
+                .or_else(|| mcp_removal_detail(p))
         })
         .unwrap_or(detail);
     let detail = own
@@ -406,6 +407,20 @@ fn mcp_detail(
         (_, OperationKind::Conflict) => setup_transaction::mcp_conflict_reason(state, artifact),
         _ => None,
     }
+}
+
+/// Status line of an MCP file whose Playwright entry the next update takes out (its target is
+/// off); `None` for every other plan.
+fn mcp_removal_detail(planned: &setup_transaction::PlannedArtifact) -> Option<String> {
+    (planned.kind == OperationKind::Update
+        && planned.rules_rewrite.is_some()
+        && setup_transaction::mcp_entry_paths(&planned.artifact).is_some())
+    .then(|| {
+        format!(
+            "off · Riggverk's {} entry is removed at the next update",
+            setup_transaction::mcp_entry_key(&planned.artifact)
+        )
+    })
 }
 
 /// Status line for Claude's `settings.json`; `None` for every other artifact and for states the

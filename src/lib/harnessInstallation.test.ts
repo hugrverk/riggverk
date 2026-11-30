@@ -14,6 +14,7 @@ import {
   isSurfaceEnabled,
   requestedSetupSurfaces,
   requestedSurfacesForHarness,
+  RETIRING_SURFACES,
   supportTier,
   surfacesNeedingApply,
   TARGET_SURFACES,
@@ -186,6 +187,22 @@ describe("target-filtered surfaces", () => {
     expect(requestedSurfacesForHarness("claude", defaults({ enabled_harness_ids: ["codex"] }))).toEqual([]);
     expect(requestedSetupSurfaces(defaults())).toContain("claude_config");
     expect(requestedSetupSurfaces(defaults({ enabled_harness_ids: ["codex"] }))).not.toContain("claude_config");
+  });
+
+  it("requests the MCP files with their targets off while the harness is on, so the Playwright entry can go", () => {
+    const cursorOff = defaults({ enabled_target_ids: DEFAULT_ENABLED_TARGET_IDS.filter(id => id !== "cursor_setup") });
+    expect(enabledSurfacesForHarness("cursor", cursorOff)).not.toContain("cursor_mcp");
+    expect(requestedSurfacesForHarness("cursor", cursorOff)).toContain("cursor_mcp");
+    // Cursor's agents stay where they are: only the entry is taken out.
+    expect(requestedSurfacesForHarness("cursor", cursorOff)).not.toContain("cursor_agents");
+    const lightOn = defaults({ enabled_harness_ids: ["kilo", "grok"] });
+    expect(requestedSurfacesForHarness("kilo", lightOn)).toContain("kilo_mcp");
+    expect(requestedSurfacesForHarness("grok", lightOn)).toContain("grok_mcp");
+    expect(requestedSurfacesForHarness("kilo", defaults())).toEqual([]);
+    for (const surface of ["cursor_mcp", "copilot_mcp", "pi_mcp", "kilo_mcp", "antigravity_mcp", "grok_mcp"] as const) {
+      expect(RETIRING_SURFACES).toContain(surface);
+    }
+    expect(RETIRING_SURFACES).not.toContain("cursor_agents");
   });
 
   it("keeps claude_config in an update once the attribution target alone is off, so its values can go", () => {

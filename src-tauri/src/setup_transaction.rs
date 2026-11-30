@@ -158,14 +158,16 @@ pub struct ArtifactManifestOperation {
     /// manifests and where the output is not known in advance (see [`expected_apply_full_digest`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_full_digest: Option<String>,
-    /// Claude's `settings.json` only: the overrides this write added and removed, so that an undo
-    /// takes out or puts back those and nothing else. Absent in older manifests and for every
-    /// other artifact; an undo then leaves the overrides as they are.
+    /// Claude's `settings.json` and the MCP files with a Playwright entry only: the leaves this write
+    /// added and removed, so that an undo takes out or puts back those and nothing else. Absent in
+    /// older manifests and for every other artifact; an undo of `settings.json` then leaves the
+    /// overrides as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_leaves: Option<crate::claude_settings::Leaves>,
-    /// Claude's `settings.json` only: what the undo of this write puts back, decided before it
-    /// writes and saved with its progress, so the restored ownership record owns again only that
-    /// (see `managed_state::keep_ended_claude_settings_ownership`). Absent until an undo starts.
+    /// Claude's `settings.json` and the MCP files with a Playwright entry only: what the undo of
+    /// this write puts back, decided before it writes and saved with its progress, so the restored
+    /// ownership record owns again only that (see `managed_state::keep_ended_ownership`). Absent
+    /// until an undo starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_put_back: Option<Vec<String>>,
 }
@@ -995,13 +997,14 @@ pub fn compute_plan_fingerprint_with(
         if let Some(op) = artifact_ops.iter().find(|o| o.artifact == *artifact) {
             parts.push(format!("operation:{:?}", op.kind));
             // The managed digest of settings.json covers the attribution values only; what a
-            // write of the overrides does is the content it was planned to write.
-            if let (Some(rewrite), Some(true)) = (
-                &op.rules_rewrite,
-                op.settings
-                    .as_ref()
-                    .map(crate::claude_settings::Leaves::touches_overrides),
-            ) {
+            // write of the overrides does is the content it was planned to write. So is what the
+            // removal of a Playwright entry does: the file without it.
+            let carries_content = op
+                .settings
+                .as_ref()
+                .is_some_and(crate::claude_settings::Leaves::touches_overrides)
+                || mcp_entry_paths(&op.artifact).is_some();
+            if let (Some(rewrite), true) = (&op.rules_rewrite, carries_content) {
                 parts.push(format!(
                     "content:{}:{}",
                     rewrite.expected_installed_digest,
@@ -2031,6 +2034,339 @@ pub(crate) fn claude_settings_conflict_reason(
     }
 }
 
+/// The servers key and the path of the Playwright entry the app writes into an MCP file
+/// (`mcpServers`, `mcpServers.playwright`): `~/.cursor/mcp.json` and the light harnesses' files.
+/// `None` for every other artifact (the Playwright config file OpenCode's entry points to is a
+/// file of the app's own, not an entry).
+pub(crate) fn mcp_entry_paths(artifact: &ArtifactId) -> Option<(String, String)> {
+    let (root, entry) = match artifact {
+        ArtifactId::CursorMcp => ("mcpServers", "playwright"),
+        ArtifactId::HarnessMcp(harness) => {
+            let mcp = harness.mcp()?;
+            (mcp.root_key.as_str(), mcp.entry_key.as_str())
+        }
+        _ => return None,
+    };
+    Some((root.to_string(), format!("{root}.{entry}")))
+}
+
+/// The artifact of an MCP surface with a Playwright entry; `None` for every other surface.
+pub(crate) fn mcp_entry_artifact(surface: SetupSurfaceId) -> Option<ArtifactId> {
+    if surface == SetupSurfaceId::CursorMcp {
+        return Some(ArtifactId::CursorMcp);
+    }
+    surface
+        .harness()
+        .and_then(crate::light_harness::LightHarnessId::new)
+        .filter(|harness| harness.mcp_surface() == surface)
+        .map(ArtifactId::HarnessMcp)
+}
+
+/// Whether the MCP file of `artifact` has its servers key, and the digest of the Playwright entry
+/// it holds ([`crate::setup_fingerprint::ABSENT_DIGEST`] for none, or no file). `None` while the
+/// file cannot be read the way its writer reads it: nothing is decided about such a file.
+pub(crate) fn mcp_entry_presence(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+) -> Option<(bool, String)> {
+    let dest = artifact.resolve_dest(home, workspace_root).ok()?;
+    let servers = match artifact {
+        // The merge reads through a link; a linked file gives no presence, so nothing is
+        // decided from the file it points to.
+        ArtifactId::CursorMcp => {
+            reject_symlink(&dest, "destination").ok()?;
+            crate::cursor_profile_ops::read_playwright_presence(&dest)
+                .ok()?
+                .is_some_and(|(servers, _)| servers)
+        }
+        ArtifactId::HarnessMcp(harness) => {
+            let spec = harness.mcp()?;
+            crate::light_mcp::read(&dest, spec)
+                .ok()?
+                .is_some_and(|document| document.has_servers(spec))
+        }
+        _ => return None,
+    };
+    let digest =
+        crate::setup_fingerprint::artifact_installed_managed_digest(artifact, workspace_root, home)
+            .ok()?;
+    Some((servers, digest))
+}
+
+/// Whether the servers table of the MCP file of `artifact` has a header line of its own: the user's
+/// then, whatever the record says (see [`crate::light_mcp::Document::servers_have_header`]).
+pub(crate) fn mcp_servers_have_header(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+) -> bool {
+    let ArtifactId::HarnessMcp(harness) = artifact else {
+        return false;
+    };
+    let (Some(spec), Ok(dest)) = (harness.mcp(), artifact.resolve_dest(home, workspace_root))
+    else {
+        return false;
+    };
+    crate::light_mcp::read(&dest, spec)
+        .ok()
+        .flatten()
+        .is_some_and(|document| document.servers_have_header(spec))
+}
+
+/// Whether the enabled targets want the Playwright entry of `artifact`, and whether its harness is
+/// on, from the settings file. `None` when the settings cannot be read: nothing is removed from a
+/// guess.
+fn mcp_entry_wanted(artifact: &ArtifactId) -> Option<(bool, bool)> {
+    let settings = crate::settings::try_load().ok()?;
+    let surface = artifact.surface();
+    let harness = surface
+        .harness()
+        .is_none_or(|harness| crate::settings::harness_enabled(&settings, harness));
+    Some((
+        crate::settings::surface_enabled(&settings, surface),
+        harness,
+    ))
+}
+
+/// What the record of the MCP file of `artifact` owns, with the file as it is now (see
+/// [`crate::managed_state::mcp_entry_owned`]), and whether it may own the entry as far as the
+/// record alone tells. The file is opened only when it may: a file the app never wrote its entry
+/// into is not read while the entry's target is off.
+fn mcp_entry_ownership(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+    records: &[crate::managed_state::ManagedArtifactRecord],
+) -> (crate::claude_settings::Owned, bool) {
+    let identity = crate::managed_state::artifact_identity(artifact);
+    let Some(record) = records.iter().find(|record| record.identity == identity) else {
+        return Default::default();
+    };
+    let may_own = match &record.owned_values {
+        Some(owned) => owns_entry(owned),
+        None => record.hash != crate::setup_fingerprint::ABSENT_DIGEST,
+    };
+    if !may_own {
+        return (record.owned_values.clone().unwrap_or_default(), false);
+    }
+    let installed = mcp_entry_presence(artifact, workspace_root, home).map(|(_, digest)| digest);
+    (
+        crate::managed_state::mcp_entry_owned(record, installed.as_deref()),
+        may_own,
+    )
+}
+
+/// Whether `owned` holds the entry itself: the servers key alone is never a reason to edit a file.
+fn owns_entry(owned: &crate::claude_settings::Owned) -> bool {
+    owned.keys().any(|path| path.contains('.'))
+}
+
+/// The plan that takes the app's Playwright entry out of the MCP file of `artifact`: an `Update`
+/// carrying the file without it, while `owned` holds the entry and the file still holds it as the
+/// app wrote it. The servers key goes too when the app created it and nothing is left in it. A file
+/// the app does not edit is never rewritten: while the record may own an entry in it (`may_own`),
+/// a light harness's file is a conflict with its reason in the review and Cursor's is unavailable,
+/// as for a write. Anything else plans no change; without `may_own` the file is not opened.
+fn mcp_removal_plan(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+    owned: &crate::claude_settings::Owned,
+    may_own: bool,
+) -> McpPlan {
+    let plan = |kind, previous_state, state, settings| McpPlan {
+        state,
+        kind,
+        previous_state,
+        settings,
+    };
+    let unavailable = || {
+        plan(
+            OperationKind::Unavailable,
+            PreviousState::Unavailable,
+            None,
+            None,
+        )
+    };
+    let (Some((root, entry)), Ok(dest)) = (
+        mcp_entry_paths(artifact),
+        artifact.resolve_dest(home, workspace_root),
+    ) else {
+        return unavailable();
+    };
+    let no_change = || {
+        let previous_state = if dest.exists() {
+            PreviousState::MergeableConfigFile
+        } else {
+            PreviousState::Absent
+        };
+        plan(OperationKind::NoChange, previous_state, None, None)
+    };
+    if !may_own {
+        return no_change();
+    }
+    let Some((_, installed)) = mcp_entry_presence(artifact, workspace_root, home) else {
+        return match artifact {
+            ArtifactId::HarnessMcp(harness) => plan(
+                OperationKind::Conflict,
+                PreviousState::Conflict,
+                harness
+                    .mcp()
+                    .and_then(|spec| crate::light_mcp::read(&dest, spec).err())
+                    .map(crate::light_mcp::EntryState::Refused),
+                None,
+            ),
+            _ => unavailable(),
+        };
+    };
+    if installed == crate::setup_fingerprint::ABSENT_DIGEST || owned.get(&entry) != Some(&installed)
+    {
+        return no_change();
+    }
+    let drop_servers = owned.contains_key(&root);
+    let rendered = match artifact {
+        ArtifactId::CursorMcp => {
+            crate::cursor_profile_ops::render_without_playwright(&dest, drop_servers)
+        }
+        ArtifactId::HarnessMcp(harness) => harness
+            .mcp()
+            .ok_or_else(|| "the light harness descriptor is unavailable".to_string())
+            .and_then(|spec| {
+                let document = crate::light_mcp::read(&dest, spec)
+                    .map_err(|refusal| refusal.message().to_string())?
+                    .ok_or_else(|| "the MCP file is missing".to_string())?;
+                crate::light_mcp::render_without_entry(spec, document, drop_servers)
+            }),
+        _ => Err("not an MCP entry".to_string()),
+    };
+    let (Ok((content, dropped)), Ok(expected_installed_digest)) =
+        (rendered, crate::stable_digest::file(&dest))
+    else {
+        return unavailable();
+    };
+    let leaves = crate::claude_settings::Leaves {
+        removed: vec![entry],
+        dropped_object: dropped,
+        ..Default::default()
+    };
+    plan(
+        OperationKind::Update,
+        PreviousState::MergeableConfigFile,
+        None,
+        Some((
+            RulesRewrite {
+                content,
+                expected_installed_digest,
+            },
+            leaves,
+        )),
+    )
+}
+
+/// The plan of the MCP file of `artifact` while the enabled targets do not want its Playwright
+/// entry: the removal of the app's entry (none while the harness is off: turning it off never
+/// removes anything). `None` for every other artifact, and while the entry is wanted or the
+/// settings cannot be read: the regular plan then decides, and nothing is removed from a guess.
+fn mcp_entry_plan_when_off(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+    records: &[crate::managed_state::ManagedArtifactRecord],
+) -> Option<McpPlan> {
+    mcp_entry_paths(artifact)?;
+    let (wanted, harness) = mcp_entry_wanted(artifact)?;
+    if wanted {
+        return None;
+    }
+    let (owned, may_own) = if harness {
+        mcp_entry_ownership(artifact, workspace_root, home, records)
+    } else {
+        Default::default()
+    };
+    Some(mcp_removal_plan(
+        artifact,
+        workspace_root,
+        home,
+        &owned,
+        may_own,
+    ))
+}
+
+/// What a write of the Playwright entry of `artifact` adds, for the review and the ownership
+/// record: the entry where the file has none, and the servers key where it has none either. A
+/// replaced entry is neither.
+fn mcp_write_leaves(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+) -> Option<crate::claude_settings::Leaves> {
+    let (_, entry) = mcp_entry_paths(artifact)?;
+    let (servers, installed) = mcp_entry_presence(artifact, workspace_root, home)?;
+    let absent = installed == crate::setup_fingerprint::ABSENT_DIGEST;
+    Some(crate::claude_settings::Leaves {
+        added: if absent { vec![entry] } else { Vec::new() },
+        created_object: !servers,
+        ..Default::default()
+    })
+}
+
+/// Whether the next Update still has to take the app's Playwright entry out of the MCP file of
+/// `artifact` while its target is off: the record owns the entry and the file still holds it as
+/// the app wrote it, or the record may own one in a file the app does not edit (a conflict, shown
+/// with its reason). Such a surface is planned although its target is off.
+pub(crate) fn mcp_entry_retiring(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+) -> bool {
+    // No historical record is ever inferred for an MCP file: the records on disk are all there is.
+    let records = crate::managed_state::read_managed_state(workspace_root)
+        .map(|state| state.artifacts)
+        .unwrap_or_default();
+    mcp_entry_plan_when_off(artifact, workspace_root, home, &records).is_some_and(|plan| {
+        plan.kind == OperationKind::Conflict
+            || plan
+                .settings
+                .is_some_and(|(_, leaves)| !leaves.removed.is_empty())
+    })
+}
+
+/// The paths an undo of the write that changed `leaves` puts back into the MCP file of `artifact`
+/// as it is now: the entry it removed while there is none, and the servers key it took away while
+/// there is none. An entry or a servers key the user wrote there since is theirs and is not among
+/// them. A file that cannot be read gives none.
+pub(crate) fn mcp_put_back_by_undo(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+    leaves: &crate::claude_settings::Leaves,
+) -> Vec<String> {
+    let (Some((root, _)), Some((servers, installed))) = (
+        mcp_entry_paths(artifact),
+        mcp_entry_presence(artifact, workspace_root, home),
+    ) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<String> = leaves
+        .removed
+        .iter()
+        .filter(|_| installed == crate::setup_fingerprint::ABSENT_DIGEST)
+        .cloned()
+        .collect();
+    if leaves.dropped_object && !servers {
+        paths.push(root);
+    }
+    paths
+}
+
+/// Whether `planned` writes the content it carries (validated as exactly that content): every write
+/// of Claude's `settings.json`, and a removal of a Playwright entry.
+pub fn writes_planned_content(planned: &PlannedArtifact) -> bool {
+    planned.artifact == ArtifactId::ClaudeSettings
+        || (mcp_entry_paths(&planned.artifact).is_some() && planned.rules_rewrite.is_some())
+}
+
 /// Why `opencode.json` is left alone, for the review, when its text is the reason: it has
 /// comments, trailing commas or a byte order mark (JSONC, which OpenCode reads but the app does
 /// not write), or it is not JSON at all. Only fixed phrases and file names. `None` for a link or
@@ -2191,7 +2527,8 @@ pub struct UninstallArtifactPlan {
     /// Merge-managed config files (user-owned by contract); never deleted.
     pub merged: Vec<ArtifactId>,
     /// Merge-managed files the uninstall edits: the values the app owns per leaf are taken out of
-    /// them (Claude's skill overrides), everything else stays.
+    /// them (Claude's attribution and skill overrides, the Playwright entries of the MCP files),
+    /// everything else stays.
     pub edits: Vec<PlannedArtifact>,
 }
 
@@ -2282,6 +2619,32 @@ pub fn plan_artifacts_for_uninstall(
                     });
                     edited = true;
                 }
+            }
+            // The Playwright entry the app wrote goes, whatever the targets say.
+            if exists && mcp_entry_paths(&artifact).is_some() {
+                let (owned, may_own) =
+                    mcp_entry_ownership(&artifact, workspace_root, home, &records);
+                let plan = mcp_removal_plan(&artifact, workspace_root, home, &owned, may_own);
+                if let (OperationKind::Update, Some((rewrite, leaves))) = (plan.kind, plan.settings)
+                {
+                    edits.push(PlannedArtifact {
+                        artifact: artifact.clone(),
+                        surface: artifact.surface(),
+                        kind: plan.kind,
+                        previous_state: plan.previous_state,
+                        rollback_action: rollback_action_for(plan.kind, plan.previous_state),
+                        rules: None,
+                        rules_rewrite: Some(rewrite),
+                        mcp: None,
+                        file: None,
+                        overwrite: None,
+                        settings: Some(leaves),
+                    });
+                } else if may_own && plan.kind != OperationKind::NoChange {
+                    // A file the app does not edit keeps what the app may have written there.
+                    merged.push(artifact);
+                }
+                continue;
             }
             // A file the uninstall takes the app's values out of is listed as edited only.
             if exists && !edited && holds_managed_entry(&artifact, home, workspace_root) {
@@ -2415,9 +2778,8 @@ pub fn plan_artifacts_for_uninstall(
     })
 }
 
-/// Whether a merge-managed file may hold something of the app's. The MCP file of a light harness
-/// the app never wrote into is the user's alone, and is not reported as merged; one that cannot be
-/// read as strict JSON was never written by the app either.
+/// Whether a merge-managed file may hold something of the app's (the MCP files with a Playwright
+/// entry are decided by their record: see `plan_artifacts_for_uninstall`).
 fn holds_managed_entry(artifact: &ArtifactId, home: &Path, workspace_root: &Path) -> bool {
     if artifact == &ArtifactId::ClaudeSettings {
         // The user's own `settings.json` is the app's only where it wrote the values.
@@ -2431,17 +2793,7 @@ fn holds_managed_entry(artifact: &ArtifactId, home: &Path, workspace_root: &Path
                         == crate::claude_settings::Assessment::Hidden
                 });
     }
-    let ArtifactId::HarnessMcp(harness) = artifact else {
-        return true;
-    };
-    let (Some(spec), Ok(dest)) = (harness.mcp(), artifact.resolve_dest(home, workspace_root))
-    else {
-        return false;
-    };
-    crate::light_mcp::read(&dest, spec)
-        .ok()
-        .flatten()
-        .is_some_and(|document| document.entry(spec).is_some())
+    true
 }
 
 /// Whether a rules file carries user text around its managed block.
@@ -2615,6 +2967,10 @@ pub fn plan_artifacts_for_surfaces_with(
                 home,
                 &records,
             )))
+        } else if let Some(plan) =
+            mcp_entry_plan_when_off(&artifact, workspace_root, home, &records)
+        {
+            Some(plan)
         } else {
             plan_mcp_artifact(
                 &artifact,
@@ -2624,10 +2980,11 @@ pub fn plan_artifacts_for_surfaces_with(
                 managed_hash.as_deref(),
             )
         };
-        let (rules_rewrite, settings) = match mcp.as_ref().and_then(|plan| plan.settings.clone()) {
-            Some((rewrite, leaves)) => (Some(rewrite), Some(leaves)),
-            None => (None, None),
-        };
+        let (rules_rewrite, mut settings) =
+            match mcp.as_ref().and_then(|plan| plan.settings.clone()) {
+                Some((rewrite, leaves)) => (Some(rewrite), Some(leaves)),
+                None => (None, None),
+            };
         let mut file = None;
         let (kind, previous_state) = match (&rules, &mcp) {
             (Some(assessment), _) => {
@@ -2705,6 +3062,10 @@ pub fn plan_artifacts_for_surfaces_with(
             {
                 users_skills.insert((file.root, file.skill));
             }
+        }
+        // A write of a Playwright entry says what it adds, for the review and the record.
+        if settings.is_none() && matches!(kind, OperationKind::Create | OperationKind::Update) {
+            settings = mcp_write_leaves(&artifact, workspace_root, home);
         }
         let rollback_action = rollback_action_for(kind, previous_state);
         planned.push(PlannedArtifact {
@@ -4349,9 +4710,9 @@ pub fn validate_artifact_after_apply_with(
     check_state_after_apply(artifact, kind)
 }
 
-/// Validation of a write that carries its content (Claude's `settings.json`): the file is now
-/// exactly that content. Detecting its state again would judge it by targets that may not want
-/// what the write did (a removal leaves the values "missing").
+/// Validation of a write that carries its content (Claude's `settings.json`, the removal of a
+/// Playwright entry): the file is now exactly that content. Detecting its state again would judge
+/// it by targets that may not want what the write did (a removal leaves the values "missing").
 pub fn validate_written_content(
     planned: &PlannedArtifact,
     workspace_root: &Path,
@@ -4604,9 +4965,16 @@ fn restore_artifact_from_backup_with_mode(
                             .and_then(|v| v.get("playwright"))
                             .cloned();
                         let mut merged = installed_json;
-                        let servers = merged
+                        let object = merged
                             .as_object_mut()
-                            .and_then(|obj| obj.get_mut("mcpServers"))
+                            .ok_or_else(|| "installed cursor mcp is not an object".to_string())?;
+                        // The removal of the entry took a servers key the app created with it:
+                        // putting the entry back brings that key back too.
+                        if backup_projection.is_some() && !object.contains_key("mcpServers") {
+                            object.insert("mcpServers".into(), serde_json::json!({}));
+                        }
+                        let servers = object
+                            .get_mut("mcpServers")
                             .and_then(|v| v.as_object_mut())
                             .ok_or_else(|| "installed cursor mcp missing mcpServers".to_string())?;
                         match backup_projection {
