@@ -157,6 +157,14 @@ describe("harnessRowsFor", () => {
     expect(surfaceRowsFor("claude", undefined, off).find(row => row.surface === "claude_config")).toMatchObject({ state: "off" });
   });
 
+  it("shows the status of claude_config while the skill overrides keep it on and the attribution values go", () => {
+    const overridesOnly = { enabled_harness_ids: ["claude"] as "claude"[], enabled_target_ids: ["claude_skill_overrides"] };
+    const detail = "attribution off · Riggverk's values are removed at the next update";
+    const row = { ...surface("claude_config", "update_available"), detail };
+    const rows = surfaceRowsFor("claude", entry("claude", status("update_available", [row])), overridesOnly);
+    expect(rows.find(row => row.surface === "claude_config")).toMatchObject({ state: "update_available", detail });
+  });
+
   it("keeps the off state of a toggled-off target and drops the backend detail", () => {
     const claude = entry("claude", status("current", [surface("claude_agents", "current")]));
     const rows = harnessRowsFor("claude", claude, { enabled_harness_ids: ["claude"], enabled_target_ids: ["claude_rules"] }, []);

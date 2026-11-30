@@ -109,6 +109,25 @@ describe("UninstallCard", () => {
     expect(onApply).toHaveBeenCalledWith("uninstall-fp", "uninstall-token");
   });
 
+  it("runs an uninstall that only takes the attribution values out of settings.json", async () => {
+    invokeMock.mockResolvedValue({
+      ...PLAN,
+      removable: [],
+      preserved: [],
+      merged: [],
+      edited: [{ label: "Claude settings", path: "/home/u/.claude/settings.json" }],
+      summary: "0 app-owned file(s) will be removed; 0 file(s) of yours kept; 0 merged config(s) left in place; Riggverk's values are taken out of 1 file(s)",
+    } satisfies UninstallPlanView);
+    const { onApply } = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: /preview uninstall/i }));
+    await waitFor(() => expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled());
+    const dialog = screen.getByRole("dialog", { hidden: true });
+    expect(within(dialog).getByText(/Riggverk's values are taken out of 1 file\(s\)/)).toBeTruthy();
+    expect(within(dialog).queryByText(/left in place$/)).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: /uninstall everything/i, hidden: true }));
+    expect(onApply).toHaveBeenCalledWith("uninstall-fp", "uninstall-token");
+  });
+
   it("shows a failing preview in the card", async () => {
     invokeMock.mockRejectedValue(new Error("hash failed"));
     renderCard();

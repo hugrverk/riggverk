@@ -9,17 +9,20 @@
 //! `permissions`, ...) keeps its value and its place in the file. The values are constants of the
 //! app; there is no bundled file.
 //!
-//! The overrides are written and removed per leaf: an Update writes a leaf only where the key is
-//! absent, and records it with the digest of the value (`ManagedArtifactRecord::owned_values`).
-//! Once the target is off, the next Update removes exactly the recorded leaves that still hold
-//! that value, and the `skillOverrides` object itself when the app created it and nothing is left
-//! in it. A value the user set, even `"name-only"`, is never written, recorded or removed.
+//! Both groups are written and removed per leaf: an Update writes a leaf only where the key is
+//! absent, and records it with the digest of the value (`ManagedArtifactRecord::owned_values`),
+//! plus the `attribution` or `skillOverrides` object when it created it. Once the group's target
+//! is off (and the Claude harness is on), the next Update removes exactly the recorded leaves
+//! that still hold that value, and the object itself when the app created it and nothing is left
+//! in it; uninstall does the same for both groups. A leaf the user changed is theirs from then
+//! on. A value the user set, even `"name-only"` or `""`, is never written, recorded or removed.
 //!
-//! The app writes only where the user has not said anything about attribution: a file without
+//! The app writes attribution only where the user has not said anything about it: a file without
 //! both keys. A file that already has one of them, custom text, `attribution: false` or the older
 //! `includeCoAuthoredBy` setting is the user's own choice and stays as it is. Both keys set to `""`
-//! is the app's own value only while an ownership record says the app wrote it
-//! (`setup_transaction`); without the record it is the user's own too.
+//! are the app's only while the record says it wrote them; without the record they are the
+//! user's own too. A record of an older version has no attribution entries: it owns both leaves
+//! (not the object) while its `hash` is the digest of the two values (see [`owned_with_legacy`]).
 //!
 //! The file is read and written as strict JSON with the reader of the light-tier MCP files: a file
 //! with comments, a trailing comma, a byte order mark or anything else that is not a JSON object
@@ -33,7 +36,7 @@ use serde_json::{Map, Value};
 use crate::light_mcp::Refusal;
 
 /// The key holding the two managed values.
-const ATTRIBUTION: &str = "attribution";
+pub const ATTRIBUTION: &str = "attribution";
 /// The managed leaf keys, in the order they are written.
 const MANAGED_KEYS: [&str; 2] = ["commit", "pr"];
 /// The setting older Claude Code versions read before `attribution`. Never written.
@@ -229,7 +232,7 @@ pub fn render_install(dest: &Path) -> Result<String, String> {
         attribution: true,
         overrides: false,
     };
-    match plan(dest, wanted, false, &Owned::new()) {
+    match plan(dest, wanted, &Owned::new()) {
         Outcome::Write { content, .. } => Ok(content),
         Outcome::Conflict(reason) => Err(format!("refusing to change {reason}")),
         Outcome::Current { .. } | Outcome::UsersAttribution => Err(
@@ -239,12 +242,15 @@ pub fn render_install(dest: &Path) -> Result<String, String> {
     }
 }
 
-/// The installed file with the two values put back as `backup` had them (and the ones it lacked
-/// taken out again), and the overrides `leaves` says the write changed undone as
-/// [`restore_overrides`] does (none without `leaves`); everything else
-/// stays as it is now. An `attribution` object the apply created goes with them. An installed
-/// file or a backup that no longer reads as strict JSON, or whose `attribution` is not an object
-/// where it must be, is an error: nothing is written.
+/// The installed file with the leaves `leaves` says the write changed undone as [`restore_group`]
+/// does, in both groups; everything else stays as it is now. Without `leaves` (a manifest of
+/// 2026.11.14 or earlier), or with only `leaves.attribution` for the two values (the version
+/// before the attribution paths), the two values are put back as `backup` had them (and the ones
+/// it lacked taken out again), and an `attribution` object the apply created goes with them. An
+/// installed file or a backup that no longer reads as strict JSON, or whose `attribution` is not
+/// an object where it must be, is an error: nothing is written. An undo gets here only while the
+/// attribution values are as the write left them (`artifact_unchanged_since_apply` compares them);
+/// a changed one refuses the undo of the file as a whole.
 pub fn render_restored(
     installed: &Path,
     backup: &Path,
@@ -261,9 +267,12 @@ pub fn render_restored(
     let previous = read(backup)
         .map_err(|refusal| format!("backup of settings.json is unusable: {}", refusal.message()))?
         .ok_or_else(|| "backup of settings.json is missing".to_string())?;
-    // A write of the overrides alone left the attribution values as they were: they stay,
+    let restore_as_backup = leaves.is_none_or(|leaves| {
+        leaves.attribution && !leaves.added.iter().any(|path| is_attribution(path))
+    });
+    // A write that did not add the attribution values left them as they were: they stay,
     // whatever the user keeps there (`attribution: false` included).
-    if managed_projection(&current) != managed_projection(&previous) {
+    if restore_as_backup && managed_projection(&current) != managed_projection(&previous) {
         let backup_attribution = match previous.get(ATTRIBUTION) {
             None => None,
             Some(Value::Object(attribution)) => Some(attribution),
@@ -297,7 +306,21 @@ pub fn render_restored(
         }
     }
     if let Some(leaves) = leaves {
-        restore_overrides(&mut current, leaves)?;
+        let empty = Value::String(String::new());
+        restore_group(
+            &mut current,
+            leaves,
+            ATTRIBUTION,
+            &empty,
+            leaves.created_attribution,
+        )?;
+        restore_group(
+            &mut current,
+            leaves,
+            OVERRIDES,
+            &override_value(),
+            leaves.created_object,
+        )?;
     }
     render(current)
 }
@@ -317,14 +340,19 @@ pub type Owned = std::collections::BTreeMap<String, String>;
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Leaves {
-    /// The two attribution values are added.
+    /// The two attribution values are added (their paths are in `added` too; manifests of the
+    /// version before the attribution paths have this alone).
     pub attribution: bool,
-    /// The paths of the overrides added (`skillOverrides.retro`), and of the ones removed.
+    /// The paths of the leaves added (`attribution.commit`, `skillOverrides.retro`), and of the
+    /// ones removed.
     pub added: Vec<String>,
     pub removed: Vec<String>,
     /// The write creates the `skillOverrides` object, or takes away the one the app created.
     pub created_object: bool,
     pub dropped_object: bool,
+    /// The same for the `attribution` object.
+    pub created_attribution: bool,
+    pub dropped_attribution: bool,
 }
 
 impl Leaves {
@@ -334,11 +362,53 @@ impl Leaves {
 
     /// Whether the write adds or removes anything of the overrides.
     pub fn touches_overrides(&self) -> bool {
-        !self.added.is_empty()
-            || !self.removed.is_empty()
+        self.added.iter().any(|path| is_override(path))
+            || self.removed.iter().any(|path| is_override(path))
             || self.created_object
             || self.dropped_object
     }
+}
+
+/// Whether `path` is the path of an override (`skillOverrides.retro`).
+pub fn is_override(path: &str) -> bool {
+    leaf_name(path, OVERRIDES).is_some()
+}
+
+/// Whether `path` is the path of an attribution leaf (`attribution.commit`).
+pub fn is_attribution(path: &str) -> bool {
+    leaf_name(path, ATTRIBUTION).is_some()
+}
+
+/// The paths of the two attribution leaves, in the order they are written.
+pub fn attribution_paths() -> [String; 2] {
+    MANAGED_KEYS.map(|key| format!("{ATTRIBUTION}.{key}"))
+}
+
+/// What a record owns: `owned_values`, and for a record without an attribution entry, both
+/// attribution leaves (not the object) while `legacy_owner` (its `hash` is the digest of the two
+/// values, the only ownership record versions before `owned_values` kept for them). Once this
+/// version rewrites a record its `hash` follows `owned_values`, so the rule applies to one
+/// record at most once.
+pub fn owned_with_legacy(owned_values: Option<&Owned>, legacy_owner: bool) -> Owned {
+    let mut owned = owned_values.cloned().unwrap_or_default();
+    let has_attribution = owned
+        .keys()
+        .any(|path| path == ATTRIBUTION || is_attribution(path));
+    if legacy_owner && !has_attribution {
+        for path in attribution_paths() {
+            let digest = written_digest(&path);
+            owned.insert(path, digest);
+        }
+    }
+    owned
+}
+
+/// Whether `owned` holds both attribution leaves: what the record's `hash` says to versions that
+/// know no `owned_values`.
+pub fn owns_attribution(owned: &Owned) -> bool {
+    attribution_paths()
+        .iter()
+        .all(|path| owned.contains_key(path))
 }
 
 /// How the file stands against what the targets want and what the app owns.
@@ -373,10 +443,12 @@ fn value_digest(value: &Value) -> String {
 }
 
 /// The digest an owned path is recorded with: the value written, or an empty object for the
-/// `skillOverrides` object the app created.
+/// `skillOverrides` or `attribution` object the app created.
 fn written_digest(path: &str) -> String {
-    if path == OVERRIDES {
+    if path == OVERRIDES || path == ATTRIBUTION {
         value_digest(&Value::Object(Map::new()))
+    } else if is_attribution(path) {
+        value_digest(&Value::String(String::new()))
     } else {
         override_digest()
     }
@@ -385,16 +457,14 @@ fn written_digest(path: &str) -> String {
 /// The paths of `owned` that `config` still holds as the app wrote them: a leaf with the
 /// recorded digest, the object while it is an object.
 pub fn still_owned(config: &Map<String, Value>, owned: &Owned) -> Owned {
-    let overrides = config.get(OVERRIDES);
     owned
         .iter()
-        .filter(|(path, digest)| {
-            if path.as_str() == OVERRIDES {
-                return overrides.is_some_and(Value::is_object);
-            }
-            path.strip_prefix(&format!("{OVERRIDES}."))
-                .and_then(|name| overrides.and_then(|value| value.get(name)))
-                .is_some_and(|value| value_digest(value) == **digest)
+        .filter(|(path, digest)| match path.split_once('.') {
+            None => config.get(path.as_str()).is_some_and(Value::is_object),
+            Some((object, name)) => config
+                .get(object)
+                .and_then(|value| value.get(name))
+                .is_some_and(|value| value_digest(value) == **digest),
         })
         .map(|(path, digest)| (path.clone(), digest.clone()))
         .collect()
@@ -409,20 +479,25 @@ pub fn owned_after(owned: Option<&Owned>, leaves: &Leaves) -> Owned {
     if leaves.dropped_object {
         next.remove(OVERRIDES);
     }
+    if leaves.dropped_attribution {
+        next.remove(ATTRIBUTION);
+    }
     for path in &leaves.added {
         next.insert(path.clone(), written_digest(path));
     }
     if leaves.created_object {
         next.insert(OVERRIDES.to_string(), written_digest(OVERRIDES));
     }
+    if leaves.created_attribution {
+        next.insert(ATTRIBUTION.to_string(), written_digest(ATTRIBUTION));
+    }
     next
 }
 
-/// What the app writes into the file at `dest`. `attribution_owned` is whether the record proves
-/// the attribution values already in the file are the app's. Each group is looked at only while
-/// its target wants it, or, for the overrides, while the app owns one of them: without either the
-/// file stands as it did before the overrides existed.
-pub fn plan(dest: &Path, wanted: Wanted, attribution_owned: bool, owned: &Owned) -> Outcome {
+/// What the app writes into the file at `dest`. `owned` is what the record owns (see
+/// [`owned_with_legacy`]). Each group is looked at only while its target wants it, or while the
+/// app owns one of its values: a group the target does not want loses the app's values.
+pub fn plan(dest: &Path, wanted: Wanted, owned: &Owned) -> Outcome {
     let installed = match read(dest) {
         Ok(installed) => installed,
         Err(refusal) => return Outcome::Conflict(refusal_reason(refusal)),
@@ -431,20 +506,32 @@ pub fn plan(dest: &Path, wanted: Wanted, attribution_owned: bool, owned: &Owned)
     let mut config = installed.unwrap_or_default();
     let mut leaves = Leaves::default();
     let mut users_attribution = false;
+    let owns = |object: &str| {
+        owned
+            .keys()
+            .any(|path| path == object || leaf_name(path, object).is_some())
+    };
     if wanted.attribution {
         match classify(&config) {
-            Assessment::Missing => {
-                add_attribution(&mut config);
-                leaves.attribution = true;
-            }
-            Assessment::Hidden if attribution_owned => {}
+            Assessment::Missing => add_attribution(&mut config, &mut leaves),
+            Assessment::Hidden if owns_attribution(&still_owned(&config, owned)) => {}
             Assessment::UnexpectedType => {
                 return Outcome::Conflict(UNEXPECTED_TYPE_REASON.to_string());
             }
             _ => users_attribution = true,
         }
+    } else if owns(ATTRIBUTION) {
+        // An `attribution` the user replaced (`false`, ...) holds none of the app's values.
+        let owned = still_owned(&config, owned);
+        leaves.dropped_attribution = remove_owned(
+            &mut config,
+            ATTRIBUTION,
+            &MANAGED_KEYS,
+            &owned,
+            &mut leaves.removed,
+        );
     }
-    if wanted.overrides || !owned.is_empty() {
+    if wanted.overrides || owns(OVERRIDES) {
         match config.get(OVERRIDES) {
             None | Some(Value::Object(_)) => {}
             Some(_) => return Outcome::Conflict(OVERRIDES_TYPE_REASON.to_string()),
@@ -453,7 +540,13 @@ pub fn plan(dest: &Path, wanted: Wanted, attribution_owned: bool, owned: &Owned)
             add_overrides(&mut config, &mut leaves);
         } else {
             let owned = still_owned(&config, owned);
-            remove_overrides(&mut config, &owned, &mut leaves);
+            leaves.dropped_object = remove_owned(
+                &mut config,
+                OVERRIDES,
+                &ON_REQUEST_SKILLS,
+                &owned,
+                &mut leaves.removed,
+            );
         }
     }
     if leaves.is_empty() {
@@ -481,7 +574,7 @@ pub fn plan(dest: &Path, wanted: Wanted, attribution_owned: bool, owned: &Owned)
     }
 }
 
-fn add_attribution(config: &mut Map<String, Value>) {
+fn add_attribution(config: &mut Map<String, Value>, leaves: &mut Leaves) {
     let managed = managed_values();
     match config.get_mut(ATTRIBUTION) {
         Some(Value::Object(attribution)) => {
@@ -491,8 +584,11 @@ fn add_attribution(config: &mut Map<String, Value>) {
         }
         _ => {
             config.insert(ATTRIBUTION.to_string(), Value::Object(managed));
+            leaves.created_attribution = true;
         }
     }
+    leaves.attribution = true;
+    leaves.added.extend(attribution_paths());
 }
 
 /// Adds the override of every skill whose key is absent; a key that is there is the user's.
@@ -516,84 +612,159 @@ fn add_overrides(config: &mut Map<String, Value>, leaves: &mut Leaves) {
     }
 }
 
-/// Removes the owned leaves (`owned` holds only those still as the app wrote them), and with
-/// them the object when the app created it and nothing is left in it. An object the user emptied
-/// by hand stays: a write never only drops it.
-fn remove_overrides(config: &mut Map<String, Value>, owned: &Owned, leaves: &mut Leaves) {
-    let Some(Value::Object(overrides)) = config.get_mut(OVERRIDES) else {
-        return;
+/// Removes the owned leaves `names` of the `object` key (`owned` holds only those still as the
+/// app wrote them), adding their paths to `removed`, and with them the object when the app created
+/// it and nothing is left in it: then it returns `true`. An object the user emptied by hand stays:
+/// a write never only drops it.
+fn remove_owned(
+    config: &mut Map<String, Value>,
+    object: &str,
+    names: &[&str],
+    owned: &Owned,
+    removed: &mut Vec<String>,
+) -> bool {
+    let Some(Value::Object(values)) = config.get_mut(object) else {
+        return false;
     };
-    for name in ON_REQUEST_SKILLS {
-        let path = override_path(name);
+    let before = removed.len();
+    for name in names {
+        let path = format!("{object}.{name}");
         if owned.contains_key(&path) {
-            overrides.shift_remove(name);
-            leaves.removed.push(path);
+            values.shift_remove(*name);
+            removed.push(path);
         }
     }
-    if overrides.is_empty() && owned.contains_key(OVERRIDES) && !leaves.removed.is_empty() {
-        config.shift_remove(OVERRIDES);
-        leaves.dropped_object = true;
+    if values.is_empty() && owned.contains_key(object) && removed.len() > before {
+        config.shift_remove(object);
+        return true;
     }
+    false
 }
 
-/// The name of an override path (`skillOverrides.retro` is `retro`).
-fn override_name(path: &str) -> Option<&str> {
-    path.strip_prefix(OVERRIDES)?.strip_prefix('.')
+/// The name of a leaf path under `object` (`skillOverrides.retro` is `retro`).
+fn leaf_name<'a>(path: &'a str, object: &str) -> Option<&'a str> {
+    path.strip_prefix(object)?.strip_prefix('.')
 }
 
-/// Whether undoing the write that changed `leaves` still has something to do in `current`: a leaf
-/// it added that still holds the app's value, or a leaf it removed that is still absent.
-fn override_restore_pending(current: &Map<String, Value>, leaves: &Leaves) -> bool {
-    let overrides = current.get(OVERRIDES).and_then(Value::as_object);
-    let leaf = |path: &String| {
-        override_name(path).and_then(|name| overrides.and_then(|overrides| overrides.get(name)))
+/// Whether undoing the write that changed `leaves` still has something to do under `object` in
+/// `current`: a leaf it added that still holds `ours`, or a leaf it removed that is still absent.
+fn restore_pending(
+    current: &Map<String, Value>,
+    leaves: &Leaves,
+    object: &str,
+    ours: &Value,
+) -> bool {
+    let values = current.get(object).and_then(Value::as_object);
+    let names = |paths: &'_ [String]| -> Vec<String> {
+        paths
+            .iter()
+            .filter_map(|path| leaf_name(path, object).map(str::to_string))
+            .collect()
     };
-    let ours = Value::String(OVERRIDE_VALUE.to_string());
-    leaves.added.iter().any(|path| leaf(path) == Some(&ours))
-        || leaves.removed.iter().any(|path| leaf(path).is_none())
+    let leaf = |name: &String| values.and_then(|values| values.get(name));
+    names(&leaves.added)
+        .iter()
+        .any(|name| leaf(name) == Some(ours))
+        || names(&leaves.removed)
+            .iter()
+            .any(|name| leaf(name).is_none())
+}
+
+/// The paths an undo of the write that changed `leaves` puts back into `installed` as it is now
+/// (see [`restore_group`]): each leaf the write removed that is absent, and each object the write
+/// took away that is absent. A value or an object the user wrote there since is theirs and is
+/// not among them. A file that cannot be read gives none.
+pub fn put_back_by_undo(installed: &Path, leaves: &Leaves) -> Vec<String> {
+    let Ok(current) = read(installed) else {
+        return Vec::new();
+    };
+    let current = current.unwrap_or_default();
+    let mut paths: Vec<String> = leaves
+        .removed
+        .iter()
+        .filter(|path| {
+            path.split_once('.').is_some_and(|(object, name)| {
+                current
+                    .get(object)
+                    .and_then(|values| values.get(name))
+                    .is_none()
+            })
+        })
+        .cloned()
+        .collect();
+    for (dropped, object) in [
+        (leaves.dropped_object, OVERRIDES),
+        (leaves.dropped_attribution, ATTRIBUTION),
+    ] {
+        if dropped && !current.contains_key(object) {
+            paths.push(object.to_string());
+        }
+    }
+    paths
+}
+
+fn override_value() -> Value {
+    Value::String(OVERRIDE_VALUE.to_string())
 }
 
 /// Whether an undo of the write that changed `leaves` still has an override to put back or take
-/// out of the installed file (see [`restore_overrides`]). A file that cannot be read has none:
+/// out of the installed file (see [`restore_group`]). A file that cannot be read has none:
 /// the attribution digest already tells such a file apart.
 pub fn overrides_differ(installed: &Path, leaves: &Leaves) -> bool {
     match read(installed) {
-        Ok(current) => override_restore_pending(&current.unwrap_or_default(), leaves),
+        Ok(current) => restore_pending(
+            &current.unwrap_or_default(),
+            leaves,
+            OVERRIDES,
+            &override_value(),
+        ),
         Err(_) => false,
     }
 }
 
-/// Undoes what the write that changed `leaves` did to the overrides, where the file still holds
-/// what it left: a leaf it added goes while it is still `"name-only"`, a leaf it removed comes
-/// back while it is still absent. Nothing else is touched, so a value the user added, changed or
-/// deleted since stays as they left it. An object the write created goes when nothing is left
-/// in it; one it removed comes back with its leaves.
-fn restore_overrides(current: &mut Map<String, Value>, leaves: &Leaves) -> Result<(), String> {
-    if !override_restore_pending(current, leaves) {
+/// Undoes what the write that changed `leaves` did under `object`, where the file still holds
+/// what it left: a leaf it added goes while it still holds `ours`, a leaf it removed comes back
+/// while it is still absent. Nothing else is touched, so a value the user added, changed or
+/// deleted since stays as they left it. An object the write created (`created`) goes when
+/// nothing is left in it; one it removed comes back with its leaves.
+fn restore_group(
+    current: &mut Map<String, Value>,
+    leaves: &Leaves,
+    object: &str,
+    ours: &Value,
+    created: bool,
+) -> Result<(), String> {
+    if !restore_pending(current, leaves, object, ours) {
         return Ok(());
     }
-    let ours = Value::String(OVERRIDE_VALUE.to_string());
-    if !current.contains_key(OVERRIDES) {
-        current.insert(OVERRIDES.to_string(), Value::Object(Map::new()));
+    if !current.contains_key(object) {
+        current.insert(object.to_string(), Value::Object(Map::new()));
     }
-    let Some(Value::Object(overrides)) = current.get_mut(OVERRIDES) else {
-        return Err(
-            "installed settings.json cannot be restored: skillOverrides has an unexpected type"
-                .to_string(),
-        );
+    let Some(Value::Object(values)) = current.get_mut(object) else {
+        return Err(format!(
+            "installed settings.json cannot be restored: {object} has an unexpected type"
+        ));
     };
-    for name in leaves.added.iter().filter_map(|path| override_name(path)) {
-        if overrides.get(name) == Some(&ours) {
-            overrides.shift_remove(name);
+    for name in leaves
+        .added
+        .iter()
+        .filter_map(|path| leaf_name(path, object))
+    {
+        if values.get(name) == Some(ours) {
+            values.shift_remove(name);
         }
     }
-    for name in leaves.removed.iter().filter_map(|path| override_name(path)) {
-        if !overrides.contains_key(name) {
-            overrides.insert(name.to_string(), ours.clone());
+    for name in leaves
+        .removed
+        .iter()
+        .filter_map(|path| leaf_name(path, object))
+    {
+        if !values.contains_key(name) {
+            values.insert(name.to_string(), ours.clone());
         }
     }
-    if leaves.created_object && overrides.is_empty() {
-        current.shift_remove(OVERRIDES);
+    if created && values.is_empty() {
+        current.shift_remove(object);
     }
     Ok(())
 }

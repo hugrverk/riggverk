@@ -188,6 +188,13 @@ describe("target-filtered surfaces", () => {
     expect(requestedSetupSurfaces(defaults({ enabled_harness_ids: ["codex"] }))).not.toContain("claude_config");
   });
 
+  it("keeps claude_config in an update once the attribution target alone is off, so its values can go", () => {
+    const overridesOnly = defaults({ enabled_target_ids: [...DEFAULT_ENABLED_TARGET_IDS, "claude_skill_overrides"] });
+    expect(enabledSurfacesForHarness("claude", overridesOnly)).toContain("claude_config");
+    expect(requestedSetupSurfaces(overridesOnly)).toContain("claude_config");
+    expect(requestedSurfacesForHarness("claude", defaults())).toContain("claude_config");
+  });
+
   it("keeps skills surfaces when every target of a harness is off", () => {
     const settings = defaults({ enabled_target_ids: [] });
     expect(enabledSurfacesForHarness("claude", settings)).toEqual(["skills"]);
