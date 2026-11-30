@@ -1,6 +1,34 @@
 {
   "releases": [
     {
+      "version": "2026.11.15",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Command line: `riggverk status` prints the installation summary and one line per surface (`--json` for the same status as JSON), and `riggverk check` prints the summary and exits 0 when everything is current, 1 when something is to install, update or decide, and 2 when the status is unavailable. Both only read: they open no window, start no updater and write nothing. On macOS the executable is `/Applications/Riggverk.app/Contents/MacOS/riggverk`",
+            "Library → Rules has a third setting, Decisions. With `As questions`, the rules ask agents to put a decision that is yours as a question with two to four answers, the recommended one first, through the harness's question tool when it has one. The default adds nothing",
+            "Claude Code: the page shows how large the skill listing of your personal skills folder is. Claude Code cuts skill descriptions beyond a budget (8,000 characters by default), and a skill without its description is rarely chosen. Over that size the page offers the setting `\"skillListingBudgetFraction\": 0.02` to copy; Riggverk does not write it",
+            "Skill descriptions are shorter: at most 180 characters each, 4,998 in all instead of 7,973, so more of them fit in Claude Code's listing. The skills themselves are unchanged",
+            "`grill-me`, `raise-the-bar` and `retro` start when you ask for them in plain words in Claude Code and Cursor (\"grill me on this plan\"), not only from a typed `/grill-me`. They still never start on their own. Codex is unchanged",
+            "`grill-me` asks each round through the harness's question tool where there is one: `AskUserQuestion` in Claude Code, `request_user_input` in Codex, `question` in OpenCode",
+            "`orchestrate` ends with a final review of the whole change by a fresh reviewer, checks each brief against the charter, and comes with a ledger template. Contributed by @lapitro",
+            "Final report: the rules ask for all five headings after any change to two or more files, not only after \"larger work\"",
+            "OpenCode 1.x: the page shows that shell rules are a filter, not a sandbox, and points to the docs section on their limits"
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "OpenCode: an `opencode.json` with comments no longer stops the preview. Before, when another file of the OpenCode config was waiting to be written (no `tui.json` yet, as at a first install), the preview failed with \"the OpenCode opencode.json is not valid JSON\" and nothing could be installed, other harnesses included. The file is still left as it is, and the review now names it with the reason",
+            "OpenCode: Undo refuses a `~/.config/opencode/opencode.json` whose rules were reordered inside `permission` (or inside another value Riggverk manages) since the write, and leaves the file as it is. Before, the reordered rules did not count as a change and the Undo wrote the earlier order back. Undo of a write made by an earlier version is checked as before",
+            "Codex: the critic recipes of the adversarial skills and the `delegate` recipe pass `-c agents.enabled=false`. On Codex 0.171.0 `--disable multi_agent` no longer removes the tools that start agents",
+            "OpenCode: the paths are checked with OpenCode 1.19.6"
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.11.14",
       "sections": [
         {
