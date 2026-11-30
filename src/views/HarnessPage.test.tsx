@@ -215,7 +215,9 @@ describe("HarnessPage", () => {
     const settings = settingsOf();
     settings.enabled_target_ids = settings.enabled_target_ids.filter(id => id !== target);
     const p = props({ appSettings: settings, overview: overviewOf({ [harness]: installationStatus("current", [surfaceStatus(surface, "current", note)]) }) });
-    renderInFrame(harness === "opencode" ? <OpenCodeView {...p} runtimeHealth={null} /> : <CursorView {...p} runtimeHealth={null} />);
+    renderInFrame(
+      harness === "opencode" ? <OpenCodeView {...p} runtimeHealth={null} onModelUpdated={vi.fn()} /> : <CursorView {...p} runtimeHealth={null} />,
+    );
     const page = screen.getByRole("region", { name: harness === "opencode" ? "OpenCode" : "Cursor" });
     const row = cell(surface, page);
     expect(row.querySelector(".hp-ch b")!.textContent).toBe(note);
