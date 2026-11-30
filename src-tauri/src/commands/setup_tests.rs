@@ -1680,6 +1680,12 @@ fn a_config_the_app_does_not_edit_never_fails_a_preview_or_its_fingerprint() {
         ),
     ] {
         let env = TempSetupEnv::new("unedited-config");
+        // A harness that is off plans no write of its files; every row is about a write.
+        let settings = crate::settings::AppSettings {
+            enabled_harness_ids: crate::agent_targets::HarnessId::ALL.to_vec(),
+            ..crate::settings::AppSettings::default()
+        };
+        crate::settings::save_with_revision_check(settings, None).expect("settings");
         // A moved Claude config folder is a conflict of its own. Tests never see one unless they
         // set it (`claude_settings::test_override`), so the file's text is the reason here.
         assert!(!crate::claude_settings::config_dir_override());
