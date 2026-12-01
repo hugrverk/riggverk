@@ -509,7 +509,8 @@ export function HarnessPage({
                 {runtimeExtra}
               </div>
             )}
-            <SecurityPostureRows harness={harness} refreshKey={`${wsRunning === null}:${entry?.status?.state ?? ""}`} />
+            {/* Read again when a task ends or a check settles: the harness's own config changes outside the app. */}
+            <SecurityPostureRows harness={harness} refreshKey={`${wsRunning === null}:${overview.loading}:${entry?.status?.state ?? ""}`} />
           </div>
         ) : (
           <p className="hp-loading">Loading settings…</p>

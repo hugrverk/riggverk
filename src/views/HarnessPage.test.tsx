@@ -439,6 +439,22 @@ describe("HarnessPage", () => {
     expect(codexSafety.textContent).toContain("no risky settings found in ~/.codex/config.toml");
     expect(invokeMock).toHaveBeenCalledWith("get_security_posture", { harness: "codex" });
   });
+
+  it("reads the safety notes again when a check of the installation settles", async () => {
+    const missing = { ...CLEAN_CODEX, findings: [], sources: [{ file: "~/.codex/config.toml", state: "missing" as const }] };
+    let answer: typeof CLEAN_CODEX = missing;
+    invokeMock.mockImplementation(async (command: string) => (command === "get_security_posture" ? answer : undefined));
+    const overview = overviewOf({ codex: installationStatus("current", [surfaceStatus("codex_rules", "current")]) });
+    const { props: p, rerenderFrame } = renderCodex({ overview });
+    const safety = await within(surfaces()).findByRole("region", { name: "Safety notes" });
+    expect(safety.textContent).not.toContain("no risky settings found");
+
+    // The config appeared outside the app. Check fetches the same installation state again.
+    answer = CLEAN_CODEX;
+    rerenderFrame(<CodexView {...p} overview={{ ...overview, loading: true }} runtimeHealth={CODEX_HEALTH} />);
+    rerenderFrame(<CodexView {...p} overview={overview} runtimeHealth={CODEX_HEALTH} />);
+    await waitFor(() => expect(safety.textContent).toContain("no risky settings found in ~/.codex/config.toml"));
+  });
 });
 
 describe("OpenCodeView model override", () => {
