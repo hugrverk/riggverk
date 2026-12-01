@@ -50,6 +50,9 @@ pub struct OpenCodeRuntimeHealth {
     pub warnings: Vec<String>,
     /// The installed CLI; `None` until it has been probed.
     pub cli: Option<OpenCodeCliHealth>,
+    /// Why the checks that run a config-loading `opencode` command were not run although the CLI
+    /// answers: running it would change a config file. `None` when they ran or the CLI is absent.
+    pub cli_unverified: Option<String>,
     /// `opencode.json` against the bundled render: `synced`, `diverged`, `missing`, `invalid` or
     /// `unknown` (nothing to compare against).
     pub config_status: String,
@@ -1943,6 +1946,7 @@ fn compute_health_in(
         agent_mismatches,
         warnings,
         cli: None,
+        cli_unverified: None,
         config_status,
         config_diverged_keys,
         rules_status,
@@ -1984,20 +1988,41 @@ pub fn get_opencode_runtime_health() -> Result<OpenCodeRuntimeHealth, String> {
     ]
     .map(|surface| crate::settings::surface_targets_enabled(&settings, surface));
     let mut health = compute_health(&home, workspace_root.as_deref(), cli.major(), targets);
-    // The app's own environment: the one it was launched with, not the user's shell's.
+    let (env_vars, system_managed_paths, would_write) = config_environment(&home, cli.major());
+    apply_config_environment(&mut health, env_vars, system_managed_paths);
+    apply_resolved_cli(
+        &mut health,
+        cli,
+        ProbeLimits::PRODUCTION,
+        would_write.as_deref(),
+    );
+    Ok(health)
+}
+
+/// What the app's own environment (the one it was launched with, not the user's shell's) and the
+/// machine add to OpenCode's config: the names of the set config variables, the system managed
+/// config paths that exist, and why a config-loading `opencode` command would change a config
+/// file ([`opencode_precedence::cli_load_would_write`]).
+fn config_environment(
+    home: &Path,
+    opencode_major: Option<u32>,
+) -> (Vec<String>, Vec<String>, Option<String>) {
     let user = std::env::var("USER").ok().or_else(|| {
         home.file_name()
             .map(|name| name.to_string_lossy().into_owned())
     });
-    apply_config_environment(
-        &mut health,
-        opencode_precedence::config_env_var_names(std::env::vars_os()),
-        opencode_precedence::existing_paths(&opencode_precedence::system_managed_candidates(
-            user.as_deref(),
-        )),
+    let env_vars = opencode_precedence::config_env_var_names(std::env::vars_os());
+    let system_managed_paths = opencode_precedence::existing_paths(
+        &opencode_precedence::system_managed_candidates(user.as_deref()),
     );
-    apply_resolved_cli(&mut health, cli, ProbeLimits::PRODUCTION);
-    Ok(health)
+    let would_write = opencode_precedence::cli_load_would_write(
+        &crate::platform_paths::opencode_config_dir(home),
+        home,
+        opencode_major,
+        &env_vars,
+        &system_managed_paths,
+    );
+    (env_vars, system_managed_paths, would_write)
 }
 
 /// The `opencode` the health probes, and what its `--version` said.
@@ -2031,8 +2056,19 @@ fn resolve_cli(candidates: &[PathBuf], limits: ProbeLimits) -> ResolvedCli {
 
 /// [`apply_cli_report`] for a resolved CLI. When every candidate found is passed over, the CLI
 /// stays missing and its detail says where one was found and why it is not used.
-fn apply_resolved_cli(health: &mut OpenCodeRuntimeHealth, cli: ResolvedCli, limits: ProbeLimits) {
-    apply_cli_report(health, cli.program.as_deref(), cli.report, limits);
+fn apply_resolved_cli(
+    health: &mut OpenCodeRuntimeHealth,
+    cli: ResolvedCli,
+    limits: ProbeLimits,
+    would_write: Option<&str>,
+) {
+    apply_cli_report(
+        health,
+        cli.program.as_deref(),
+        cli.report,
+        limits,
+        would_write,
+    );
     let Some(found) = cli.passed_over else {
         return;
     };
@@ -2139,7 +2175,7 @@ pub(crate) fn apply_cli_probes(
     limits: ProbeLimits,
 ) {
     let report = opencode_cli::inspect(program.and_then(Path::to_str), limits.version);
-    apply_cli_report(health, program, report, limits);
+    apply_cli_report(health, program, report, limits, None);
 }
 
 /// A default-agent probe as the check sees it: whether the agent resolves, or why that is not
@@ -2162,11 +2198,15 @@ fn agent_outcome(probe: AgentProbe, command: &str, timeout: Duration) -> Result<
 /// CLI that is missing, times out or fails leaves the dependent checks `unknown`: it never fails
 /// the health or changes its status. A model that is not listed, a default agent that does not
 /// resolve and an unsupported major version are warnings.
+///
+/// `would_write` is why loading the config would change a config file: then only the version is
+/// asked, the dependent checks are `unknown` with that reason, and `cli_unverified` carries it.
 fn apply_cli_report(
     health: &mut OpenCodeRuntimeHealth,
     program: Option<&Path>,
     report: opencode_cli::CliReport,
     limits: ProbeLimits,
+    would_write: Option<&str>,
 ) {
     let program = program.and_then(Path::to_str);
     health.warnings.extend(report.warning);
@@ -2183,11 +2223,15 @@ fn apply_cli_report(
     );
     health.cli = Some(report.health);
 
-    // Without a CLI that answers there is nothing to ask.
-    let unreachable = match (program, report.responsive) {
+    // Without a CLI that answers there is nothing to ask. One that answers is still not asked
+    // while loading the config would change a config file (`would_write`): a check writes nothing.
+    let unreachable: Option<&str> = match (program, report.responsive) {
         (None, _) => Some(UNVERIFIED_NO_CLI),
         (Some(_), false) => Some(UNVERIFIED_NO_RESPONSE),
-        (Some(_), true) => None,
+        (Some(_), true) => {
+            health.cli_unverified = would_write.map(str::to_string);
+            would_write
+        }
     };
 
     let configured = [
@@ -2664,12 +2708,21 @@ const OPENCODE_MODELS_STDOUT_CAP: usize = 4 * 1024 * 1024;
 // `async` keeps the (network-bound) subprocess off the main thread.
 #[tauri::command(async)]
 pub fn list_available_opencode_models() -> Result<ListAvailableModelsResult, String> {
-    list_models_with_executable(resolve_opencode_executable(), OPENCODE_MODELS_TIMEOUT)
+    let home = crate::agent_targets::home_dir()?;
+    list_models_with_executable(
+        resolve_opencode_executable(),
+        OPENCODE_MODELS_TIMEOUT,
+        &|major| config_environment(&home, major).2,
+    )
 }
 
+/// `would_write` is asked once the major is known: with a reason why `opencode models` would
+/// change a config file, the listing is not loaded and the error says why. The model fields
+/// still take a typed value.
 fn list_models_with_executable(
     opencode_path: Option<std::path::PathBuf>,
     timeout: Duration,
+    would_write: &dyn Fn(Option<u32>) -> Option<String>,
 ) -> Result<ListAvailableModelsResult, String> {
     let opencode_path = opencode_path.ok_or_else(|| {
         format!(
@@ -2692,6 +2745,9 @@ fn list_models_with_executable(
             ));
         }
     };
+    if let Some(reason) = would_write(version.as_ref().map(|version| version.major)) {
+        return Err(format!("the model list was not loaded: {reason}"));
+    }
     run_models_listing(program, program, version.as_ref(), timeout)
 }
 

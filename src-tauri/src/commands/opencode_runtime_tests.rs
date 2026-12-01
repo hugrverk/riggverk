@@ -1705,7 +1705,7 @@ fn test_resolve_opencode_fallback_path_check_leaves_no_panic() {
 fn test_list_models_missing_cli_error_is_safe() {
     // No executable is spawned: the error for a missing CLI must not expose raw
     // PATH values or the home directory.
-    let msg = list_models_with_executable(None, Duration::from_secs(1))
+    let msg = list_models_with_executable(None, Duration::from_secs(1), &|_| None)
         .expect_err("missing opencode CLI must be an error");
     assert!(msg.contains("opencode CLI not found"), "{msg}");
     assert!(
@@ -1726,7 +1726,7 @@ fn test_list_models_missing_cli_error_is_safe() {
 #[test]
 fn test_list_models_unspawnable_cli_is_an_error() {
     let missing = std::env::temp_dir().join("riggverk-no-such-opencode-binary");
-    let msg = list_models_with_executable(Some(missing), Duration::from_secs(1))
+    let msg = list_models_with_executable(Some(missing), Duration::from_secs(1), &|_| None)
         .expect_err("unspawnable CLI must be an error");
     assert!(msg.starts_with("failed to run opencode models"), "{msg}");
 }
@@ -1748,7 +1748,7 @@ fn test_list_models_parses_stub_output() {
         &dir,
         "echo opencode-go/glm-5.2\necho lmstudio/google/gemma-3n-e4b\necho garbage",
     );
-    let result = list_models_with_executable(Some(stub), Duration::from_secs(10));
+    let result = list_models_with_executable(Some(stub), Duration::from_secs(10), &|_| None);
     cleanup(&dir);
 
     let result = result.expect("stub run succeeds");
@@ -1767,7 +1767,7 @@ fn test_list_models_parses_stub_output() {
 fn test_list_models_nonzero_exit_warns_but_keeps_models() {
     let dir = temp_root("models-stub-fail");
     let stub = write_stub_opencode(&dir, "echo provider/model\nexit 3");
-    let result = list_models_with_executable(Some(stub), Duration::from_secs(10));
+    let result = list_models_with_executable(Some(stub), Duration::from_secs(10), &|_| None);
     cleanup(&dir);
 
     let result = result.expect("non-zero exit is a warning, not an error");
@@ -1785,7 +1785,7 @@ fn test_list_models_times_out_instead_of_hanging() {
     // `exec` so the killed process is the sleeper itself (no orphan holding the pipe).
     let stub = write_stub_opencode(&dir, "exec sleep 30");
     let started = std::time::Instant::now();
-    let result = list_models_with_executable(Some(stub), Duration::from_millis(300));
+    let result = list_models_with_executable(Some(stub), Duration::from_millis(300), &|_| None);
     cleanup(&dir);
 
     let msg = result.expect_err("a hung CLI must time out");
@@ -3318,6 +3318,7 @@ fn test_health_names_an_opencode_it_does_not_use() {
         &mut health,
         resolve_cli(std::slice::from_ref(&stub), LIMITS),
         LIMITS,
+        None,
     );
     cleanup(&open);
     let cli = health.cli.as_ref().expect("cli health");
@@ -3339,7 +3340,7 @@ fn test_health_names_an_opencode_it_does_not_use() {
 
 #[test]
 fn test_missing_cli_error_names_the_install_options() {
-    let msg = list_models_with_executable(None, Duration::from_secs(1))
+    let msg = list_models_with_executable(None, Duration::from_secs(1), &|_| None)
         .expect_err("missing opencode CLI must be an error");
     for needle in ["opencode-ai", "anomalyco/tap/opencode", "~/.opencode/bin"] {
         assert!(msg.contains(needle), "{msg}");
@@ -3770,7 +3771,7 @@ fn test_models_are_listed_with_the_arguments_of_the_installed_major() {
     ] {
         let dir = temp_root("models-args");
         let stub = health_stub(&dir, version, 0, &GOOD_MODELS);
-        let listed = list_models_with_executable(Some(stub), Duration::from_secs(10));
+        let listed = list_models_with_executable(Some(stub), Duration::from_secs(10), &|_| None);
         let args = fs::read_to_string(dir.join("models-args.txt")).expect("models called");
         cleanup(&dir);
 
@@ -4214,6 +4215,97 @@ fn probe_with_subagent(name: &str, subagent: Option<&str>, stub: &Path) -> OpenC
     cleanup(&ws);
     cleanup(&home);
     health
+}
+
+/// Loading the config would change a config file: only the version is asked. The stub records
+/// every call, so a `debug` or `models` call would show.
+#[cfg(unix)]
+#[test]
+fn test_probes_that_load_the_config_do_not_run_while_that_would_write() {
+    let dir = temp_root("probe-would-write");
+    let stub = write_stub_opencode(
+        &dir,
+        r#"echo "$1" >> "$(dirname "$0")/calls.txt"
+case "$1" in
+  --version) echo 1.19.6; exit 0 ;;
+  debug) exit 0 ;;
+  models) echo opencode-go/glm-5.2; exit 0 ;;
+esac
+exit 64"#,
+    );
+    let calls = || fs::read_to_string(dir.join("calls.txt")).unwrap_or_default();
+    let (ws, home) = setup_synced_bundle_copy("probe-would-write");
+    let reason = "running OpenCode would add \"$schema\" to opencode.json";
+
+    let mut gated = compute_health(&ws, &home);
+    let report = opencode_cli::inspect(stub.to_str(), LIMITS.version);
+    apply_cli_report(&mut gated, Some(&stub), report, LIMITS, Some(reason));
+    assert_eq!(calls(), "--version\n");
+    assert_eq!(gated.cli_unverified.as_deref(), Some(reason));
+    assert_eq!(gated.cli.as_ref().expect("cli").status, "supported");
+    for id in ["default_agent_resolves", "model", "small_model"] {
+        let check = gated.checks.iter().find(|check| check.id == id).expect(id);
+        assert_eq!(check.status, "unknown", "{id}");
+        assert!(
+            check.detail.ends_with(&format!("(not verified: {reason})")),
+            "{id}: {}",
+            check.detail
+        );
+    }
+    let before = compute_health(&ws, &home);
+    assert_eq!(gated.status, before.status);
+    assert_eq!(gated.warnings, before.warnings);
+
+    // Without a reason both probes run, as before.
+    let mut open = compute_health(&ws, &home);
+    apply_cli_probes(&mut open, Some(&stub), LIMITS);
+    assert_eq!(open.cli_unverified, None);
+    let ran = calls();
+    assert!(ran.contains("debug\n") && ran.contains("models\n"), "{ran}");
+
+    // A CLI that is not there is the reason shown, not the write.
+    let mut absent = compute_health(&ws, &home);
+    let report = opencode_cli::inspect(None, LIMITS.version);
+    apply_cli_report(&mut absent, None, report, LIMITS, Some(reason));
+    assert_eq!(absent.cli_unverified, None);
+    cleanup(&ws);
+    cleanup(&home);
+    cleanup(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_the_model_listing_is_not_loaded_while_that_would_write() {
+    let dir = temp_root("models-would-write");
+    let stub = write_stub_opencode(
+        &dir,
+        r#"echo "$1" >> "$(dirname "$0")/calls.txt"
+case "$1" in
+  --version) echo 2.3.2; exit 0 ;;
+  models) echo opencode-go/glm-5.2; exit 0 ;;
+esac
+exit 64"#,
+    );
+    let asked = std::cell::Cell::new(None);
+    let result =
+        list_models_with_executable(Some(stub.clone()), Duration::from_secs(10), &|major| {
+            asked.set(major);
+            Some("running OpenCode would create opencode.jsonc".to_string())
+        });
+    assert_eq!(
+        result.err().as_deref(),
+        Some("the model list was not loaded: running OpenCode would create opencode.jsonc")
+    );
+    // The gate is asked with the major the version probe found, and `models` never ran.
+    assert_eq!(asked.get(), Some(2));
+    assert_eq!(
+        fs::read_to_string(dir.join("calls.txt")).unwrap_or_default(),
+        "--version\n"
+    );
+    let listed = list_models_with_executable(Some(stub), Duration::from_secs(10), &|_| None)
+        .expect("listing");
+    cleanup(&dir);
+    assert_eq!(listed.models, ["opencode-go/glm-5.2"]);
 }
 
 #[cfg(unix)]
