@@ -104,6 +104,11 @@ function opencodeCliRow(cli: OpenCodeCliHealth | null, checked: string | null | 
   }
 }
 
+/** The CLI answers, but the checks that make OpenCode load its config were not run: OpenCode would change a config file. */
+function opencodeUnverifiedRow(health: OpenCodeRuntimeHealth): KvItem[] {
+  return health.cli_unverified ? [{ label: "cli checks", value: `not run · ${health.cli_unverified}`, tone: "dim", wrap: true }] : [];
+}
+
 /** The agent files: `synced · 6/6`, or `installed/bundled` and the files that are not as bundled, grouped by their status: "missing: a.md". */
 function opencodeAgentsRow(health: OpenCodeRuntimeHealth): KvItem {
   const filesByStatus = new Map<string, string[]>();
@@ -158,6 +163,7 @@ function opencodeShellRulesRow(cli: OpenCodeCliHealth | null): KvItem[] {
 function opencodeRows(health: OpenCodeRuntimeHealth): KvItem[] {
   return [
     ...opencodeCliRow(health.cli, health.checked_version),
+    ...opencodeUnverifiedRow(health),
     ...opencodeShellRulesRow(health.cli),
     ...textRow("default agent", health.default_agent),
     ...textRow("autoupdate", health.autoupdate),

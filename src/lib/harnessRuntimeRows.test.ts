@@ -39,6 +39,7 @@ function opencodeHealth(overrides: Partial<OpenCodeRuntimeHealth> = {}): OpenCod
     agent_mismatches: [],
     warnings: [],
     cli: { status: "supported", version: "1.19.3", major: 1, detail: "OpenCode 1.19.3" },
+    cli_unverified: null,
     config_status: "synced",
     config_diverged_keys: [],
     rules_status: "synced",
@@ -71,6 +72,13 @@ describe("runtimeRowsFor", () => {
       expect(row(rows, label)).toEqual({ label, value: "off · target switched off in Settings", tone: "dim" });
     }
     expect(runtimeVerdict({ harness: "claude", health })).toEqual({ text: "synced", tone: "ok" });
+  });
+
+  it("says why the checks that run OpenCode were not run", () => {
+    const reason = 'running OpenCode would add "$schema" to opencode.json';
+    const rows = runtimeRowsFor({ harness: "opencode", health: opencodeHealth({ cli_unverified: reason }) });
+    expect(row(rows, "cli checks")).toEqual({ label: "cli checks", value: `not run · ${reason}`, tone: "dim", wrap: true });
+    expect(row(runtimeRowsFor({ harness: "opencode", health: opencodeHealth({ cli_unverified: null }) }), "cli checks")).toBeUndefined();
   });
 
   it("shows OpenCode's switched-off parts and hides the next action", () => {

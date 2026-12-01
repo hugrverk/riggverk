@@ -1368,6 +1368,7 @@ function opencodeHealth(): OpenCodeRuntimeHealth {
     agent_mismatches: [],
     warnings: [],
     cli: { status: "supported", version: "1.19.3", major: 1, detail: "OpenCode 1.19.3" },
+    cli_unverified: null,
     config_status: !configOn ? "off" : fresh ? "missing" : update ? "diverged" : "synced",
     config_diverged_keys: configOn ? divergedKeys : [],
     rules_status: !rulesOn ? "off" : fresh ? "missing" : "synced",

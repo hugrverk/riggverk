@@ -658,6 +658,8 @@ export interface OpenCodeRuntimeHealth {
   warnings: string[];
   /** Null until the CLI has been probed. */
   cli: OpenCodeCliHealth | null;
+  /** Why the checks that run a config-loading `opencode` command were not run although the CLI answers: running it would change a config file. */
+  cli_unverified: string | null;
   /** `opencode.json` against the bundled render: synced, diverged, missing, invalid or unknown. */
   config_status: string;
   /** Managed keys that differ: top-level names, `mcp.<server>`, `agent.<name>` and `agent.<role>.model`. */
