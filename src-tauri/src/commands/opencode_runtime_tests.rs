@@ -21,6 +21,7 @@ fn compute_health_for(bundle: &Path, home: &Path, major: Option<u32>) -> OpenCod
         &home.join(".config/opencode"),
         Some(&record_root(home)),
         major,
+        [true; 3],
     )
 }
 
@@ -46,6 +47,162 @@ fn write_file(root: &Path, rel: &str, content: &str) {
 
 fn cleanup(root: &PathBuf) {
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn disabled_opencode_config_is_off() {
+    let ws = temp_root("off-config-ws");
+    let home = temp_root("off-config-home");
+    write_file(&ws, "templates/opencode.json", "{}");
+    let health = super::compute_health_in(
+        Some(&ws),
+        &home,
+        &home.join(".config/opencode"),
+        None,
+        None,
+        [true, true, false],
+    );
+    assert_eq!(health.config_status, "off");
+    assert_eq!(health.tui_status, "off");
+    assert_eq!(health.off_parts, ["config"]);
+    let all_off = super::compute_health_in(
+        Some(&ws),
+        &home,
+        &home.join(".config/opencode"),
+        None,
+        Some(2),
+        [false; 3],
+    );
+    assert_eq!(all_off.status, "off");
+    assert_eq!(all_off.rules_status, "off");
+    assert_eq!(all_off.off_parts, ["rules", "agents", "config"]);
+    assert_eq!(all_off.tui_status, "off");
+    assert_eq!(all_off.next_action, "No runtime action needed.");
+}
+
+/// The config target is off and the app's values are out of both files, as a removal leaves
+/// them: that is not a divergence, and a file that is gone is not a missing install.
+#[test]
+fn disabled_opencode_config_does_not_report_removed_values() {
+    let (ws, home) = setup_synced_bundle_copy("off-config-removed");
+    let config_dir = home.join(".config/opencode");
+    let health = |targets: [bool; 3]| {
+        super::compute_health_in(Some(&ws), &home, &config_dir, None, None, targets)
+    };
+    let synced = health([true; 3]);
+    assert_eq!(synced.status, "synced", "{:?}", synced.warnings);
+
+    write_file(
+        &home,
+        ".config/opencode/opencode.json",
+        r#"{"$schema":"https://opencode.ai/config.json"}"#,
+    );
+    write_file(
+        &home,
+        ".config/opencode/tui.json",
+        r#"{"$schema":"https://opencode.ai/tui.json"}"#,
+    );
+    let on = health([true; 3]);
+    assert_eq!(on.status, "diverged");
+    assert_eq!(on.config_status, "diverged");
+    assert!(!on.config_diverged_keys.is_empty());
+    assert_eq!(on.next_action, "Run diff before apply.");
+
+    let off = health([true, true, false]);
+    assert_eq!(off.status, "synced", "{:?}", off.warnings);
+    assert_eq!(off.config_status, "off");
+    assert_eq!(off.tui_status, "off");
+    assert!(off.config_diverged_keys.is_empty());
+    assert!(off.tui_diverged_keys.is_empty());
+    assert_eq!(off.summary, synced.summary);
+    assert_eq!(off.next_action, synced.next_action);
+    assert_eq!(off.warnings, synced.warnings);
+    assert!(!off
+        .checks
+        .iter()
+        .any(|check| check.status == "fail" || check.status == "warn"));
+
+    fs::remove_file(config_dir.join("opencode.json")).unwrap();
+    fs::remove_file(config_dir.join("tui.json")).unwrap();
+    assert_eq!(health([true; 3]).status, "missing");
+    let gone = health([true, true, false]);
+    assert_eq!(gone.status, "synced", "{:?}", gone.warnings);
+    assert_eq!(gone.config_status, "off");
+}
+
+#[test]
+fn disabled_opencode_parts_do_not_contribute_comparison_results() {
+    let (ws, home) = setup_synced_bundle_copy("off-parts");
+    write_file(&ws, "templates/sync/opencode-rules.md", "rules");
+    for missing in [false, true] {
+        if missing {
+            fs::remove_file(home.join(".config/opencode/AGENTS.md")).unwrap();
+        } else {
+            write_file(&home, ".config/opencode/AGENTS.md", "different");
+        }
+        let config_dir = home.join(".config/opencode");
+        let on = super::compute_health_in(Some(&ws), &home, &config_dir, None, None, [true; 3]);
+        let off = super::compute_health_in(
+            Some(&ws),
+            &home,
+            &config_dir,
+            None,
+            None,
+            [false, true, true],
+        );
+        assert_ne!(on.rules_status, "synced");
+        assert_eq!(off.rules_status, "off");
+        assert_eq!(off.off_parts, ["rules"]);
+        assert_eq!(off.status, on.status);
+        assert_eq!(off.summary, on.summary);
+        assert_eq!(off.next_action, on.next_action);
+        assert_eq!(off.warnings, on.warnings);
+        assert_eq!(
+            serde_json::to_value(&off.checks).unwrap(),
+            serde_json::to_value(&on.checks).unwrap()
+        );
+    }
+    write_file(
+        &home,
+        ".config/opencode/opencode.jsonc",
+        r#"{"model":"other"}"#,
+    );
+    let config_dir = home.join(".config/opencode");
+    let health = super::compute_health_in(
+        Some(&ws),
+        &home,
+        &config_dir,
+        None,
+        None,
+        [true, true, false],
+    );
+    assert_eq!(health.config_status, "off");
+    assert!(health.config_precedence.sibling_files.is_empty());
+    assert!(!health
+        .checks
+        .iter()
+        .any(|c| c.id.starts_with("sibling_config:")));
+    assert!(!health.warnings.iter().any(|w| w.contains("opencode.jsonc")));
+    write_file(&home, ".config/opencode/agents/architect.md", "different");
+    for remove in [false, true] {
+        if remove {
+            fs::remove_file(config_dir.join("agents/architect.md")).unwrap();
+        }
+        let off = super::compute_health_in(
+            Some(&ws),
+            &home,
+            &config_dir,
+            None,
+            None,
+            [true, false, false],
+        );
+        assert!(off.agent_mismatches.is_empty());
+        assert!(!off
+            .checks
+            .iter()
+            .any(|c| c.id == "bundled_agents" || c.id == "legacy_scout"));
+        assert_eq!(off.status, "synced", "{:?}", off.warnings);
+    }
 }
 
 fn add_tui(ws: &Path, home: &Path) {
@@ -128,7 +285,10 @@ fn test_health_and_defaults_follow_the_install_bundle_after_workspace_edits() {
             &fs::read_to_string(bundle.join("agents").join(name)).unwrap(),
         );
     }
-    assert_eq!(super::compute_health(&home, None, None).status, "synced");
+    assert_eq!(
+        super::compute_health(&home, None, None, [true; 3]).status,
+        "synced"
+    );
 
     write_file(
         &ws,
@@ -149,7 +309,7 @@ fn test_health_and_defaults_follow_the_install_bundle_after_workspace_edits() {
     write_file(&ws, "templates/sync/opencode-rules.md", "workspace rules");
     write_file(&ws, "agents/architect.md", "workspace agent");
 
-    let health = super::compute_health(&home, None, None);
+    let health = super::compute_health(&home, None, None, [true; 3]);
     assert_eq!(health.status, "synced", "{:?}", health.checks);
     assert_eq!(health.config_status, "synced");
     assert_eq!(health.tui_status, "synced");
@@ -176,12 +336,12 @@ fn test_health_and_defaults_follow_the_install_bundle_after_workspace_edits() {
         r#"{"model":"workspace/main","provider":{"mine":{}}}"#,
     );
     assert_eq!(
-        super::compute_health(&home, None, None).config_status,
+        super::compute_health(&home, None, None, [true; 3]).config_status,
         "diverged"
     );
     install_for(&bundle, &home);
     assert_eq!(
-        super::compute_health(&home, None, None).config_status,
+        super::compute_health(&home, None, None, [true; 3]).config_status,
         "synced"
     );
     let installed: serde_json::Value =
@@ -189,7 +349,7 @@ fn test_health_and_defaults_follow_the_install_bundle_after_workspace_edits() {
             .unwrap();
     assert_eq!(installed["provider"], serde_json::json!({"mine":{}}));
 
-    let unavailable = super::compute_health_with_bundle(None, &home, None, None);
+    let unavailable = super::compute_health_with_bundle(None, &home, None, None, [true; 3]);
     assert_ne!(unavailable.config_status, "synced");
     assert_eq!(unavailable.bundled_agent_count, 0);
     cleanup(&ws);
@@ -239,7 +399,7 @@ fn test_health_and_precedence_read_the_folder_xdg_config_home_names() {
     write_file(&home, ".config/opencode/opencode.json", r#"{"lsp":false}"#);
     write_file(&home, ".config/opencode/config.json", r#"{"lsp":false}"#);
 
-    let health = super::compute_health(&home, None, None);
+    let health = super::compute_health(&home, None, None, [true; 3]);
     assert_eq!(health.status, "synced", "{:?}", health.checks);
     assert_eq!(
         (
@@ -265,12 +425,12 @@ fn test_health_and_precedence_read_the_folder_xdg_config_home_names() {
 
     // A sibling beside the installed file is found in the same folder.
     write_file(&xdg, "opencode/opencode.jsonc", r#"{"model":"mine/other"}"#);
-    assert!(super::compute_health(&home, None, None)
+    assert!(super::compute_health(&home, None, None, [true; 3])
         .config_precedence
         .sibling_files
         .is_empty());
     write_file(&xdg, "opencode/opencode.jsonc", r#"{"lsp":false}"#);
-    let siblings = super::compute_health(&home, None, None)
+    let siblings = super::compute_health(&home, None, None, [true; 3])
         .config_precedence
         .sibling_files;
     assert_eq!(
@@ -280,7 +440,7 @@ fn test_health_and_precedence_read_the_folder_xdg_config_home_names() {
 
     // Without the variable the default folder is read again.
     unsafe { std::env::remove_var("XDG_CONFIG_HOME") };
-    let health = super::compute_health(&home, None, None);
+    let health = super::compute_health(&home, None, None, [true; 3]);
     assert_eq!(
         PathBuf::from(&health.installed_config_path),
         home.join(".config/opencode/opencode.json")

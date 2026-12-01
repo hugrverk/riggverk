@@ -15,6 +15,7 @@ use crate::skill_sources::SkillSources;
 #[derive(Serialize)]
 pub struct CursorProfileHealth {
     pub checked_version: Option<String>,
+    off_parts: Vec<String>,
     status: String,
     profile_root: String,
     profile_root_source: String,
@@ -665,40 +666,69 @@ pub fn get_cursor_profile_health() -> Result<CursorProfileHealth, String> {
     // The data folder only adds the packs' skills to what the install is compared with.
     let workspace_root = super::workspace::setup_workspace_target_path().ok();
     let paths = resolve_cursor_profile_paths()?;
-    let profile_root = cursor_profile_root_display(&paths);
+    let settings = crate::settings::load();
+    let setup_on = crate::settings::surface_targets_enabled(
+        &settings,
+        crate::setup_lifecycle::SetupSurfaceId::CursorAgents,
+    );
+    Ok(compute_health(
+        &root,
+        workspace_root.as_deref(),
+        &paths,
+        setup_on,
+    ))
+}
+
+fn compute_health(
+    root: &Path,
+    workspace_root: Option<&Path>,
+    paths: &CursorProfilePaths,
+    setup_on: bool,
+) -> CursorProfileHealth {
+    let profile_root = cursor_profile_root_display(paths);
     let profile_root_source = "default".to_string();
     let mut warnings = Vec::new();
-    let cursor = cursor_root(&root);
+    let cursor = cursor_root(root);
 
-    let workspace_resources_status = workspace_resources_status(&root, &mut warnings);
-    let manifest_status = manifest_status(&root, &mut warnings);
+    let workspace_resources_status = workspace_resources_status(root, &mut warnings);
+    let manifest_status = manifest_status(root, &mut warnings);
     let user_rules_status = if cursor.join("user-rules.md").is_file() {
         "manual"
     } else {
         "template-missing"
     }
     .to_string();
-    let (global_agents_status, global_agents_count, expected_global_agents_count) =
-        sync_dir_status(&cursor.join("agents"), &paths.agents, "md");
+    let (global_agents_status, global_agents_count, expected_global_agents_count) = if setup_on {
+        sync_dir_status(&cursor.join("agents"), &paths.agents, "md")
+    } else {
+        ("off".into(), 0, 0)
+    };
 
     let (global_skills_status, global_skills_count, expected_global_skills_count) =
         skill_roots_status(
-            Some(&root),
-            workspace_root.as_deref(),
+            Some(root),
+            workspace_root,
             &paths.user_home,
             &cursor_skill_roots(&paths.user_home),
         );
 
-    let mcp_status = global_mcp_status(&paths, &root, &mut warnings);
+    let mcp_status = if setup_on {
+        global_mcp_status(paths, root, &mut warnings)
+    } else {
+        "off".into()
+    };
     let legacy_cleanup_status = legacy_permission_cleanup_status(&paths.permissions)
         .label()
         .to_string();
 
-    let surfaces = [
+    let surfaces: Vec<_> = [
         global_agents_status.as_str(),
         global_skills_status.as_str(),
         mcp_status.as_str(),
-    ];
+    ]
+    .into_iter()
+    .filter(|status| *status != "off")
+    .collect();
     let legacy_cleanup_pending = matches!(
         legacy_permission_cleanup_status(&paths.permissions),
         LegacyPermissionCleanupStatus::Planned
@@ -744,10 +774,15 @@ pub fn get_cursor_profile_health() -> Result<CursorProfileHealth, String> {
         _ => "Review the Cursor setup, then run Install or Update.".into(),
     };
 
-    Ok(CursorProfileHealth {
+    CursorProfileHealth {
         checked_version: crate::harness_versions::get(crate::agent_targets::HarnessId::Cursor)
             .checked_version
             .clone(),
+        off_parts: if setup_on {
+            vec![]
+        } else {
+            vec!["agents".into(), "mcp".into()]
+        },
         status,
         profile_root,
         profile_root_source,
@@ -764,13 +799,107 @@ pub fn get_cursor_profile_health() -> Result<CursorProfileHealth, String> {
         legacy_permission_cleanup_status: legacy_cleanup_status,
         warnings,
         next_action,
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::shell_runtime::path_arg_for_bash;
+
+    #[test]
+    fn disabled_cursor_setup_ignores_invalid_mcp() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("cursor-off-invalid-mcp-{nonce}"));
+        let paths = crate::cursor_profile_paths::cursor_profile_paths_from_root(
+            home.clone(),
+            home.join(".cursor"),
+        );
+        std::fs::create_dir_all(&paths.profile_root).unwrap();
+        std::fs::write(&paths.mcp_config, "{").unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/default-workspace");
+        let on = compute_health(&root, None, &paths, true);
+        assert_eq!(on.mcp_status, "invalid");
+        let health = compute_health(&root, None, &paths, false);
+        assert_eq!(health.mcp_status, "off");
+        assert_eq!(health.global_agents_status, "off");
+        assert_eq!(health.off_parts, ["agents", "mcp"]);
+        assert_eq!(health.global_skills_status, on.global_skills_status);
+        assert!(!health.warnings.iter().any(|w| w.contains("invalid JSON")));
+        std::fs::remove_file(&paths.mcp_config).unwrap();
+        assert_eq!(
+            compute_health(&root, None, &paths, true).mcp_status,
+            "missing"
+        );
+        assert_eq!(compute_health(&root, None, &paths, false).mcp_status, "off");
+        let source = list_files(&cursor_root(&root).join("agents"), "md");
+        let target = paths.agents.join(source[0].file_name().unwrap());
+        std::fs::create_dir_all(&paths.agents).unwrap();
+        std::fs::write(&target, "different").unwrap();
+        for missing in [false, true] {
+            if missing {
+                std::fs::remove_file(&target).unwrap();
+            }
+            assert_ne!(
+                compute_health(&root, None, &paths, true).global_agents_status,
+                "synced"
+            );
+            assert_eq!(
+                compute_health(&root, None, &paths, false).global_agents_status,
+                "off"
+            );
+        }
+    }
+
+    #[test]
+    fn disabled_cursor_setup_rolls_up_the_synced_skills() {
+        let _guard = crate::test_env::guard::lock();
+        let _restore = crate::test_env::guard::EnvRestore::capture();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("cursor-off-synced-{nonce}"));
+        let home = base.join("home");
+        let bundle = base.join("bundle");
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../resources/default-workspace/templates/cursor");
+        let cursor = cursor_root(&bundle);
+        std::fs::create_dir_all(cursor.join("agents")).unwrap();
+        std::fs::create_dir_all(cursor.join("mcp")).unwrap();
+        std::fs::copy(source.join("manifest.json"), cursor.join("manifest.json")).unwrap();
+        std::fs::copy(
+            source.join("mcp/playwright.mcp.json"),
+            cursor.join("mcp/playwright.mcp.json"),
+        )
+        .unwrap();
+        std::fs::write(cursor.join("agents/example.md"), "agent").unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        crate::test_env::set_test_user_dirs(&home);
+        let skill = crate::test_env::write_canonical_skill(&bundle, None, "cursor-off", "body");
+        for root in cursor_skill_roots(&home) {
+            let installed = root.path(&home).unwrap().join("cursor-off");
+            std::fs::create_dir_all(&installed).unwrap();
+            std::fs::copy(&skill, installed.join("SKILL.md")).unwrap();
+        }
+        let paths = crate::cursor_profile_paths::cursor_profile_paths_from_root(
+            home.clone(),
+            home.join(".cursor"),
+        );
+        std::fs::create_dir_all(&paths.agents).unwrap();
+        std::fs::write(paths.agents.join("example.md"), "different").unwrap();
+        std::fs::write(&paths.mcp_config, "{").unwrap();
+        let on = compute_health(&bundle, None, &paths, true);
+        assert_eq!(on.mcp_status, "invalid");
+        let off = compute_health(&bundle, None, &paths, false);
+        assert_eq!(off.global_skills_status, "synced");
+        assert_eq!(off.status, "synced");
+        assert_eq!(off.off_parts, ["agents", "mcp"]);
+        assert!(off.warnings.is_empty());
+    }
 
     #[test]
     fn hardcoded_auth_like_values_are_unsafe() {

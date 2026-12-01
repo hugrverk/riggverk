@@ -28,6 +28,7 @@ pub struct CodexAgentMismatch {
 #[derive(Serialize, Clone, Debug)]
 pub struct CodexRuntimeHealth {
     pub checked_version: Option<String>,
+    pub off_parts: Vec<String>,
     pub status: String,
     pub rules_status: String,
     pub rules_source_path: String,
@@ -500,9 +501,13 @@ fn codex_skill_roots(home_dir: &Path) -> (SkillRoot, SkillRoot) {
 
 /// Health against the app's bundle; the workspace folder's copies play no part. `workspace_root`
 /// is only where the user's kept config keys are recorded: without it nothing is kept.
-pub fn compute_health(home_dir: &Path, workspace_root: Option<&Path>) -> CodexRuntimeHealth {
+pub fn compute_health(
+    home_dir: &Path,
+    workspace_root: Option<&Path>,
+    targets: [bool; 3],
+) -> CodexRuntimeHealth {
     let bundled = crate::setup_roots::bundled_root().ok();
-    compute_health_with_bundle(bundled.as_deref(), workspace_root, home_dir)
+    compute_health_with_bundle(bundled.as_deref(), workspace_root, home_dir, targets)
 }
 
 /// All managed files are compared with the bundled sources that install applies.
@@ -510,7 +515,9 @@ fn compute_health_with_bundle(
     bundled_root: Option<&Path>,
     workspace_root: Option<&Path>,
     home_dir: &Path,
+    targets: [bool; 3],
 ) -> CodexRuntimeHealth {
+    let [rules_on, agents_on, config_on] = targets;
     let source_path = |rel: &str| bundled_root.map(|root| root.join(rel)).unwrap_or_default();
     let rules_source_path = source_path("templates/sync/codex-rules.md");
     let codex_dir = codex_home(home_dir);
@@ -531,7 +538,9 @@ fn compute_health_with_bundle(
     let mut has_fail = false;
     let mut has_warn = false;
 
-    let rules_status: String = if !rules_source_path.is_file() {
+    let rules_status: String = if !rules_on {
+        "off".into()
+    } else if !rules_source_path.is_file() {
         has_fail = true;
         "missing".into()
     } else if !rules_installed_path.is_file() {
@@ -550,17 +559,19 @@ fn compute_health_with_bundle(
         has_warn = true;
         "diverged".into()
     };
-    checks.push(CodexRuntimeCheck {
-        id: "rules".into(),
-        label: "Global AGENTS.md".into(),
-        status: match rules_status.as_str() {
-            "synced" => "pass",
-            "missing" => "fail",
-            _ => "warn",
-        }
-        .into(),
-        detail: rules_installed_path_str.clone(),
-    });
+    if rules_on {
+        checks.push(CodexRuntimeCheck {
+            id: "rules".into(),
+            label: "Global AGENTS.md".into(),
+            status: match rules_status.as_str() {
+                "synced" => "pass",
+                "missing" => "fail",
+                _ => "warn",
+            }
+            .into(),
+            detail: rules_installed_path_str.clone(),
+        });
+    }
 
     // Codex reads AGENTS.override.md instead of AGENTS.md when it has content,
     // which silently drops the Riggverk base block.
@@ -678,6 +689,7 @@ fn compute_health_with_bundle(
         ));
     }
 
+    let agents_before = (has_fail, has_warn, warnings.len(), checks.len());
     let bundled_agents = list_bundled_codex_agents(&agents_source_dir);
     let bundled_agent_count = bundled_agents.len();
     let bundled_set: BTreeSet<String> = bundled_agents.iter().cloned().collect();
@@ -699,7 +711,7 @@ fn compute_health_with_bundle(
         }
     }
 
-    for agent_name in &bundled_agents {
+    for agent_name in bundled_agents.iter().filter(|_| agents_on) {
         let source_path = agents_source_dir.join(agent_name);
         let target_path = agents_target_dir.join(agent_name);
         if !target_path.exists() {
@@ -734,7 +746,7 @@ fn compute_health_with_bundle(
         ));
     }
 
-    let agents_status = if bundled_agent_count == 0 {
+    let mut agents_status = if bundled_agent_count == 0 {
         has_fail = true;
         "missing".into()
     } else if agent_mismatches.is_empty() {
@@ -758,6 +770,15 @@ fn compute_health_with_bundle(
         ),
     });
 
+    if !agents_on {
+        (has_fail, has_warn) = (agents_before.0, agents_before.1);
+        warnings.truncate(agents_before.2);
+        checks.truncate(agents_before.3);
+        agent_mismatches.clear();
+        agents_status = "off".into();
+    }
+
+    let config_before = (has_fail, has_warn, warnings.len(), checks.len());
     let mut model = None;
     let mut model_reasoning_effort = None;
     let mut approval_policy = None;
@@ -765,8 +786,12 @@ fn compute_health_with_bundle(
     let mut sandbox_mode = None;
     let mut app_default_approvals_reviewer = None;
     let mut app_default_tools_approval_mode = None;
-    let template_config = parse_codex_config(&template_config_path);
-    let installed_config = parse_codex_config(&installed_config_path);
+    let template_config = config_on
+        .then(|| parse_codex_config(&template_config_path))
+        .flatten();
+    let installed_config = config_on
+        .then(|| parse_codex_config(&installed_config_path))
+        .flatten();
     // The template with the keys the user keeps substituted: what the installed config is held to.
     let effective_template =
         template_config
@@ -775,7 +800,7 @@ fn compute_health_with_bundle(
             .map(|(template, installed)| {
                 crate::codex_config_keep::assess(workspace_root, home_dir, installed, template)
             });
-    let config_status = if !template_config_path.is_file() {
+    let mut config_status = if !template_config_path.is_file() {
         has_fail = true;
         "missing".into()
     } else if template_config.is_none() {
@@ -799,7 +824,7 @@ fn compute_health_with_bundle(
         has_warn = true;
         "diverged".into()
     };
-    let config_kept: Vec<String> = effective_template
+    let mut config_kept: Vec<String> = effective_template
         .as_ref()
         .map(|assessment| assessment.active.keys().cloned().collect())
         .unwrap_or_default();
@@ -881,6 +906,14 @@ fn compute_health_with_bundle(
         });
     }
 
+    if !config_on {
+        (has_fail, has_warn) = (config_before.0, config_before.1);
+        warnings.truncate(config_before.2);
+        checks.truncate(config_before.3);
+        config_status = "off".into();
+        config_kept.clear();
+    }
+
     let status: String = if has_fail {
         "missing".into()
     } else if has_warn {
@@ -909,6 +942,14 @@ fn compute_health_with_bundle(
         checked_version: crate::harness_versions::get(crate::agent_targets::HarnessId::Codex)
             .checked_version
             .clone(),
+        off_parts: [
+            ("rules", rules_on),
+            ("agents", agents_on),
+            ("config", config_on),
+        ]
+        .into_iter()
+        .filter_map(|(name, on)| (!on).then_some(name.to_string()))
+        .collect(),
         status,
         rules_status,
         rules_source_path: rules_source_path_str,
@@ -951,7 +992,18 @@ pub fn get_codex_runtime_health() -> Result<CodexRuntimeHealth, String> {
     let home_dir = crate::cursor_profile_paths::resolve_user_home()?;
     // Only the record of the keys the user keeps lives there; no workspace folder, no choices.
     let workspace_root = super::workspace::setup_workspace_target_path().ok();
-    Ok(compute_health(&home_dir, workspace_root.as_deref()))
+    let settings = crate::settings::load();
+    use crate::setup_lifecycle::SetupSurfaceId;
+    Ok(compute_health(
+        &home_dir,
+        workspace_root.as_deref(),
+        [
+            SetupSurfaceId::CodexRules,
+            SetupSurfaceId::CodexAgents,
+            SetupSurfaceId::CodexConfig,
+        ]
+        .map(|surface| crate::settings::surface_targets_enabled(&settings, surface)),
+    ))
 }
 
 #[cfg(test)]
@@ -1275,7 +1327,7 @@ apps._default.default_tools_approval_mode = "prompt"
 
     /// Health with the fixture workspace standing in for the bundled install sources.
     fn health_of(ws: &Path, home: &Path) -> CodexRuntimeHealth {
-        compute_health_with_bundle(Some(ws), None, home)
+        compute_health_with_bundle(Some(ws), None, home, [true; 3])
     }
 
     #[test]
@@ -1291,6 +1343,11 @@ apps._default.default_tools_approval_mode = "prompt"
             std::env::remove_var("CODEX_SKILLS_PATH");
             std::env::set_var("RIGGVERK_WORKSPACE_PATH", &ws);
         }
+        crate::settings::mutate_settings(|settings| {
+            settings.enabled_target_ids.push("codex_config".into());
+            Ok(crate::settings::MutationOutcome::Changed)
+        })
+        .expect("enable config target");
         let health = || get_codex_runtime_health().expect("codex health");
         for (source, dest) in [
             ("templates/sync/codex-rules.md", ".codex/AGENTS.md"),
@@ -1618,8 +1675,9 @@ apps._default.default_tools_approval_mode = "prompt"
         let (bundle, runtime, home) = kept_env("kept-health");
         write_file(&home.join(".codex/config.toml"), REVIEWER_AUTO_REVIEW);
 
-        let health_with =
-            |runtime: Option<&Path>| compute_health_with_bundle(Some(&bundle), runtime, &home);
+        let health_with = |runtime: Option<&Path>| {
+            compute_health_with_bundle(Some(&bundle), runtime, &home, [true; 3])
+        };
         assert_eq!(health_with(Some(&runtime)).config_status, "diverged");
 
         keep_in(&runtime, &home, &[("approvals_reviewer", "auto_review")]);
@@ -1886,6 +1944,62 @@ sandbox_mode = "workspace-write"
     }
 
     #[test]
+    fn disabled_codex_rules_do_not_affect_health() {
+        let _guard = crate::test_env::guard::lock();
+        let _restore = crate::test_env::guard::EnvRestore::capture();
+        unsafe {
+            std::env::remove_var("CODEX_HOME");
+            std::env::remove_var("CODEX_SKILLS_PATH");
+        }
+        let (ws, home) = healthy_codex_fixture("off-rules");
+        let baseline = health_of(&ws, &home);
+        write_file(&home.join(".codex/AGENTS.md"), "changed");
+        assert_eq!(health_of(&ws, &home).rules_status, "diverged");
+        let health = compute_health_with_bundle(Some(&ws), None, &home, [false, true, true]);
+        assert_eq!(health.rules_status, "off");
+        assert_eq!(health.status, "synced");
+        assert_eq!(health.off_parts, ["rules"]);
+        assert_eq!(health.summary, baseline.summary);
+        assert_eq!(health.next_action, baseline.next_action);
+        assert_eq!(health.warnings, baseline.warnings);
+        assert!(!health.checks.iter().any(|check| check.id == "rules"));
+        fs::remove_file(home.join(".codex/AGENTS.md")).unwrap();
+        assert_eq!(health_of(&ws, &home).rules_status, "missing");
+        let missing_rules_off =
+            compute_health_with_bundle(Some(&ws), None, &home, [false, true, true]);
+        assert_eq!(missing_rules_off.status, "synced");
+        assert_eq!(missing_rules_off.rules_status, "off");
+        for (path, flags, part) in [
+            (
+                ".codex/agents/repo_scout.toml",
+                [true, false, true],
+                "agents",
+            ),
+            (".codex/config.toml", [true, true, false], "config"),
+        ] {
+            let (ws, home) = healthy_codex_fixture(part);
+            let baseline = health_of(&ws, &home);
+            for content in [Some("different"), None] {
+                if let Some(content) = content {
+                    write_file(&home.join(path), content);
+                } else {
+                    fs::remove_file(home.join(path)).unwrap();
+                }
+                let on = health_of(&ws, &home);
+                assert_ne!(on.status, "synced");
+                let off = compute_health_with_bundle(Some(&ws), None, &home, flags);
+                assert_eq!(off.status, "synced", "{}: {:?}", part, off.warnings);
+                assert_eq!(off.off_parts, [part]);
+                assert_eq!(off.summary, baseline.summary);
+                assert_eq!(off.next_action, baseline.next_action);
+                assert_eq!(off.warnings, baseline.warnings);
+                assert!(off.agent_mismatches.is_empty());
+                assert!(off.config_kept.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn codex_skills_are_checked_in_agents_skills_and_old_codex_home_copies_are_reported() {
         let _guard = crate::test_env::guard::lock();
         let _restore = crate::test_env::guard::EnvRestore::capture();
@@ -1976,7 +2090,7 @@ sandbox_mode = "workspace-write"
         );
 
         // Without a readable bundle nothing is reported as installed.
-        let unreadable = compute_health_with_bundle(None, None, &home);
+        let unreadable = compute_health_with_bundle(None, None, &home, [true; 3]);
         assert_eq!(unreadable.skills_status, "missing");
         assert_eq!(unreadable.skills_expected_count, 0);
         cleanup(&ws);

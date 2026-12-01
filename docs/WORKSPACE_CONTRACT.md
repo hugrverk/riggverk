@@ -23,6 +23,8 @@ Nothing creates the folder at launch. The first write that needs it (a state fil
 
 Validation is read-only. It does not run workspace scripts, install files, or inspect credential-bearing state. Health checks that need the OpenCode generator run the bundled copy, not a script from the data folder. Runtime health (Claude, Codex, Cursor, OpenCode) compares the installed files with the bundle; an old copy in the data folder, edited or not, does not change them, and Codex, Cursor, Claude and OpenCode health need no data folder at all.
 
+A part whose target is switched off (rules, agents, config, or Cursor's MCP entry) reads off in the runtime health: its files are not compared and it takes no part in the verdict, the next step or the warnings.
+
 ## Bundled resources
 
 The default workspace contains the canonical skills under `skills/`, shared semantic agent bodies, harness-native agent adapters, composed rule targets, config templates, runtime scripts, and operator documentation.

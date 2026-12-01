@@ -29,6 +29,7 @@ use crate::skill_sources::SkillSources;
 #[derive(Debug, Clone, Serialize)]
 pub struct ClaudeRuntimeHealth {
     pub checked_version: Option<String>,
+    pub off_parts: Vec<String>,
     /// Whether Claude rules (~/.claude/CLAUDE.md) are synced.
     pub rules_synced: bool,
     /// Whether Claude native agents (~/.claude/agents) are synced.
@@ -256,9 +257,20 @@ fn claude_skills(
 /// Compute Claude runtime health from inspected managed surfaces, plus the skill listing counts.
 /// Rules, agents and skills are installed from the app's bundle, so that is what the installed
 /// files are compared with; the workspace folder plays no part.
-fn compute_health(home: &Path, workspace_root: Option<&Path>) -> ClaudeRuntimeHealth {
+fn compute_health(
+    home: &Path,
+    workspace_root: Option<&Path>,
+    rules_on: bool,
+    agents_on: bool,
+) -> ClaudeRuntimeHealth {
     let bundled = crate::setup_roots::bundled_root().ok();
-    compute_health_with_bundle(bundled.as_deref(), workspace_root, home)
+    compute_health_with_bundle(
+        bundled.as_deref(),
+        workspace_root,
+        home,
+        rules_on,
+        agents_on,
+    )
 }
 
 /// `None` when the bundle cannot be read: nothing is then reported as synced.
@@ -266,10 +278,13 @@ fn compute_health_with_bundle(
     bundled_root: Option<&Path>,
     workspace_root: Option<&Path>,
     home: &Path,
+    rules_on: bool,
+    agents_on: bool,
 ) -> ClaudeRuntimeHealth {
     let rules_synced =
-        bundled_root.is_some_and(|root| check_rules_synced(home, root, workspace_root));
-    let agents_synced = bundled_root.is_some_and(|root| check_agents_synced(home, root));
+        rules_on && bundled_root.is_some_and(|root| check_rules_synced(home, root, workspace_root));
+    let agents_synced =
+        agents_on && bundled_root.is_some_and(|root| check_agents_synced(home, root));
     let skills = claude_skills(bundled_root, workspace_root, home);
     let skills_synced = skills.is_some_and(|status| status.is_synced());
     let installed_count = installed_agent_count(home);
@@ -282,15 +297,19 @@ fn compute_health_with_bundle(
 
     // Every surface must appear in the summary; omitting an unsynced surface
     // makes a broken install read as healthy.
-    let summary = if !home.join(".claude").exists() {
+    let summary = if rules_on && agents_on && !home.join(".claude").exists() {
         "Claude not configured (no ~/.claude directory)".to_string()
     } else {
-        let rules_part = if rules_synced {
+        let rules_part = if !rules_on {
+            "rules off".to_string()
+        } else if rules_synced {
             "rules synced".to_string()
         } else {
             "rules need sync".to_string()
         };
-        let agents_part = if agents_synced {
+        let agents_part = if !agents_on {
+            "agents off".to_string()
+        } else if agents_synced {
             format!("agents synced ({}/{})", installed_count, expected_count)
         } else if installed_count > 0 {
             format!("agents partial ({}/{})", installed_count, expected_count)
@@ -317,6 +336,10 @@ fn compute_health_with_bundle(
         checked_version: crate::harness_versions::get(crate::agent_targets::HarnessId::Claude)
             .checked_version
             .clone(),
+        off_parts: [("rules", rules_on), ("agents", agents_on)]
+            .into_iter()
+            .filter_map(|(name, on)| (!on).then_some(name.to_string()))
+            .collect(),
         rules_synced,
         agents_synced,
         skills_synced,
@@ -341,7 +364,14 @@ pub fn get_claude_runtime_health() -> Result<ClaudeRuntimeHealth, String> {
     let home_path = agent_targets::home_dir()?;
     // The data folder only adds the packs' skills to what the install is compared with.
     let workspace_root = super::workspace::setup_workspace_target_path().ok();
-    Ok(compute_health(&home_path, workspace_root.as_deref()))
+    let settings = crate::settings::load();
+    use crate::setup_lifecycle::SetupSurfaceId;
+    Ok(compute_health(
+        &home_path,
+        workspace_root.as_deref(),
+        crate::settings::surface_targets_enabled(&settings, SetupSurfaceId::ClaudeRules),
+        crate::settings::surface_targets_enabled(&settings, SetupSurfaceId::ClaudeAgents),
+    ))
 }
 
 #[cfg(test)]
@@ -350,6 +380,53 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn disabled_parts_are_reported_off() {
+        let home = temp_dir("off");
+        let ws = temp_dir("off-ws");
+        write_file(&home.join(".claude/CLAUDE.md"), "different");
+        write_file(&ws.join("templates/sync/claude-rules.md"), "rules");
+        let health = compute_health_with_bundle(Some(&ws), None, &home, false, false);
+        let value = serde_json::to_value(&health).unwrap();
+        assert_eq!(value["off_parts"], serde_json::json!(["rules", "agents"]));
+        assert!(health.summary.contains("rules off"));
+        assert!(health.summary.contains("agents off"));
+        for (path, rules_on, agents_on, part) in [
+            (".claude/CLAUDE.md", false, true, "rules"),
+            (".claude/agents/scout.md", true, false, "agents"),
+        ] {
+            let home = temp_dir(part);
+            let ws = temp_dir(&format!("{part}-ws"));
+            write_file(&ws.join("templates/sync/claude-rules.md"), "rules");
+            write_file(&home.join(".claude/CLAUDE.md"), "rules");
+            write_file(&ws.join("templates/claude/agents/scout.md"), "agent");
+            write_file(&home.join(".claude/agents/scout.md"), "agent");
+            write_claude_skill(&ws, &home, "off-test");
+            for content in [Some("different"), None] {
+                if let Some(content) = content {
+                    write_file(&home.join(path), content);
+                } else {
+                    fs::remove_file(home.join(path)).unwrap();
+                }
+                let on = health_of(&ws, &home);
+                assert!(if part == "rules" {
+                    !on.rules_synced
+                } else {
+                    !on.agents_synced
+                });
+                let off = compute_health_with_bundle(Some(&ws), None, &home, rules_on, agents_on);
+                assert_eq!(off.off_parts, [part]);
+                assert!(off.skills_synced);
+                assert!(off.summary.contains(&format!("{part} off")));
+                assert!(if part == "rules" {
+                    off.agents_synced
+                } else {
+                    off.rules_synced
+                });
+            }
+        }
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let nonce = SystemTime::now()
@@ -368,7 +445,7 @@ mod tests {
 
     /// Health with the fixture standing in for the bundle everything is installed from.
     fn health_of(ws: &Path, home: &Path) -> ClaudeRuntimeHealth {
-        compute_health_with_bundle(Some(ws), None, home)
+        compute_health_with_bundle(Some(ws), None, home, true, true)
     }
 
     fn write_claude_skill(ws: &Path, home: &Path, name: &str) {
@@ -657,12 +734,12 @@ mod tests {
             &ws.join("skills/claude-skill/SKILL.md"),
             "---\nname: claude-skill\ndescription: test skill\ntargets: claude\n---\n# older\n",
         );
-        let against_bundle = compute_health_with_bundle(Some(&bundle), None, &home);
+        let against_bundle = compute_health_with_bundle(Some(&bundle), None, &home, true, true);
         assert!(against_bundle.skills_synced);
-        let against_runtime = compute_health_with_bundle(Some(&ws), None, &home);
+        let against_runtime = compute_health_with_bundle(Some(&ws), None, &home, true, true);
         assert!(!against_runtime.skills_synced);
         // Without a readable bundle nothing is reported as synced.
-        let without = compute_health_with_bundle(None, None, &home);
+        let without = compute_health_with_bundle(None, None, &home, true, true);
         assert!(!without.skills_synced);
         assert_eq!(without.expected_skill_count, 0);
     }
