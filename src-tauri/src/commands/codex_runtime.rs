@@ -786,12 +786,10 @@ fn compute_health_with_bundle(
     let mut sandbox_mode = None;
     let mut app_default_approvals_reviewer = None;
     let mut app_default_tools_approval_mode = None;
-    let template_config = config_on
-        .then(|| parse_codex_config(&template_config_path))
-        .flatten();
-    let installed_config = config_on
-        .then(|| parse_codex_config(&installed_config_path))
-        .flatten();
+    // Read whatever the target says: the page shows the installed approval and sandbox values of
+    // a config the app does not manage too. Only the comparison below is dropped for an off target.
+    let template_config = parse_codex_config(&template_config_path);
+    let installed_config = parse_codex_config(&installed_config_path);
     // The template with the keys the user keeps substituted: what the installed config is held to.
     let effective_template =
         template_config
@@ -1941,6 +1939,35 @@ sandbox_mode = "workspace-write"
         add_skill(&ws, &home, "diagnose");
         add_skill(&ws, &home, "tdd");
         (ws, home)
+    }
+
+    /// The config target is off by default: the page still shows the approval and sandbox values
+    /// of the installed file, a config of the user's own included.
+    #[test]
+    fn a_disabled_codex_config_still_shows_the_installed_values() {
+        let _guard = crate::test_env::guard::lock();
+        let _restore = crate::test_env::guard::EnvRestore::capture();
+        unsafe {
+            std::env::remove_var("CODEX_HOME");
+            std::env::remove_var("CODEX_SKILLS_PATH");
+        }
+        let (ws, home) = healthy_codex_fixture("off-config-values");
+        write_file(
+            &home.join(".codex/config.toml"),
+            "approval_policy = \"never\"\nsandbox_mode = \"read-only\"\nmodel = \"mine\"\n",
+        );
+        let on = health_of(&ws, &home);
+        assert_eq!(on.config_status, "diverged");
+        let off = compute_health_with_bundle(Some(&ws), None, &home, [true, true, false]);
+        assert_eq!(off.config_status, "off");
+        assert_eq!(off.status, "synced", "{:?}", off.warnings);
+        assert_eq!(off.approval_policy.as_deref(), Some("never"));
+        assert_eq!(off.sandbox_mode.as_deref(), Some("read-only"));
+        assert_eq!(off.model, on.model);
+        assert!(!off
+            .checks
+            .iter()
+            .any(|check| check.id == "installed_config_valid" || check.id == "configs_match"));
     }
 
     #[test]
