@@ -625,13 +625,25 @@ fn run_persisted_rollback(
                 crate::artifact_registry::ArtifactId::OpenCodeConfig
                     | crate::artifact_registry::ArtifactId::OpenCodeTui
             ) {
-                op.settings_put_back = Some(crate::managed_state::opencode_put_back_by_undo(
+                let mut put_back = crate::managed_state::opencode_put_back_by_undo(
                     &op.artifact,
                     op.backup_rel.as_deref(),
                     backup_dir,
                     workspace_root,
                     home,
-                ));
+                );
+                // A removal put the user's earlier values back where the app's were: the undo
+                // puts the app's back there, and they are the app's again.
+                for path in op
+                    .settings_leaves
+                    .iter()
+                    .flat_map(|leaves| &leaves.restored)
+                {
+                    if !put_back.contains(path) {
+                        put_back.push(path.clone());
+                    }
+                }
+                op.settings_put_back = Some(put_back);
             }
         }
         if let Err(e) = persist_setup_manifest(
@@ -1031,6 +1043,38 @@ fn apply_mcp_entry_removal(
         .map_err(|e| format!("write MCP file {}: {e}", dest.display()))
 }
 
+/// Write the planned content of `opencode.json` or `tui.json` without the app's values: every other
+/// key with its value and its place, an earlier value of the user's back in its place. It is
+/// written only over the file it was planned from, with the writer of that file's own write
+/// (`opencode.json` owner-only, as it can hold provider keys).
+fn apply_opencode_removal(
+    artifact: &crate::artifact_registry::ArtifactId,
+    dest: &Path,
+    root: &Path,
+    rewrite: &setup_transaction::RulesRewrite,
+) -> Result<(), String> {
+    let installed = if dest.exists() {
+        crate::stable_digest::file(dest)?
+    } else {
+        crate::setup_fingerprint::ABSENT_DIGEST.to_string()
+    };
+    let config = *artifact == crate::artifact_registry::ArtifactId::OpenCodeConfig;
+    let name = if config { "opencode.json" } else { "tui.json" };
+    if installed != rewrite.expected_installed_digest {
+        return Err(format!("{name} changed since preview; preview again"));
+    }
+    if config {
+        crate::safe_filesystem::write_private_regular_file_atomic(
+            dest,
+            rewrite.content.as_bytes(),
+            root,
+        )
+    } else {
+        crate::safe_filesystem::write_regular_file_atomic(dest, rewrite.content.as_bytes(), root)
+    }
+    .map_err(|e| format!("write {name} {}: {e}", dest.display()))
+}
+
 /// A skill or agent file is replaced or removed only while it still holds what the backup holds
 /// (or is still absent when nothing was backed up). Otherwise someone edited it after the backup,
 /// and the write would lose that edit, since an undo restores the older backup. Other artifacts
@@ -1058,6 +1102,24 @@ fn ensure_unchanged_since_backup(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_VALIDATION_OF: std::cell::RefCell<Option<crate::artifact_registry::ArtifactId>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Makes the post-apply validation of `artifact` fail on this thread, to test what a failed apply
+/// leaves; `None` ends it.
+#[cfg(test)]
+pub(crate) fn fail_validation_of(artifact: Option<crate::artifact_registry::ArtifactId>) {
+    FAIL_VALIDATION_OF.with(|failing| *failing.borrow_mut() = artifact);
+}
+
+#[cfg(test)]
+fn forced_validation_failure(artifact: &crate::artifact_registry::ArtifactId) -> bool {
+    FAIL_VALIDATION_OF.with(|failing| failing.borrow().as_ref() == Some(artifact))
 }
 
 fn apply_single_artifact(
@@ -1121,6 +1183,18 @@ fn apply_single_artifact(
             sources,
             rules_rewrite,
         );
+    }
+
+    // The removal of the app's values from `opencode.json` or `tui.json` carries the file without
+    // them, written as each file's own write writes it and only over the file it was planned from.
+    if matches!(
+        artifact,
+        crate::artifact_registry::ArtifactId::OpenCodeConfig
+            | crate::artifact_registry::ArtifactId::OpenCodeTui
+    ) {
+        if let Some(rewrite) = rules_rewrite.filter(|_| overwrite.is_none()) {
+            return apply_opencode_removal(artifact, &dest, &root, rewrite);
+        }
     }
 
     // Every Playwright entry starts `npx --prefix <npx prefix>` in the output folder: both exist
@@ -1888,6 +1962,12 @@ fn run_planned_artifacts(
             .map_err(|e| format!("post-apply ordered digest: {e}"))?;
             Ok((managed, full, ordered))
         });
+        #[cfg(test)]
+        let validation =
+            validation.and_then(|digests| match forced_validation_failure(&p.artifact) {
+                true => Err("validation failed: forced by a test".to_string()),
+                false => Ok(digests),
+            });
         let (post_apply_digest, post_apply_full_digest, ordered_digest) = match validation {
             Ok(digests) => digests,
             Err(e) => {
@@ -2639,7 +2719,7 @@ pub fn detect_surface_state(
 }
 
 /// Validate transaction ID format — must be only digits (nanosecond timestamp).
-pub(super) fn validate_transaction_id_format(id: &str) -> bool {
+pub(crate) fn validate_transaction_id_format(id: &str) -> bool {
     if id.is_empty() || id.len() > 64 {
         return false;
     }
@@ -2734,9 +2814,51 @@ pub fn get_installation_status(
         .collect::<Result<_, _>>()?;
     let ws_root = setup_workspace_target_path()?;
     let home = user_home()?;
-    let surface_ids =
-        requested_or_retiring_surfaces(canonical_surfaces(parsed), &settings, &ws_root, &home)?;
+    let requested = canonical_surfaces(parsed);
+    let candidates = if requested.is_empty() {
+        SetupSurfaceId::ALL.to_vec()
+    } else {
+        requested.clone()
+    };
+    let mut surface_ids = requested_or_retiring_surfaces(requested, &settings, &ws_root, &home)?;
+    let unnamed: Vec<SetupSurfaceId> = candidates
+        .into_iter()
+        .filter(|surface| !surface_ids.contains(surface))
+        .collect();
+    surface_ids.extend(noted_surfaces(&unnamed, &settings, &ws_root, &home));
     crate::installation_status::status_for_surfaces(&surface_ids, &ws_root, &home)
+}
+
+/// The surfaces of `requested` the target gate drops whose status still has a note to give: every
+/// target of the surface is off, its harness is on, and the app's values stay in a file it does not
+/// edit (see `setup_transaction::opencode_noted` and `setup_transaction::mcp_entry_noted`). The
+/// status names them; a preview or an apply
+/// never does.
+fn noted_surfaces(
+    requested: &[SetupSurfaceId],
+    settings: &crate::settings::AppSettings,
+    ws_root: &Path,
+    home: &Path,
+) -> Vec<SetupSurfaceId> {
+    requested
+        .iter()
+        .copied()
+        .filter(|surface| {
+            !crate::settings::surface_enabled(settings, *surface)
+                && surface
+                    .harness()
+                    .is_some_and(|harness| crate::settings::harness_enabled(settings, harness))
+        })
+        .filter(|surface| {
+            if *surface == SetupSurfaceId::OpenCodeConfig {
+                setup_transaction::opencode_noted(ws_root, home)
+            } else {
+                setup_transaction::mcp_entry_artifact(*surface).is_some_and(|artifact| {
+                    setup_transaction::mcp_entry_noted(&artifact, ws_root, home)
+                })
+            }
+        })
+        .collect()
 }
 
 fn reject_disabled_surfaces(
@@ -2794,8 +2916,8 @@ fn gate_requested_surfaces(
 
 /// The surfaces of `requested` the target gate drops that the next Update still has to clean up:
 /// every target of the surface is off, its harness is on, and the app's values are still in the
-/// file (see `setup_transaction::claude_settings_retiring` and
-/// `setup_transaction::mcp_entry_retiring`). Of Cursor's two surfaces only the MCP file retires:
+/// file (see `setup_transaction::claude_settings_retiring`,
+/// `setup_transaction::mcp_entry_retiring` and `setup_transaction::opencode_retiring`). Of Cursor's two surfaces only the MCP file retires:
 /// its agent files stay as they are.
 fn retiring_surfaces(
     requested: &[SetupSurfaceId],
@@ -2815,6 +2937,8 @@ fn retiring_surfaces(
         .filter(|surface| {
             if *surface == SetupSurfaceId::ClaudeConfig {
                 setup_transaction::claude_settings_retiring(ws_root, home)
+            } else if *surface == SetupSurfaceId::OpenCodeConfig {
+                setup_transaction::opencode_retiring(ws_root, home)
             } else {
                 setup_transaction::mcp_entry_artifact(*surface).is_some_and(|artifact| {
                     setup_transaction::mcp_entry_retiring(&artifact, ws_root, home)
@@ -3052,6 +3176,12 @@ fn attach_opencode_details(
                 p.artifact.resolve_dest(home, workspace_root),
                 p.artifact.resolve_source(sources),
             ) {
+                // A removal names each path it takes out or puts back.
+                _ if p.rules_rewrite.is_some() => p
+                    .settings
+                    .as_ref()
+                    .map(|leaves| crate::opencode_review::removal_lines(&p.artifact, leaves))
+                    .unwrap_or_default(),
                 (Ok(dest), Some(source)) => crate::opencode_review::artifact_lines(
                     &p.artifact,
                     p.kind,

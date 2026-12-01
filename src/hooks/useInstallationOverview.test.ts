@@ -75,7 +75,8 @@ describe("useInstallationOverview", () => {
     expect(requested).toContainEqual(["codex_rules", "skills"]);
     // claude_config is named with its targets off: the backend reports it only while it has values to take out.
     expect(requested).toContainEqual(["claude_rules", "claude_config", "skills"]);
-    expect(requested).toContainEqual(["skills"]);
+    // OpenCode's config is named with its target off too, for the app's values in its two files.
+    expect(requested).toContainEqual(["open_code_config", "skills"]);
     expect(requested.flat()).not.toContain("codex_config");
     expect(requested.flat()).not.toContain("claude_agents");
     // So is Cursor's MCP file, for its Playwright entry; its agents are not.

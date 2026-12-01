@@ -61,6 +61,12 @@ pub struct ManagedArtifactRecord {
     /// that value was is not known, so the earlier value is never recorded as the user's.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub origin_unknown: BTreeSet<String>,
+    /// `opencode.json` and `tui.json` only: the last write of the file was the removal of the
+    /// app's values (its target off). The next write with the target on is then planned as for a
+    /// file without a record: the user may have changed anything meanwhile, and the write goes
+    /// over it, pointing to what it replaces.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub after_removal: bool,
 }
 
 /// Where the value a path held before the app wrote over it can be found.
@@ -329,6 +335,7 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
                         role_models: Default::default(),
                         replaced: Default::default(),
                         origin_unknown: Default::default(),
+                        after_removal: false,
                         owned_values: None,
                     },
                 );
@@ -339,10 +346,12 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
             _ => {}
         }
     }
-    for planned in selected
-        .iter()
-        .filter(|planned| planned.kind == crate::setup_lifecycle::OperationKind::NoChange)
-    {
+    // Nothing is adopted while the OpenCode target is off: a `NoChange` then says only that nothing
+    // is taken out of the file, not that it is what the app writes.
+    for planned in selected.iter().filter(|planned| {
+        planned.kind == crate::setup_lifecycle::OperationKind::NoChange
+            && !crate::setup_transaction::opencode_planned_while_off(&planned.artifact)
+    }) {
         let identity = artifact_identity(&planned.artifact);
         if records.contains_key(&identity) {
             continue;
@@ -373,6 +382,7 @@ pub fn next_state_from_operations<R: SourceRoot + ?Sized>(
                 role_models: Default::default(),
                 replaced: Default::default(),
                 origin_unknown: Default::default(),
+                after_removal: false,
                 owned_values: None,
             },
         );
@@ -988,6 +998,9 @@ pub(crate) fn opencode_file_paths(
     let mut paths = Paths::default();
     if *artifact == ArtifactId::OpenCodeTui {
         for key in crate::opencode_tui::managed_keys().unwrap_or_default() {
+            if key == "$schema" {
+                continue;
+            }
             if let Some(value) = config.get(key) {
                 paths
                     .values
@@ -997,6 +1010,9 @@ pub(crate) fn opencode_file_paths(
         return paths;
     }
     for (path, value) in crate::commands::managed_opencode_paths(config) {
+        if path == "$schema" {
+            continue;
+        }
         let digest = match value {
             Some(value) => crate::claude_settings::value_digest(value),
             None => {
@@ -1020,11 +1036,16 @@ pub(crate) struct EarlierValues {
 impl EarlierValues {
     /// What `record` knows per path; `None` for a record of an older version (no `owned_values`).
     fn of(record: &ManagedArtifactRecord) -> Option<Self> {
-        Some(Self {
+        // Schema is written by OpenCode itself; even records from earlier builds cannot own it.
+        let mut values = Self {
             owned: record.owned_values.clone()?,
             replaced: record.replaced.clone(),
             origin_unknown: record.origin_unknown.clone(),
-        })
+        };
+        values.owned.remove("$schema");
+        values.replaced.remove("$schema");
+        values.origin_unknown.remove("$schema");
+        Some(values)
     }
 
     fn lists_a_path(&self) -> bool {
@@ -1180,6 +1201,8 @@ fn read_opencode_file_paths(artifact: &ArtifactId, path: &Path) -> Option<Paths>
 /// an older version is left as it is until a write. Without a write, a file that cannot be read
 /// strictly keeps the record as it was; after a write that cannot be read (the backup or the file
 /// it left), the record knows nothing per path, as one of an older version.
+/// A removal of the app's values records no value as the app's: it only ends what the file, as
+/// the removal left it, no longer holds.
 fn record_opencode_values<R: SourceRoot + ?Sized>(
     records: &mut HashMap<String, ManagedArtifactRecord>,
     bundled_root: &R,
@@ -1225,6 +1248,30 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
             }
             continue;
         };
+        // A removal of the app's values (it carries the paths it changed): a path it took out or
+        // put back is not the app's any more, and every path it left stays as it was, all decided
+        // by the file as the removal left it. A record without per-path fields keeps none. The
+        // role models stay the record's proof of what the app wrote: a role model the removal left
+        // (of unknown origin, or not provable) is still the app's. Only that removal gives these
+        // files leaves (`setup_transaction::opencode_plan_when_off`); a write that ever carries
+        // leaves of its own needs another mark here.
+        if operation.settings_leaves.is_some() {
+            if let Some(mut known) = known {
+                let file = artifact
+                    .resolve_dest(home, runtime_root)
+                    .ok()
+                    .and_then(|dest| read_opencode_file_paths(&artifact, &dest));
+                if let Some(file) = file {
+                    end_changed_paths(&mut known, &file);
+                    known.put_into(record);
+                }
+            }
+            if let Some(before) = before {
+                record.role_models = before.role_models.clone();
+            }
+            record.after_removal = true;
+            continue;
+        }
         let written = transaction.and_then(|transaction| {
             let backup = match &operation.backup_rel {
                 None => None,
@@ -1249,6 +1296,11 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
             let dest = artifact.resolve_dest(home, runtime_root).ok()?;
             let file_after = read_opencode_file_paths(&artifact, &dest)?;
             Some(match (before, known.clone()) {
+                // The first write after a removal records as one over a file without a record:
+                // every value it goes over that is not equal to the app's is pointed to.
+                (Some(before), None) if before.after_removal => {
+                    after_write(None, &file_before, &file_after, transaction.id)
+                }
                 (Some(_), None) => {
                     let set = opencode_written_paths(&artifact, bundled_root, home)?;
                     after_older_write(&file_before, &file_after, &set)
@@ -1310,6 +1362,8 @@ pub(crate) fn opencode_put_back_by_undo(
         })
         .collect()
 }
+
+pub(crate) mod opencode_removal;
 
 /// Test helper: for the records of `opencode.json` and `tui.json` and the files as they are now,
 /// every `replaced` path is owned or absent from the file, every `origin_unknown` path is owned,
@@ -1526,6 +1580,7 @@ mod tests {
                 role_models: Default::default(),
                 replaced: Default::default(),
                 origin_unknown: Default::default(),
+                after_removal: false,
                 owned_values: None,
             }],
         };
@@ -1549,6 +1604,7 @@ mod tests {
             role_models: Default::default(),
             replaced: Default::default(),
             origin_unknown: Default::default(),
+            after_removal: false,
             owned_values: None,
         }
     }
@@ -1654,6 +1710,7 @@ mod tests {
                 role_models: Default::default(),
                 replaced: Default::default(),
                 origin_unknown: Default::default(),
+                after_removal: false,
                 owned_values: Some(
                     owned
                         .iter()
@@ -1730,6 +1787,7 @@ mod tests {
                     })
                     .collect(),
                 origin_unknown: Default::default(),
+                after_removal: false,
             }],
         };
         let previous =
@@ -1767,6 +1825,7 @@ mod tests {
             role_models: [("build".to_string(), "model".to_string())].into(),
             replaced: Default::default(),
             origin_unknown: Default::default(),
+            after_removal: false,
             owned_values: Some(
                 [(
                     "skillOverrides.retro".to_string(),
@@ -2124,6 +2183,7 @@ mod tests {
                 )]
                 .into(),
                 origin_unknown: Default::default(),
+                after_removal: false,
             }],
         };
         let operation = crate::setup_transaction::ArtifactManifestOperation {
@@ -2188,6 +2248,7 @@ mod tests {
                 owned_values: Some(Default::default()),
                 replaced: Default::default(),
                 origin_unknown: Default::default(),
+                after_removal: false,
             }],
         };
         let operation = crate::setup_transaction::ArtifactManifestOperation {
@@ -2356,6 +2417,7 @@ mod tests {
             owned_values: owned.map(|path| [(path.to_string(), digest(path))].into()),
             replaced: Default::default(),
             origin_unknown: Default::default(),
+            after_removal: false,
         };
         let state = |artifacts: Vec<ManagedArtifactRecord>| ManagedState {
             schema_version: MANAGED_STATE_SCHEMA_VERSION,
@@ -2393,6 +2455,7 @@ mod tests {
                 owned_values: None,
                 replaced: Default::default(),
                 origin_unknown: Default::default(),
+                after_removal: false,
             }],
         };
         let raw = serde_json::to_vec_pretty(&state).unwrap();
@@ -2402,6 +2465,60 @@ mod tests {
             end_opencode_ownership_the_files_lack(&raw, &base, &base.join("home")),
             None
         );
+    }
+
+    #[test]
+    fn the_mark_of_a_removal_is_additive_and_the_2026_11_14_reader_drops_it() {
+        #[derive(Serialize, Deserialize)]
+        struct Record2026_11_14 {
+            identity: String,
+            hash: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            surface: Option<String>,
+            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+            role_models: BTreeMap<String, String>,
+        }
+        let record = ManagedArtifactRecord {
+            identity: artifact_identity(&ArtifactId::OpenCodeConfig),
+            hash: crate::stable_digest::bytes(b"projection"),
+            surface: Some("open_code_config".into()),
+            role_models: Default::default(),
+            owned_values: Some(Default::default()),
+            replaced: Default::default(),
+            origin_unknown: Default::default(),
+            after_removal: true,
+        };
+        let written = serde_json::to_value(&record).unwrap();
+        assert_eq!(written["after_removal"], serde_json::json!(true));
+        let older: Record2026_11_14 = serde_json::from_value(written).expect("older reader");
+        let rewritten: ManagedArtifactRecord =
+            serde_json::from_value(serde_json::to_value(&older).unwrap()).unwrap();
+        assert!(!rewritten.after_removal);
+        // Without the mark nothing is written: a record reads as before.
+        assert!(serde_json::to_value(&rewritten)
+            .unwrap()
+            .get("after_removal")
+            .is_none());
+    }
+
+    #[test]
+    fn a_strip_keeps_the_mark_of_a_removal() {
+        let identity = artifact_identity(&ArtifactId::OpenCodeConfig);
+        let state = serde_json::json!({
+            "schema_version": MANAGED_STATE_SCHEMA_VERSION,
+            "bundled_version": crate::stable_digest::bytes(b"bundle"),
+            "artifacts": [{
+                "identity": identity,
+                "hash": crate::stable_digest::bytes(b"projection"),
+                "owned_values": {},
+                "after_removal": true,
+            }],
+        });
+        let raw = serde_json::to_vec(&state).unwrap();
+        let stripped = strip_opencode_values(&raw, &[identity.clone()].into()).expect("strip");
+        let state: ManagedState = serde_json::from_slice(&stripped).unwrap();
+        assert_eq!(state.artifacts[0].owned_values, None);
+        assert!(state.artifacts[0].after_removal);
     }
 
     #[test]
@@ -2438,6 +2555,7 @@ mod tests {
             )]
             .into(),
             origin_unknown: ["permission".to_string()].into(),
+            after_removal: false,
         };
         let written = serde_json::to_value(&record).unwrap();
         assert_eq!(
@@ -2458,6 +2576,7 @@ mod tests {
                 owned_values: None,
                 replaced: BTreeMap::new(),
                 origin_unknown: BTreeSet::new(),
+                after_removal: false,
                 ..record
             }
         );
@@ -2526,6 +2645,7 @@ mod tests {
             role_models: Default::default(),
             replaced: Default::default(),
             origin_unknown: Default::default(),
+            after_removal: false,
             owned_values: None,
         };
         let previous = ManagedState {

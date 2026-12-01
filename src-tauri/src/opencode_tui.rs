@@ -179,7 +179,7 @@ pub fn render_restored(installed: &Path, backup: &Path) -> Result<String, String
     render(merge(current, &managed_projection(&previous, keys), keys))
 }
 
-fn render(config: Map<String, Value>) -> Result<String, String> {
+pub(crate) fn render(config: Map<String, Value>) -> Result<String, String> {
     serde_json::to_string_pretty(&Value::Object(config))
         .map(|text| text + "\n")
         .map_err(|e| format!("serialize tui.json: {e}"))

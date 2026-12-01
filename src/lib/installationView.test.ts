@@ -38,6 +38,35 @@ const SETTINGS = {
 };
 
 describe("surfaceRowsFor", () => {
+  it("shows the backend's note for a surface whose target is off while the app's values stay in its file", () => {
+    const openCodeNote = "off · Riggverk's values stay in opencode.json: the file has comments";
+    const opencode = entry("opencode", status("current", [
+      { surface: "open_code_config", label: "OpenCode config", state: "current", detail: openCodeNote },
+    ]));
+    const openCodeOff = { enabled_harness_ids: ["opencode" as const], enabled_target_ids: ["opencode_rules", "opencode_agents"] };
+    const row = surfaceRowsFor("opencode", opencode, openCodeOff).find(candidate => candidate.surface === "open_code_config")!;
+    // What the page shows today: the note, with the state the status reports ("current").
+    expect(row).toMatchObject({ detail: openCodeNote, state: "current", targetId: "opencode_config" });
+    const harnessRow = harnessRowsFor("opencode", opencode, openCodeOff, []).find(candidate => candidate.surface === "open_code_config")!;
+    expect(harnessRow).toMatchObject({ detail: openCodeNote, state: "current", targetEnabled: false });
+
+    const cursorNote = "off · Riggverk's playwright entry stays in mcp.json: the file has comments";
+    const cursor = entry("cursor", status("current", [
+      { surface: "cursor_mcp", label: "Cursor MCP", state: "current", detail: cursorNote },
+    ]));
+    const cursorOff = { enabled_harness_ids: ["cursor" as const], enabled_target_ids: [] };
+    expect(surfaceRowsFor("cursor", cursor, cursorOff).find(candidate => candidate.surface === "cursor_mcp")).toMatchObject({
+      detail: cursorNote,
+      state: "current",
+      targetId: "cursor_setup",
+    });
+    expect(harnessRowsFor("cursor", cursor, cursorOff, []).find(candidate => candidate.surface === "cursor_mcp")).toMatchObject({
+      detail: cursorNote,
+      state: "current",
+      targetEnabled: false,
+    });
+  });
+
   it("lists surfaces whose target toggle is off as off, without reading them from the status", () => {
     const claude = entry("claude", status("current", [surface("claude_rules", "current"), surface("claude_agents", "update_available"), surface("skills", "conflict")]));
     const rows = surfaceRowsFor("claude", claude, SETTINGS);

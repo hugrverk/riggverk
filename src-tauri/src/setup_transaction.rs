@@ -966,10 +966,21 @@ pub fn compute_plan_fingerprint_with(
         parts.push(format!("source:{source_digest}"));
         // An old workspace copy left in place is never written, and may be a link the digest
         // refuses to follow. Its kind is fingerprinted: a copy that turns removable changes it.
+        // So is an OpenCode file the removal of the app's values leaves because the app does not
+        // edit it (linked, not strict JSON): its managed digest may not be readable, and it is
+        // never written.
+        let refused_by_removal = artifact_ops.iter().any(|op| {
+            op.artifact == *artifact
+                && op.kind == OperationKind::NoChange
+                && is_opencode_file(artifact)
+                && matches!(op.mcp, Some(crate::light_mcp::EntryState::Refused(_)))
+        });
         let installed_digest = if planned_kind == Some(OperationKind::Manual)
             && matches!(artifact, ArtifactId::WorkspaceFile(_))
         {
             "left-in-place".to_string()
+        } else if refused_by_removal {
+            "refused".to_string()
         } else {
             match crate::setup_fingerprint::artifact_installed_managed_digest(
                 artifact,
@@ -998,12 +1009,14 @@ pub fn compute_plan_fingerprint_with(
             parts.push(format!("operation:{:?}", op.kind));
             // The managed digest of settings.json covers the attribution values only; what a
             // write of the overrides does is the content it was planned to write. So is what the
-            // removal of a Playwright entry does: the file without it.
+            // removal of a Playwright entry does (the file without it), and the removal of the
+            // app's values from `opencode.json` or `tui.json`, which can put earlier values back.
             let carries_content = op
                 .settings
                 .as_ref()
                 .is_some_and(crate::claude_settings::Leaves::touches_overrides)
-                || mcp_entry_paths(&op.artifact).is_some();
+                || mcp_entry_paths(&op.artifact).is_some()
+                || is_opencode_file(&op.artifact);
             if let (Some(rewrite), true) = (&op.rules_rewrite, carries_content) {
                 parts.push(format!(
                     "content:{}:{}",
@@ -2284,13 +2297,33 @@ fn mcp_entry_plan_when_off(
     } else {
         Default::default()
     };
-    Some(mcp_removal_plan(
-        artifact,
-        workspace_root,
-        home,
-        &owned,
-        may_own,
-    ))
+    let plan = mcp_removal_plan(artifact, workspace_root, home, &owned, may_own);
+    // A target that is off never nags: a file the app does not edit keeps the entry, and the status
+    // says why. Cursor's file has no reader's refusal of its own; the strict reader names it.
+    if may_own
+        && matches!(
+            plan.kind,
+            OperationKind::Conflict | OperationKind::Unavailable
+        )
+    {
+        let refusal = match plan.state {
+            Some(crate::light_mcp::EntryState::Refused(refusal)) => Some(refusal),
+            _ if *artifact == ArtifactId::CursorMcp => artifact
+                .resolve_dest(home, workspace_root)
+                .ok()
+                .and_then(|dest| crate::light_mcp::read_object(&dest).err()),
+            _ => None,
+        };
+        if let Some(refusal) = refusal {
+            return Some(McpPlan {
+                state: Some(crate::light_mcp::EntryState::Refused(refusal)),
+                kind: OperationKind::NoChange,
+                previous_state: PreviousState::MergeableConfigFile,
+                settings: None,
+            });
+        }
+    }
+    Some(plan)
 }
 
 /// What a write of the Playwright entry of `artifact` adds, for the review and the ownership
@@ -2313,8 +2346,8 @@ fn mcp_write_leaves(
 
 /// Whether the next Update still has to take the app's Playwright entry out of the MCP file of
 /// `artifact` while its target is off: the record owns the entry and the file still holds it as
-/// the app wrote it, or the record may own one in a file the app does not edit (a conflict, shown
-/// with its reason). Such a surface is planned although its target is off.
+/// the app wrote it. Such a surface is planned although its target is off; one whose file the app
+/// does not edit is not (see [`mcp_entry_noted`]).
 pub(crate) fn mcp_entry_retiring(
     artifact: &ArtifactId,
     workspace_root: &Path,
@@ -2325,11 +2358,147 @@ pub(crate) fn mcp_entry_retiring(
         .map(|state| state.artifacts)
         .unwrap_or_default();
     mcp_entry_plan_when_off(artifact, workspace_root, home, &records).is_some_and(|plan| {
-        plan.kind == OperationKind::Conflict
-            || plan
-                .settings
-                .is_some_and(|(_, leaves)| !leaves.removed.is_empty())
+        plan.settings
+            .is_some_and(|(_, leaves)| !leaves.removed.is_empty())
     })
+}
+
+/// Whether the status of the MCP surface of `artifact` has a note to give while its target is
+/// off: the app's Playwright entry stays in a file the app does not edit while the record may own
+/// it there. Such a surface is in the status, never in a preview or an apply.
+pub(crate) fn mcp_entry_noted(artifact: &ArtifactId, workspace_root: &Path, home: &Path) -> bool {
+    let records = crate::managed_state::read_managed_state(workspace_root)
+        .map(|state| state.artifacts)
+        .unwrap_or_default();
+    mcp_entry_plan_when_off(artifact, workspace_root, home, &records).is_some_and(|plan| {
+        plan.kind == OperationKind::NoChange
+            && matches!(plan.state, Some(crate::light_mcp::EntryState::Refused(_)))
+    })
+}
+
+/// The plan of `opencode.json`, `tui.json` or the Playwright config file they point to while the
+/// target of the OpenCode config is off: the removal of the app's values from the two files, and
+/// no change of the Playwright config. Never their regular write. Nothing is removed while the
+/// harness is off (turning it off never removes anything) or the file has no record. `None` for
+/// every other artifact, and while the target is on or the settings cannot be read: the regular
+/// plan then decides, and nothing is removed from a guess.
+fn opencode_plan_when_off(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+    records: &[crate::managed_state::ManagedArtifactRecord],
+) -> Option<McpPlan> {
+    use crate::managed_state::opencode_removal::{plan_removal, RemovalPlan};
+    if !matches!(
+        artifact,
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui | ArtifactId::OpenCodePlaywrightMcp
+    ) {
+        return None;
+    }
+    let (wanted, harness) = mcp_entry_wanted(artifact)?;
+    if wanted {
+        return None;
+    }
+    let plan = |kind, previous_state, state, settings| McpPlan {
+        state,
+        kind,
+        previous_state,
+        settings,
+    };
+    let no_change = || {
+        let exists = artifact
+            .resolve_dest(home, workspace_root)
+            .is_ok_and(|dest| dest.exists());
+        let previous_state = if exists {
+            PreviousState::MergeableConfigFile
+        } else {
+            PreviousState::Absent
+        };
+        plan(OperationKind::NoChange, previous_state, None, None)
+    };
+    let identity = crate::managed_state::artifact_identity(artifact);
+    let record = records.iter().find(|record| record.identity == identity);
+    let (true, Some(record), false) = (
+        harness,
+        record,
+        *artifact == ArtifactId::OpenCodePlaywrightMcp,
+    ) else {
+        return Some(no_change());
+    };
+    Some(match plan_removal(artifact, workspace_root, home, record) {
+        RemovalPlan::Nothing => no_change(),
+        // A target that is off never nags: the app's values stay in a file it does not edit, and
+        // the status says why (`installation_status::opencode_removal_detail`).
+        RemovalPlan::Refused(refusal) => plan(
+            OperationKind::NoChange,
+            PreviousState::MergeableConfigFile,
+            Some(crate::light_mcp::EntryState::Refused(refusal)),
+            None,
+        ),
+        // The leaves mark the operation as this removal for the record pass
+        // (`managed_state::record_opencode_values`): a regular write of these files carries none.
+        RemovalPlan::Write {
+            content,
+            expected_installed_digest,
+            leaves,
+        } => plan(
+            OperationKind::Update,
+            PreviousState::MergeableConfigFile,
+            None,
+            Some((
+                RulesRewrite {
+                    content,
+                    expected_installed_digest,
+                },
+                leaves,
+            )),
+        ),
+    })
+}
+
+/// Whether `artifact` is one of the OpenCode config's files and is planned while that target is
+/// off (see [`opencode_plan_when_off`]): its `NoChange` then proves nothing about who wrote it.
+pub(crate) fn opencode_planned_while_off(artifact: &ArtifactId) -> bool {
+    matches!(
+        artifact,
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui | ArtifactId::OpenCodePlaywrightMcp
+    ) && mcp_entry_wanted(artifact).is_some_and(|(wanted, _)| !wanted)
+}
+
+/// Whether the next Update still has to take the app's values out of `opencode.json` or
+/// `tui.json` while the target of the OpenCode config is off: a removal would remove or put back a
+/// value. A file whose values are all left (changed, of unknown origin, not provable, a model), and
+/// one the app does not edit, do not retire. Such a surface is planned although its target is off.
+pub(crate) fn opencode_retiring(workspace_root: &Path, home: &Path) -> bool {
+    // The records on disk are all the planner has for these two files too: the bootstrap never
+    // infers a record of them (`managed_bootstrap::historical_identity_and_path_class` knows no
+    // config file, and its other sources are workspace files and skills).
+    let records = crate::managed_state::read_managed_state(workspace_root)
+        .map(|state| state.artifacts)
+        .unwrap_or_default();
+    [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui]
+        .iter()
+        .any(|artifact| {
+            opencode_plan_when_off(artifact, workspace_root, home, &records)
+                .is_some_and(|plan| plan.settings.is_some())
+        })
+}
+
+/// Whether the status of the OpenCode config has a note to give while its target is off: the
+/// app's values stay in `opencode.json` or `tui.json` because the app does not edit the file (see
+/// [`opencode_plan_when_off`]). Such a surface is in the status, never in a preview or an apply.
+pub(crate) fn opencode_noted(workspace_root: &Path, home: &Path) -> bool {
+    let records = crate::managed_state::read_managed_state(workspace_root)
+        .map(|state| state.artifacts)
+        .unwrap_or_default();
+    [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui]
+        .iter()
+        .any(|artifact| {
+            opencode_plan_when_off(artifact, workspace_root, home, &records).is_some_and(|plan| {
+                plan.kind == OperationKind::NoChange
+                    && matches!(plan.state, Some(crate::light_mcp::EntryState::Refused(_)))
+            })
+        })
 }
 
 /// The paths an undo of the write that changed `leaves` puts back into the MCP file of `artifact`
@@ -2361,10 +2530,20 @@ pub(crate) fn mcp_put_back_by_undo(
 }
 
 /// Whether `planned` writes the content it carries (validated as exactly that content): every write
-/// of Claude's `settings.json`, and a removal of a Playwright entry.
+/// of Claude's `settings.json`, a removal of a Playwright entry, and a removal of the app's values
+/// from `opencode.json` or `tui.json`.
 pub fn writes_planned_content(planned: &PlannedArtifact) -> bool {
     planned.artifact == ArtifactId::ClaudeSettings
-        || (mcp_entry_paths(&planned.artifact).is_some() && planned.rules_rewrite.is_some())
+        || ((mcp_entry_paths(&planned.artifact).is_some() || is_opencode_file(&planned.artifact))
+            && planned.rules_rewrite.is_some())
+}
+
+/// `opencode.json` or `tui.json`.
+fn is_opencode_file(artifact: &ArtifactId) -> bool {
+    matches!(
+        artifact,
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui
+    )
 }
 
 /// Why `opencode.json` is left alone, for the review, when its text is the reason: it has
@@ -2953,7 +3132,14 @@ pub fn plan_artifacts_for_surfaces_with(
         seen.insert(crate::managed_state::artifact_identity(&artifact));
         let surface = artifact.surface();
         let identity = crate::managed_state::artifact_identity(&artifact);
-        let managed_hash = managed_hash_for_artifact(&artifact, &identity, &records);
+        // After the removal of the app's values, the next write of an OpenCode file is planned as
+        // for a file without a record: the user may have changed anything meanwhile.
+        let managed_hash = managed_hash_for_artifact(&artifact, &identity, &records).filter(|_| {
+            !(is_opencode_file(&artifact)
+                && records
+                    .iter()
+                    .any(|record| record.identity == identity && record.after_removal))
+        });
         let rules = plan_rules_artifact(
             &artifact,
             workspace_root,
@@ -2967,6 +3153,9 @@ pub fn plan_artifacts_for_surfaces_with(
                 home,
                 &records,
             )))
+        } else if let Some(plan) = opencode_plan_when_off(&artifact, workspace_root, home, &records)
+        {
+            Some(plan)
         } else if let Some(plan) =
             mcp_entry_plan_when_off(&artifact, workspace_root, home, &records)
         {

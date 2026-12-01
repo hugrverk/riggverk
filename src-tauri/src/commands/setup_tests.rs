@@ -2464,6 +2464,7 @@ fn stale_removal_never_deletes_a_user_modified_file() {
             role_models: Default::default(),
             replaced: Default::default(),
             origin_unknown: Default::default(),
+            after_removal: false,
             owned_values: None,
         });
     }
@@ -2528,6 +2529,7 @@ fn a_workspace_doc_dropped_from_the_bundle_is_a_backed_up_stale_removal() {
             role_models: Default::default(),
             replaced: Default::default(),
             origin_unknown: Default::default(),
+            after_removal: false,
             owned_values: None,
         });
     }
@@ -2613,6 +2615,7 @@ fn retired_cli_scripts_are_backed_up_stale_removals_and_empty_lib_dir_is_pruned(
             role_models: Default::default(),
             replaced: Default::default(),
             origin_unknown: Default::default(),
+            after_removal: false,
             owned_values: None,
         });
     }
@@ -3918,6 +3921,119 @@ fn a_linked_cursor_mcp_file_is_never_planned_for_a_removal() {
         "left in place"
     );
     assert_eq!(fs::read(&elsewhere).unwrap(), before);
+}
+
+#[test]
+fn a_cursor_mcp_file_the_app_cannot_edit_is_left_with_a_note_while_off() {
+    for linked in [false, true] {
+        if linked && !cfg!(unix) {
+            continue;
+        }
+        let env = TempSetupEnv::new("cursor-mcp-refused");
+        let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+        assert!(apply_cursor_mcp().success);
+        let (file, reason) = if linked {
+            let elsewhere = env.base.join("dotfiles-mcp.json");
+            fs::copy(&path, &elsewhere).unwrap();
+            fs::remove_file(&path).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+            (elsewhere, "the file is a link or not a regular file")
+        } else {
+            let text = fs::read_to_string(&path).unwrap();
+            fs::write(&path, format!("// mine\n{text}")).unwrap();
+            (path.clone(), "the file has comments")
+        };
+        let before = fs::read(&file).unwrap();
+        set_cursor_setup(false);
+        let plan = preview_setup(vec!["cursor_mcp".into()]).unwrap();
+        assert!(
+            plan.operations.is_empty() && plan.conflicts.is_empty(),
+            "{linked}"
+        );
+        assert!(!setup_transaction::mcp_entry_retiring(
+            &ArtifactId::CursorMcp,
+            &env.ws,
+            &env.home
+        ));
+        let status = crate::installation_status::status_for_surfaces(
+            &[SetupSurfaceId::CursorMcp],
+            &env.ws,
+            &env.home,
+        )
+        .unwrap();
+        assert_eq!(
+            status.surfaces[0].detail,
+            format!("off · Riggverk's playwright entry stays in mcp.json: {reason}"),
+            "{linked}"
+        );
+        let named = get_installation_status(vec!["cursor_mcp".into()]).unwrap();
+        assert_eq!(named.surfaces.len(), 1, "{linked}");
+        let plan = setup_transaction::plan_artifacts_for_uninstall(&env.ws, &env.home).unwrap();
+        assert!(
+            plan.merged.contains(&ArtifactId::CursorMcp),
+            "left in place"
+        );
+        assert_eq!(fs::read(&file).unwrap(), before, "{linked}");
+        let first = preview_setup(vec!["cursor_mcp".into()]).unwrap();
+        let second = preview_setup(vec!["cursor_mcp".into()]).unwrap();
+        assert_eq!(
+            serde_json::to_string(&first).unwrap(),
+            serde_json::to_string(&second).unwrap(),
+            "{linked}"
+        );
+        // Editable again: the next preview takes the entry out.
+        if linked {
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, &before).unwrap();
+        } else {
+            let text = String::from_utf8(before.clone()).unwrap();
+            fs::write(&path, text.replacen("// mine\n", "", 1)).unwrap();
+        }
+        assert!(
+            preview_setup(vec!["cursor_mcp".into()])
+                .unwrap()
+                .has_pending_changes,
+            "{linked}"
+        );
+    }
+}
+
+#[test]
+fn a_cursor_mcp_file_whose_servers_key_is_no_object_is_neither_planned_nor_noted_while_off() {
+    // Not a refusal the app can name: the file is strict JSON, but `mcpServers` is no object.
+    // With `cursor_setup` off nothing is planned, nothing retires and the status has no note.
+    let env = TempSetupEnv::new("cursor-mcp-servers-not-object");
+    let path = seed_cursor_mcp(&env, CURSOR_USER_MCP);
+    assert!(apply_cursor_mcp().success);
+    fs::write(&path, "{\n  \"mcpServers\": \"mine\"\n}\n").unwrap();
+    let before = fs::read(&path).unwrap();
+    set_cursor_setup(false);
+    let plan = preview_setup(vec!["cursor_mcp".into()]).unwrap();
+    assert!(plan.operations.is_empty() && plan.conflicts.is_empty());
+    assert!(!plan.has_pending_changes && !plan.is_blocked);
+    assert!(!setup_transaction::mcp_entry_retiring(
+        &ArtifactId::CursorMcp,
+        &env.ws,
+        &env.home
+    ));
+    assert!(!setup_transaction::mcp_entry_noted(
+        &ArtifactId::CursorMcp,
+        &env.ws,
+        &env.home
+    ));
+    let planned = setup_transaction::plan_artifacts_for_surfaces(
+        &[SetupSurfaceId::CursorMcp],
+        &env.ws,
+        &env.home,
+    )
+    .unwrap();
+    assert_eq!(planned[0].kind, OperationKind::Unavailable);
+    assert!(get_installation_status(vec!["cursor_mcp".into()])
+        .unwrap()
+        .surfaces
+        .is_empty());
+    assert_eq!(fs::read(&path).unwrap(), before);
 }
 
 #[test]

@@ -510,6 +510,12 @@ fn read_opencode_config(path: &Path) -> Result<serde_json::Value, String> {
         .map_err(|_| "the OpenCode opencode.json is not valid JSON".to_string())
 }
 
+/// The hash a record of `opencode.json` keeps of `config`: its managed projection.
+#[cfg(test)]
+pub(crate) fn opencode_projection_hash_for_tests(config: &serde_json::Value) -> String {
+    hash_json_value(&extract_managed_opencode_config(config)).expect("hash")
+}
+
 /// Whether the record of `opencode.json` still holds for the installed file although its
 /// managed digest differs: a record from an older version digested every role model, and a role
 /// model the user changed after the override stopped pinning it is theirs now, not a change of

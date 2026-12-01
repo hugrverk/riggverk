@@ -292,9 +292,10 @@ fn surface_status(
         .find_map(|p| {
             p.mcp
                 .and_then(|state| mcp_detail(state, p.kind, &p.artifact))
-                .or_else(|| mcp_removal_detail(p))
+                .or_else(|| mcp_removal_detail(p, workspace_root, home))
         })
         .unwrap_or(detail);
+    let detail = opencode_removal_detail(&own).unwrap_or(detail);
     let detail = own
         .iter()
         .find_map(|p| claude_settings_detail(p, workspace_root, home))
@@ -409,18 +410,93 @@ fn mcp_detail(
     }
 }
 
-/// Status line of an MCP file whose Playwright entry the next update takes out (its target is
-/// off); `None` for every other plan.
-fn mcp_removal_detail(planned: &setup_transaction::PlannedArtifact) -> Option<String> {
-    (planned.kind == OperationKind::Update
-        && planned.rules_rewrite.is_some()
-        && setup_transaction::mcp_entry_paths(&planned.artifact).is_some())
-    .then(|| {
-        format!(
-            "off · Riggverk's {} entry is removed at the next update",
-            setup_transaction::mcp_entry_key(&planned.artifact)
-        )
-    })
+/// Status line of an MCP file while its target is off: the Playwright entry the next update takes
+/// out, or the entry that stays because the app does not edit the file, with why (the file by its
+/// name, a fixed phrase). `None` for every other plan.
+fn mcp_removal_detail(
+    planned: &setup_transaction::PlannedArtifact,
+    workspace_root: &Path,
+    home: &Path,
+) -> Option<String> {
+    setup_transaction::mcp_entry_paths(&planned.artifact)?;
+    let entry = setup_transaction::mcp_entry_key(&planned.artifact);
+    match (planned.kind, planned.mcp) {
+        (OperationKind::Update, _) if planned.rules_rewrite.is_some() => Some(format!(
+            "off · Riggverk's {entry} entry is removed at the next update"
+        )),
+        (OperationKind::NoChange, Some(crate::light_mcp::EntryState::Refused(refusal))) => {
+            let dest = planned.artifact.resolve_dest(home, workspace_root).ok()?;
+            let name = dest.file_name()?.to_string_lossy();
+            Some(format!(
+                "off · Riggverk's {entry} entry stays in {name}: {}",
+                refusal_phrase(refusal)
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Status line of the OpenCode config while its target is off: the files the next update takes
+/// the app's values out of, how many earlier values of the user's it puts back, and each file the
+/// app's values stay in because the app does not edit it, with why. Fixed phrases and counts only,
+/// never a path of a value or a value; `None` for every other plan.
+fn opencode_removal_detail(own: &[setup_transaction::PlannedArtifact]) -> Option<String> {
+    use crate::artifact_registry::ArtifactId;
+    let file = |p: &setup_transaction::PlannedArtifact| match p.artifact {
+        ArtifactId::OpenCodeConfig => Some("opencode.json"),
+        ArtifactId::OpenCodeTui => Some("tui.json"),
+        _ => None,
+    };
+    let removals: Vec<_> = own
+        .iter()
+        .filter(|p| p.kind == OperationKind::Update && p.rules_rewrite.is_some())
+        .filter(|p| file(p).is_some())
+        .collect();
+    let mut parts = Vec::new();
+    if !removals.is_empty() {
+        let files = removals
+            .iter()
+            .filter_map(|p| file(p))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        parts.push(format!(
+            "off · Riggverk's values are taken out of {files} at the next update"
+        ));
+        let restored: usize = removals
+            .iter()
+            .filter_map(|p| p.settings.as_ref())
+            .map(|leaves| leaves.restored.len())
+            .sum();
+        match restored {
+            0 => {}
+            1 => parts.push("1 of your earlier values is put back".to_string()),
+            n => parts.push(format!("{n} of your earlier values are put back")),
+        }
+    }
+    for p in own.iter().filter(|p| p.kind == OperationKind::NoChange) {
+        if let (Some(name), Some(crate::light_mcp::EntryState::Refused(refusal))) = (file(p), p.mcp)
+        {
+            let note = format!(
+                "Riggverk's values stay in {name}: {}",
+                refusal_phrase(refusal)
+            );
+            parts.push(if parts.is_empty() {
+                format!("off · {note}")
+            } else {
+                note
+            });
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Why the app leaves a file it does not edit, as the status says it: the reader's phrase, a link
+/// named as such.
+fn refusal_phrase(refusal: crate::light_mcp::Refusal) -> &'static str {
+    match refusal {
+        crate::light_mcp::Refusal::NotRegularFile => "the file is a link or not a regular file",
+        other => other.message(),
+    }
 }
 
 /// Status line for Claude's `settings.json`; `None` for every other artifact and for states the

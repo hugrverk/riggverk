@@ -332,7 +332,8 @@ export function HarnessPage({
     const isRules = row.surface === rulesSurface && rulesModel !== null;
     const isCodexConfig = row.surface === CODEX_CONFIG_SURFACE && codexConfigModel !== null;
     const fileModel = fileModels.find(model => model.surface === row.surface) ?? null;
-    const explains = state === "decide" || state === "fix" || state === "ready" || state === "yours";
+    const offNote = state === "off" && row.targetEnabled === false && row.state === "current" && row.detail !== "";
+    const explains = offNote || state === "decide" || state === "fix" || state === "ready" || state === "yours";
     const names = row.surface === "skills" ? skillSummary?.names : undefined;
     const headline = explains
       ? ui?.subline || row.detail || row.name

@@ -187,6 +187,19 @@ pub fn read_object(path: &Path) -> Result<Option<Map<String, Value>>, Refusal> {
     parse_object(&bytes).map(Some)
 }
 
+/// A file's bytes and the object parsed from them.
+pub type ObjectWithBytes = (Vec<u8>, Map<String, Value>);
+
+/// [`read_object`], with the bytes the object was parsed from: a digest of them and the object
+/// then describe the same file.
+pub fn read_object_with_bytes(path: &Path) -> Result<Option<ObjectWithBytes>, Refusal> {
+    let Some(bytes) = read_bytes(path)? else {
+        return Ok(None);
+    };
+    let object = parse_object(&bytes)?;
+    Ok(Some((bytes, object)))
+}
+
 fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, Refusal> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
@@ -796,6 +809,36 @@ mod toml_file {
 mod tests {
     use super::*;
     use crate::agent_targets::HarnessId;
+
+    #[test]
+    fn an_object_is_read_with_the_bytes_it_was_parsed_from() {
+        let dir = std::env::temp_dir().join(format!(
+            "aw-light-mcp-bytes-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tui.json");
+        assert_eq!(read_object_with_bytes(&path), Ok(None));
+        let text = "{\n  \"theme\": \"dark\"\n}\n";
+        fs::write(&path, text).unwrap();
+        let (bytes, object) = read_object_with_bytes(&path).unwrap().unwrap();
+        assert_eq!(bytes, text.as_bytes());
+        assert_eq!(Some(object), read_object(&path).unwrap());
+        fs::write(&path, "{\n  // DUMMY-c\n}").unwrap();
+        assert_eq!(read_object_with_bytes(&path), Err(Refusal::Comments));
+        #[cfg(unix)]
+        {
+            let target = dir.join("target.json");
+            fs::write(&target, "{}").unwrap();
+            fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&target, &path).unwrap();
+            assert_eq!(read_object_with_bytes(&path), Err(Refusal::NotRegularFile));
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
 
     fn spec(harness: HarnessId) -> &'static LightMcp {
         &crate::light_harness::descriptor(harness)

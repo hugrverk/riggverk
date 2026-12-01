@@ -138,6 +138,7 @@ mod tests {
                 role_models: Default::default(),
                 replaced: Default::default(),
                 origin_unknown: Default::default(),
+                after_removal: false,
                 owned_values: None,
             });
             state.artifacts.sort_by(|a, b| a.identity.cmp(&b.identity));
@@ -491,13 +492,16 @@ mod tests {
         assert_eq!(
             owned.keys().collect::<Vec<_>>(),
             {
-                let mut keys: Vec<&String> = template.keys().collect();
+                let mut keys: Vec<&String> = template
+                    .keys()
+                    .filter(|key| key.as_str() != "$schema")
+                    .collect();
                 keys.sort();
                 keys
             },
             "the managed keys, never the user's"
         );
-        for (key, value) in &template {
+        for (key, value) in template.iter().filter(|(key, _)| key.as_str() != "$schema") {
             assert_eq!(
                 owned[key],
                 crate::claude_settings::value_digest(value),
@@ -570,7 +574,11 @@ mod tests {
         env.apply();
         let record = full_record(&env);
         let owned: Vec<String> = record.owned_values.unwrap().into_keys().collect();
-        let mut keys: Vec<String> = template().keys().cloned().collect();
+        let mut keys: Vec<String> = template()
+            .keys()
+            .filter(|key| key.as_str() != "$schema")
+            .cloned()
+            .collect();
         keys.sort();
         // Every managed key is set by the write: `mouse` is added, every other key the file held
         // is of unknown origin, changed (`theme`, `leader_timeout`) or equal.

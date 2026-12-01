@@ -31,6 +31,25 @@ function summaryFor(statuses: Partial<Record<OverviewId, InstallationStatus | nu
 }
 
 describe("overviewSummaryModel headline and counts", () => {
+  it("counts a current off target with a note as not managed", () => {
+    const overview = overviewOf({ cursor: installationStatus("current", [surfaceStatus("cursor_mcp", "current", "off · values stay")]) });
+    const settings = { ...SETTINGS, enabled_target_ids: SETTINGS.enabled_target_ids.filter(id => id !== "cursor_setup") };
+    const summary = overviewSummaryModel({ overview, settings, enabledHarnessIds: ["cursor"], dataFolderOk: true, diagnostics: { error: null } });
+    expect(summary.cards[0]!.rows.find(row => row.surface === "cursor_mcp")!.state).toBe("off");
+    expect(summary.counts.ok).toBe(0);
+  });
+
+  it("keeps current on, off without detail, and pending rows unchanged", () => {
+    const build = (enabled: boolean, state: "current" | "update_available", detail: string) => {
+      const overview = overviewOf({ cursor: installationStatus(state, [surfaceStatus("cursor_mcp", state, detail)]) });
+      const settings = { ...SETTINGS, enabled_target_ids: enabled ? SETTINGS.enabled_target_ids : SETTINGS.enabled_target_ids.filter(id => id !== "cursor_setup") };
+      return overviewSummaryModel({ overview, settings, enabledHarnessIds: ["cursor"], dataFolderOk: true, diagnostics: { error: null } }).cards[0]!.rows.find(row => row.surface === "cursor_mcp")!.state;
+    };
+    expect(build(true, "current", "a detail")).toBe("ok");
+    expect(build(false, "current", "")).toBe("ok");
+    expect(build(false, "update_available", "removal and note")).toBe("ready");
+  });
+
   it("says the setup works and counts only the states that are not zero", () => {
     const summary = summaryFor({
       workspace: WORKSPACE,
