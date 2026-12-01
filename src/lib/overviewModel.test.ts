@@ -172,7 +172,7 @@ describe("the agent card", () => {
     const current = installationStatus("current", [surfaceStatus("claude_rules", "current"), surfaceStatus("claude_agents", "current"), surfaceStatus("skills", "current")]);
     const diverged = {
       harness: "claude" as const,
-      health: { rules_synced: false, agents_synced: true, skills_synced: true } as never,
+      health: { off_parts: [], rules_synced: false, agents_synced: true, skills_synced: true } as never,
     };
     const ok = cardFor("claude", overviewOf({ claude: current }), { runtime: { claude: diverged } });
     expect(ok.notes).toEqual(["Runtime check: diverged"]);

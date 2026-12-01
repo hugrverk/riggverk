@@ -44,6 +44,7 @@ function health(configKept: string[] = []): CodexRuntimeHealth {
     warnings: [],
     summary: "ok",
     next_action: "",
+    off_parts: [],
   } as unknown as CodexRuntimeHealth;
 }
 

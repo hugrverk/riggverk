@@ -42,6 +42,7 @@ const TARGETS: AgentTargetMeta[] = [
 ];
 
 const CLAUDE_HEALTH: ClaudeRuntimeHealth = {
+  off_parts: [],
   rules_synced: true,
   agents_synced: true,
   skills_synced: true,
@@ -68,6 +69,7 @@ function codexHealth(checks: CodexRuntimeHealth["checks"] = []): CodexRuntimeHea
     warnings: [],
     summary: "ok",
     next_action: "",
+    off_parts: [],
   } as unknown as CodexRuntimeHealth;
 }
 

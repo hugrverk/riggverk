@@ -51,9 +51,11 @@ const CODEX_HEALTH = {
   warnings: [],
   summary: "Codex diverged",
   next_action: "Update Codex.",
+  off_parts: [],
 } as unknown as CodexRuntimeHealth;
 
 const CLAUDE_HEALTH: ClaudeRuntimeHealth = {
+  off_parts: [],
   rules_synced: true,
   agents_synced: false,
   skills_synced: true,
@@ -264,6 +266,13 @@ describe("HarnessPage", () => {
     expect(runtime().querySelector(".state-pill")).toBeNull();
   });
 
+  it("shows switched-off Claude runtime parts without a divergence verdict", () => {
+    renderInFrame(<ClaudeView {...props()} runtimeHealth={{ ...CLAUDE_HEALTH, rules_synced: false, off_parts: ["rules", "agents"] }} />);
+    const region = screen.getByRole("region", { name: "Runtime" });
+    expect(facts(region)).toMatchObject({ rules: "off · target switched off in Settings", agents: "off · target switched off in Settings" });
+    expect(region.querySelector(".hp-ch b")!.textContent).toBe("synced");
+  });
+
   it("shows a failed status check and the files an update preserved as notes of the page", () => {
     const status = installationStatus("conflict", [surfaceStatus("codex_rules", "conflict")], { conflict_count: 1 }, { conflict_details: ["~/.codex/AGENTS.md", "~/.codex/config.toml"] });
     const overview = overviewOf({ codex: status });
@@ -433,7 +442,7 @@ describe("HarnessPage", () => {
 });
 
 describe("OpenCodeView model override", () => {
-  const OPENCODE_HEALTH = { status: "synced", tui_status: "synced", tui_diverged_keys: [], agent_mismatches: [], warnings: [], cli: null, config_status: "synced", config_diverged_keys: [], config_precedence: { installed_not_strict: [], sibling_files: [], env_vars: [], system_managed_paths: [] }, rules_status: "synced", playwright_mcp_version: null, bundled_agent_count: 3, installed_bundled_agent_count: 3, default_agent: "build", autoupdate: "true", summary: "ok", next_action: "" } as unknown as OpenCodeRuntimeHealth;
+  const OPENCODE_HEALTH = { off_parts: [], status: "synced", tui_status: "synced", tui_diverged_keys: [], agent_mismatches: [], warnings: [], cli: null, config_status: "synced", config_diverged_keys: [], config_precedence: { installed_not_strict: [], sibling_files: [], env_vars: [], system_managed_paths: [] }, rules_status: "synced", playwright_mcp_version: null, bundled_agent_count: 3, installed_bundled_agent_count: 3, default_agent: "build", autoupdate: "true", summary: "ok", next_action: "" } as unknown as OpenCodeRuntimeHealth;
   const BUNDLED: OpenCodeModelSelection = {
     model: "anthropic/claude-sonnet-4-5",
     small_model: "anthropic/claude-haiku-4-5",
@@ -1090,7 +1099,7 @@ describe("HarnessPage skill loads", () => {
   });
 
   it("shows the loads on the OpenCode page, which has no skills row of its own", () => {
-    const health = { status: "synced", tui_status: "synced", tui_diverged_keys: [], agent_mismatches: [], warnings: [], cli: null, config_status: "synced", config_diverged_keys: [], config_precedence: { installed_not_strict: [], sibling_files: [], env_vars: [], system_managed_paths: [] }, rules_status: "synced", playwright_mcp_version: null, bundled_agent_count: 3, installed_bundled_agent_count: 3, default_agent: "build", autoupdate: "true", summary: "ok", next_action: "" } as unknown as OpenCodeRuntimeHealth;
+    const health = { off_parts: [], status: "synced", tui_status: "synced", tui_diverged_keys: [], agent_mismatches: [], warnings: [], cli: null, config_status: "synced", config_diverged_keys: [], config_precedence: { installed_not_strict: [], sibling_files: [], env_vars: [], system_managed_paths: [] }, rules_status: "synced", playwright_mcp_version: null, bundled_agent_count: 3, installed_bundled_agent_count: 3, default_agent: "build", autoupdate: "true", summary: "ok", next_action: "" } as unknown as OpenCodeRuntimeHealth;
     const skillLoads = skillLoadsOf({
       harnesses: [{
         harness: "opencode",
@@ -1129,6 +1138,7 @@ describe("OpenCode runtime rows on the page", () => {
     autoupdate: "notify",
     summary: "diverged",
     next_action: "Run diff before apply.",
+    off_parts: [],
   } as unknown as OpenCodeRuntimeHealth;
 
   it("names what differs instead of a bare status", () => {

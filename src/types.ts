@@ -636,6 +636,7 @@ export interface OpenCodeConfigPrecedence {
 }
 
 export interface OpenCodeRuntimeHealth {
+  off_parts: string[];
   checked_version?: string | null;
   status: string;
   template_config_path: string;
@@ -722,6 +723,7 @@ export interface CodexAgentMismatch {
 }
 
 export interface CodexRuntimeHealth {
+  off_parts: string[];
   checked_version?: string | null;
   status: string;
   rules_status: string;
@@ -754,6 +756,7 @@ export interface CodexRuntimeHealth {
 }
 
 export interface CursorProfileHealth {
+  off_parts: string[];
   checked_version?: string | null;
   status: "synced" | "diverged" | "missing" | "partial" | "unsafe" | "stale" | "unknown" | string;
   profile_root: string;
@@ -774,6 +777,7 @@ export interface CursorProfileHealth {
 }
 
 export interface ClaudeRuntimeHealth {
+  off_parts: string[];
   checked_version?: string | null;
   rules_synced: boolean;
   agents_synced: boolean;

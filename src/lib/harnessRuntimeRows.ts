@@ -31,6 +31,17 @@ function statusRow(label: string, status: string): KvItem {
   return { label, value: runtimeChipLabel(status).toLowerCase(), tone: toneOf(status) };
 }
 
+const OFF_TEXT = "off · target switched off in Settings";
+
+function offRow(label: string): KvItem {
+  return { label, value: OFF_TEXT, tone: "dim" };
+}
+
+/** Whether the target of `part` ("rules", "agents", "config", "mcp") is switched off: the backend then compares nothing of it. */
+function isOff(health: { off_parts: readonly string[] }, part: string): boolean {
+  return health.off_parts.includes(part);
+}
+
 function flagRow(label: string, synced: boolean): KvItem {
   return { label, value: synced ? "synced" : "diverged", tone: synced ? "ok" : "warn" };
 }
@@ -47,7 +58,7 @@ function fragment(sentence: string): string {
 
 /** The backend's next step, only while the runtime is out of sync: "No runtime action needed." is noise. */
 function nextRows(status: string, next: string | null | undefined): KvItem[] {
-  return runtimeChipTone(status) === "ok" ? [] : textRow("next", next && fragment(next), { wrap: true });
+  return status === "off" || runtimeChipTone(status) === "ok" ? [] : textRow("next", next && fragment(next), { wrap: true });
 }
 
 function warningRows(warnings: readonly string[]): KvItem[] {
@@ -70,10 +81,10 @@ function codexRows(health: CodexRuntimeHealth): KvItem[] {
   const override = health.checks?.find(check => check.id === "rules_override" && check.status === "warn")?.detail;
   return [
     ...textRow("checked with", health.checked_version, { tone: "dim" }),
-    statusRow("rules", health.rules_status),
-    { label: "agents", value: `${runtimeChipLabel(health.agents_status).toLowerCase()} · ${health.installed_bundled_agent_count}/${health.bundled_agent_count}`, tone: toneOf(health.agents_status) },
+    isOff(health, "rules") ? offRow("rules") : statusRow("rules", health.rules_status),
+    isOff(health, "agents") ? offRow("agents") : { label: "agents", value: `${runtimeChipLabel(health.agents_status).toLowerCase()} · ${health.installed_bundled_agent_count}/${health.bundled_agent_count}`, tone: toneOf(health.agents_status) },
     { label: "skills", value: `${runtimeChipLabel(health.skills_status).toLowerCase()} · ${health.skills_synced_count}/${health.skills_expected_count}`, tone: toneOf(health.skills_status) },
-    codexConfigRow(health),
+    isOff(health, "config") ? offRow("config") : codexConfigRow(health),
     ...textRow("approval", health.approval_policy),
     ...textRow("sandbox", health.sandbox_mode),
     ...nextRows(health.status, health.next_action),
@@ -150,12 +161,12 @@ function opencodeRows(health: OpenCodeRuntimeHealth): KvItem[] {
     ...opencodeShellRulesRow(health.cli),
     ...textRow("default agent", health.default_agent),
     ...textRow("autoupdate", health.autoupdate),
-    statusRow("rules", health.rules_status),
-    opencodeAgentsRow(health),
-    opencodeConfigRow(health),
+    isOff(health, "rules") ? offRow("rules") : statusRow("rules", health.rules_status),
+    isOff(health, "agents") ? offRow("agents") : opencodeAgentsRow(health),
+    isOff(health, "config") ? offRow("config") : opencodeConfigRow(health),
     ...opencodeOverridesRow(health),
-    opencodePlaywrightRow(health),
-    health.tui_status === "not_read"
+    isOff(health, "config") ? offRow("mcp playwright") : opencodePlaywrightRow(health),
+    isOff(health, "config") ? offRow("tui") : health.tui_status === "not_read"
       ? { label: "tui", value: "not read by OpenCode 2", tone: "dim" }
       : statusKeysRow("tui", health.tui_status, health.tui_diverged_keys),
     ...nextRows(health.status, health.next_action),
@@ -168,9 +179,9 @@ function cursorRows(health: CursorProfileHealth): KvItem[] {
     ...textRow("checked with", health.checked_version, { tone: "dim" }),
     { label: "profile", value: health.profile_root },
     statusRow("workspace", health.workspace_resources_status),
-    { label: "agents", value: `${health.global_agents_count}/${health.expected_global_agents_count}`, tone: toneOf(health.global_agents_status) },
+    isOff(health, "agents") ? offRow("agents") : { label: "agents", value: `${health.global_agents_count}/${health.expected_global_agents_count}`, tone: toneOf(health.global_agents_status) },
     { label: "skills", value: `${health.global_skills_count}/${health.expected_global_skills_count}`, tone: toneOf(health.global_skills_status) },
-    statusRow("mcp", health.mcp_status),
+    isOff(health, "mcp") ? offRow("mcp") : statusRow("mcp", health.mcp_status),
     { label: "user rules", value: health.user_rules_status },
     ...nextRows(health.status, health.next_action),
     ...warningRows(health.warnings),
@@ -194,7 +205,7 @@ function lightCliRow(cli: LightCliHealth): KvItem {
 
 /** The rules file: its status, and what the backend says about it unless that adds nothing. */
 function lightRulesRow(rules: LightRulesHealth): KvItem {
-  if (rules.status === "off") return { label: "rules", value: "off · target switched off in Settings", tone: "dim" };
+  if (rules.status === "off") return offRow("rules");
   // A harness that reads Claude Code's rules file instead of its own (Grok): where its rules come from, or that none do.
   if (rules.status === "shared") return { label: "rules", value: `shared · ${rules.detail}`, tone: "ok", wrap: true };
   if (rules.status === "none") return { label: "rules", value: `none · ${rules.detail}`, tone: "dim", wrap: true };
@@ -204,7 +215,7 @@ function lightRulesRow(rules: LightRulesHealth): KvItem {
 
 /** The Playwright entry in the MCP file: its status, the pinned version, and what the backend says unless that adds nothing. */
 function lightMcpRow(mcp: LightMcpHealth): KvItem {
-  if (mcp.status === "off") return { label: "mcp playwright", value: "off · target switched off in Settings", tone: "dim" };
+  if (mcp.status === "off") return offRow("mcp playwright");
   const version = mcp.status === "synced" || mcp.status === "stale" ? (mcp.playwright_version ?? "") : "";
   const extra = [version, mcp.status === "synced" || !mcp.detail ? "" : mcp.detail].filter(Boolean);
   const wrap = mcp.status !== "synced" && mcp.detail !== "";
@@ -259,8 +270,8 @@ function skillListingRow(health: ClaudeRuntimeHealth): KvItem[] {
 function claudeRows(health: ClaudeRuntimeHealth): KvItem[] {
   return [
     ...textRow("checked with", health.checked_version, { tone: "dim" }),
-    flagRow("rules", health.rules_synced),
-    { label: "agents", value: `${health.agents_synced ? "synced" : "diverged"} · ${health.installed_agent_count}/${health.expected_agent_count}`, tone: health.agents_synced ? "ok" : "warn" },
+    isOff(health, "rules") ? offRow("rules") : flagRow("rules", health.rules_synced),
+    isOff(health, "agents") ? offRow("agents") : { label: "agents", value: `${health.agents_synced ? "synced" : "diverged"} · ${health.installed_agent_count}/${health.expected_agent_count}`, tone: health.agents_synced ? "ok" : "warn" },
     flagRow("skills", health.skills_synced),
     ...skillListingRow(health),
     { label: "claude cli", value: health.claude_cli_available ? "available" : "not found", tone: health.claude_cli_available ? "ok" : "warn" },
@@ -303,7 +314,7 @@ export function runtimeRowsFor(runtime: HarnessRuntimeHealth, skillLoadRows: rea
 export function runtimeVerdict(runtime: HarnessRuntimeHealth): { text: string; tone: Tone } {
   if (!runtime.health) return { text: "not loaded", tone: "dim" };
   if (runtime.harness === "claude") {
-    const synced = runtime.health.rules_synced && runtime.health.agents_synced && runtime.health.skills_synced;
+    const synced = (isOff(runtime.health, "rules") || runtime.health.rules_synced) && (isOff(runtime.health, "agents") || runtime.health.agents_synced) && runtime.health.skills_synced;
     return { text: synced ? "synced" : "diverged", tone: synced ? "ok" : "warn" };
   }
   const status = runtime.health.status;

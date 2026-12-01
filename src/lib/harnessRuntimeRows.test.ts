@@ -9,6 +9,7 @@ import type {
 import { CLAUDE_SKILL_LISTING_SETTING, offersSkillListingBudget, runtimeRowsFor, runtimeVerdict } from "./harnessRuntimeRows";
 
 const CLAUDE: ClaudeRuntimeHealth = {
+  off_parts: [],
   rules_synced: true,
   agents_synced: false,
   skills_synced: true,
@@ -20,6 +21,7 @@ const CLAUDE: ClaudeRuntimeHealth = {
 
 function opencodeHealth(overrides: Partial<OpenCodeRuntimeHealth> = {}): OpenCodeRuntimeHealth {
   return {
+    off_parts: [],
     status: "synced",
     template_config_path: "",
     installed_config_path: "",
@@ -62,6 +64,35 @@ const rowsOf = (overrides: Partial<OpenCodeRuntimeHealth> = {}) =>
 const row = (rows: ReturnType<typeof rowsOf>, label: string) => rows.find(item => item.label === label);
 
 describe("runtimeRowsFor", () => {
+  it("shows switched-off Claude parts without treating them as drift", () => {
+    const health = { ...CLAUDE, rules_synced: false, agents_synced: false, off_parts: ["rules", "agents"] };
+    const rows = runtimeRowsFor({ harness: "claude", health });
+    for (const label of ["rules", "agents"]) {
+      expect(row(rows, label)).toEqual({ label, value: "off · target switched off in Settings", tone: "dim" });
+    }
+    expect(runtimeVerdict({ harness: "claude", health })).toEqual({ text: "synced", tone: "ok" });
+  });
+
+  it("shows OpenCode's switched-off parts and hides the next action", () => {
+    const health = opencodeHealth({ status: "off", off_parts: ["rules", "agents", "config"], next_action: "No runtime action needed." });
+    const rows = runtimeRowsFor({ harness: "opencode", health });
+    for (const label of ["rules", "agents", "config", "mcp playwright", "tui"]) {
+      expect(row(rows, label)).toEqual({ label, value: "off · target switched off in Settings", tone: "dim" });
+    }
+    expect(row(rows, "next")).toBeUndefined();
+    expect(runtimeVerdict({ harness: "opencode", health })).toEqual({ text: "off", tone: "dim" });
+  });
+
+  it("shows switched-off Codex and Cursor parts", () => {
+    const codex = { off_parts: ["rules", "agents", "config"], status: "synced", skills_status: "synced", skills_synced_count: 1, skills_expected_count: 1, checks: [], warnings: [] } as unknown as CodexRuntimeHealth;
+    const cursor = { off_parts: ["agents", "mcp"], status: "synced", profile_root: "", workspace_resources_status: "synced", global_skills_status: "synced", global_skills_count: 1, expected_global_skills_count: 1, user_rules_status: "manual", warnings: [] } as unknown as CursorProfileHealth;
+    for (const [rows, labels] of [
+      [runtimeRowsFor({ harness: "codex", health: codex }), ["rules", "agents", "config"]],
+      [runtimeRowsFor({ harness: "cursor", health: cursor }), ["agents", "mcp"]],
+    ] as const) {
+      for (const label of labels) expect(row(rows, label)).toEqual({ label, value: "off · target switched off in Settings", tone: "dim" });
+    }
+  });
   it("has no rows while the health is not loaded; the verdict heading says so", () => {
     expect(runtimeRowsFor({ harness: "codex", health: null })).toEqual([]);
     expect(runtimeVerdict({ harness: "codex", health: null })).toEqual({ text: "not loaded", tone: "dim" });
@@ -69,7 +100,7 @@ describe("runtimeRowsFor", () => {
 
   it("shows central checked versions and omits an absent Cursor version", () => {
     expect(runtimeRowsFor({ harness: "claude", health: { ...CLAUDE, checked_version: "2.1.323" } })).toContainEqual({ label: "checked with", value: "2.1.323", tone: "dim" });
-    const cursor = { status: "synced", profile_root: "", profile_root_source: "default", manifest_status: "current", legacy_permission_cleanup_status: "clean", workspace_resources_status: "synced", global_agents_count: 0, expected_global_agents_count: 0, global_agents_status: "synced", global_skills_count: 0, expected_global_skills_count: 0, global_skills_status: "synced", mcp_status: "synced", user_rules_status: "manual", next_action: "", warnings: [], checked_version: null } as CursorProfileHealth;
+    const cursor = { off_parts: [], status: "synced", profile_root: "", profile_root_source: "default", manifest_status: "current", legacy_permission_cleanup_status: "clean", workspace_resources_status: "synced", global_agents_count: 0, expected_global_agents_count: 0, global_agents_status: "synced", global_skills_count: 0, expected_global_skills_count: 0, global_skills_status: "synced", mcp_status: "synced", user_rules_status: "manual", next_action: "", warnings: [], checked_version: null } as CursorProfileHealth;
     expect(runtimeRowsFor({ harness: "cursor", health: cursor }).find(item => item.label === "checked with")).toBeUndefined();
   });
 
@@ -304,6 +335,7 @@ describe("runtimeRowsFor", () => {
       user_rules_status: "manual",
       warnings: [],
       next_action: "Install Cursor surfaces.",
+      off_parts: [],
     } as unknown as CursorProfileHealth;
     const rows = runtimeRowsFor({ harness: "cursor", health });
     expect(rows.find(row => row.label === "agents")).toMatchObject({ value: "3/6", tone: "warn" });
@@ -352,6 +384,7 @@ describe("codex runtime rows", () => {
       summary: "",
       checks: [{ id: "rules_override", label: "AGENTS.override.md", status: "warn", detail }],
       warnings: [detail, "another warning"],
+      off_parts: [],
     } as unknown as CodexRuntimeHealth;
     const warnings = runtimeRowsFor({ harness: "codex", health }).filter(row => row.id?.startsWith("warning-"));
     expect(warnings.map(row => [row.label, row.value])).toEqual([["warnings", "another warning"]]);
@@ -376,6 +409,7 @@ describe("codex runtime rows", () => {
         summary: "",
         checks: [],
         warnings: [],
+        off_parts: [],
       }) as unknown as CodexRuntimeHealth;
     const config = (value?: string[]) => runtimeRowsFor({ harness: "codex", health: health(value) }).find(row => row.label === "config");
     expect(config(undefined)?.value).toBe("synced");
