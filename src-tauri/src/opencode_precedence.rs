@@ -161,6 +161,85 @@ fn read_sibling(path: &Path) -> Option<Option<serde_json::Value>> {
     )
 }
 
+/// The global config files in the order OpenCode looks for one; it creates the first when the
+/// folder holds none.
+const GLOBAL_CONFIG_FILES: [&str; 3] = ["opencode.jsonc", "opencode.json", V1_ONLY_SIBLING];
+
+/// Why a config-loading `opencode` command (`debug agent`, `debug agents`, `models`) would change a
+/// config file, or `None` when it would change none. A check must leave the config files as they
+/// are, so the app asks this before it runs such a command.
+///
+/// OpenCode (seen on 1.19.6, which has no switch for it) inserts `"$schema"` into every config
+/// file it loads by path whose top level has none or an empty one, a file with comments
+/// included, and creates `opencode.jsonc` when the global folder holds no config file and no
+/// config variable is set. `--version` loads no config.
+///
+/// `opencode_major` is the installed CLI's (`None`: 1.x): OpenCode 2 does not read `config.json`,
+/// so there that file neither needs the key nor counts as the config file that exists.
+/// `env_vars` are the names [`config_env_var_names`] gives, `system_managed_paths` the ones that
+/// exist. The app reads neither a variable's value nor a system managed config, so either one
+/// counts as a write it cannot rule out. Of a file only the top-level `$schema` is looked at. The
+/// reason is a fragment for after "not verified: ".
+pub fn cli_load_would_write(
+    config_dir: &Path,
+    home_dir: &Path,
+    opencode_major: Option<u32>,
+    env_vars: &[String],
+    system_managed_paths: &[String],
+) -> Option<String> {
+    let set = |name: &str| env_vars.iter().any(|var| var == name);
+    for name in ["OPENCODE_CONFIG", CONFIG_DIR_ENV_VAR] {
+        if set(name) {
+            return Some(format!(
+                "{name} is set, and running OpenCode can add \"$schema\" to the config it names"
+            ));
+        }
+    }
+    if !system_managed_paths.is_empty() {
+        return Some(
+            "a system managed OpenCode config exists, and running OpenCode can add \"$schema\" to it"
+                .to_string(),
+        );
+    }
+    let global = GLOBAL_CONFIG_FILES
+        .iter()
+        .filter(|file| opencode_major != Some(2) || **file != V1_ONLY_SIBLING)
+        .map(|file| (config_dir.join(file), (*file).to_string(), true));
+    let home_folder = ["opencode.jsonc", "opencode.json"].iter().map(|file| {
+        (
+            home_dir.join(".opencode").join(file),
+            format!("~/.opencode/{file}"),
+            false,
+        )
+    });
+    let mut global_exists = false;
+    for (path, shown, is_global) in global.chain(home_folder) {
+        let Some(read) = read_sibling(&path) else {
+            continue;
+        };
+        global_exists |= is_global;
+        let Some(value) = read else {
+            return Some(format!(
+                "{shown} could not be read, so what OpenCode would write to it is not known"
+            ));
+        };
+        let has_schema = value
+            .get("$schema")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|schema| !schema.is_empty());
+        if !has_schema {
+            return Some(format!("running OpenCode would add \"$schema\" to {shown}"));
+        }
+    }
+    if !global_exists && !set("OPENCODE_CONFIG_CONTENT") {
+        return Some(format!(
+            "running OpenCode would create {}",
+            GLOBAL_CONFIG_FILES[0]
+        ));
+    }
+    None
+}
+
 /// The global config files beside `opencode.json` in `config_dir` that the installed OpenCode
 /// major reads (`None`: 1.x) and that set managed keys (`managed_key_names` names them) or cannot
 /// be read.
@@ -666,5 +745,148 @@ mod tests {
         } else if !cfg!(windows) {
             assert_eq!(candidates, [PathBuf::from("/etc/opencode")]);
         }
+    }
+    /// A home with a global config folder; `files` are written into it.
+    fn gate_home(label: &str, files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
+        let home = temp(label);
+        let config_dir = home.join(".config/opencode");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        for (name, text) in files {
+            std::fs::write(config_dir.join(name), text).unwrap();
+        }
+        (home, config_dir)
+    }
+
+    fn gate(home: &Path, config_dir: &Path, env: &[&str], system: &[&str]) -> Option<String> {
+        let env: Vec<String> = env.iter().map(|name| name.to_string()).collect();
+        let system: Vec<String> = system.iter().map(|path| path.to_string()).collect();
+        cli_load_would_write(config_dir, home, None, &env, &system)
+    }
+
+    const WITH_SCHEMA: &str =
+        r#"{"$schema": "https://opencode.ai/config.json", "share": "manual"}"#;
+
+    #[test]
+    fn a_config_with_schema_lets_the_cli_run() {
+        let (home, dir) = gate_home("gate-ok", &[("opencode.json", WITH_SCHEMA)]);
+        assert_eq!(gate(&home, &dir, &[], &[]), None);
+        // Comments do not matter, and neither do tui.json or a variable that names no file.
+        std::fs::write(
+            dir.join("opencode.jsonc"),
+            "{\n  // mine\n  \"$schema\": \"https://opencode.ai/config.json\",\n}",
+        )
+        .unwrap();
+        std::fs::write(dir.join("tui.json"), r#"{"theme": "system"}"#).unwrap();
+        assert_eq!(
+            gate(
+                &home,
+                &dir,
+                &["OPENCODE_CONFIG_CONTENT", "OPENCODE_PERMISSION"],
+                &[]
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_config_without_schema_keeps_the_cli_from_running() {
+        for (file, text) in [
+            ("opencode.json", r#"{"share": "manual"}"#),
+            ("opencode.json", r#"{"$schema": "", "share": "manual"}"#),
+            ("opencode.json", r#"{"$schema": 1}"#),
+            (
+                "opencode.json",
+                r#"{"provider": {"$schema": "https://opencode.ai/config.json"}}"#,
+            ),
+            ("opencode.jsonc", "{\n  // mine\n  \"autoupdate\": false\n}"),
+            ("config.json", r#"{"autoupdate": false}"#),
+        ] {
+            let (home, dir) = gate_home("gate-bare", &[(file, text)]);
+            assert_eq!(
+                gate(&home, &dir, &[], &[]),
+                Some(format!("running OpenCode would add \"$schema\" to {file}")),
+                "{file}: {text}"
+            );
+        }
+        // One file with the key does not cover another without it.
+        let (home, dir) = gate_home(
+            "gate-mixed",
+            &[("opencode.json", WITH_SCHEMA), ("config.json", "{}")],
+        );
+        assert_eq!(
+            gate(&home, &dir, &[], &[]).as_deref(),
+            Some("running OpenCode would add \"$schema\" to config.json")
+        );
+    }
+
+    #[test]
+    fn the_config_in_the_home_opencode_folder_counts_too() {
+        let (home, dir) = gate_home("gate-dot", &[("opencode.json", WITH_SCHEMA)]);
+        std::fs::create_dir_all(home.join(".opencode")).unwrap();
+        std::fs::write(home.join(".opencode/opencode.json"), "{}").unwrap();
+        assert_eq!(
+            gate(&home, &dir, &[], &[]).as_deref(),
+            Some("running OpenCode would add \"$schema\" to ~/.opencode/opencode.json")
+        );
+        std::fs::write(home.join(".opencode/opencode.json"), WITH_SCHEMA).unwrap();
+        assert_eq!(gate(&home, &dir, &[], &[]), None);
+    }
+
+    #[test]
+    fn no_global_config_file_means_opencode_would_create_one() {
+        let (home, dir) = gate_home("gate-none", &[("tui.json", "{}")]);
+        assert_eq!(
+            gate(&home, &dir, &[], &[]).as_deref(),
+            Some("running OpenCode would create opencode.jsonc")
+        );
+        // OpenCode creates none while a config variable is set.
+        assert_eq!(gate(&home, &dir, &["OPENCODE_CONFIG_CONTENT"], &[]), None);
+        // A home without the folder at all.
+        let bare = temp("gate-no-folder");
+        assert_eq!(
+            gate(&bare, &bare.join(".config/opencode"), &[], &[]).as_deref(),
+            Some("running OpenCode would create opencode.jsonc")
+        );
+    }
+
+    #[test]
+    fn opencode_2_does_not_count_config_json() {
+        let (home, dir) = gate_home("gate-v2", &[("config.json", WITH_SCHEMA)]);
+        assert_eq!(cli_load_would_write(&dir, &home, Some(1), &[], &[]), None);
+        // OpenCode 2 does not read it, so for OpenCode 2 the folder holds no config file.
+        assert_eq!(
+            cli_load_would_write(&dir, &home, Some(2), &[], &[]).as_deref(),
+            Some("running OpenCode would create opencode.jsonc")
+        );
+        // And a config.json without the key is not one OpenCode 2 would write to.
+        std::fs::write(dir.join("config.json"), "{}").unwrap();
+        std::fs::write(dir.join("opencode.json"), WITH_SCHEMA).unwrap();
+        assert_eq!(cli_load_would_write(&dir, &home, Some(2), &[], &[]), None);
+        assert!(cli_load_would_write(&dir, &home, Some(1), &[], &[]).is_some());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_keeps_the_cli_from_running() {
+        let (home, dir) = gate_home("gate-invalid", &[("opencode.json", "{")]);
+        assert_eq!(
+            gate(&home, &dir, &[], &[]).as_deref(),
+            Some(
+                "opencode.json could not be read, so what OpenCode would write to it is not known"
+            )
+        );
+    }
+
+    #[test]
+    fn a_config_the_app_does_not_open_keeps_the_cli_from_running() {
+        let (home, dir) = gate_home("gate-env", &[("opencode.json", WITH_SCHEMA)]);
+        for name in ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"] {
+            let reason = gate(&home, &dir, &[name], &[]).expect("a reason");
+            assert!(reason.starts_with(&format!("{name} is set")), "{reason}");
+        }
+        let reason = gate(&home, &dir, &[], &["/etc/opencode"]).expect("a reason");
+        assert!(
+            reason.starts_with("a system managed OpenCode config exists"),
+            "{reason}"
+        );
     }
 }

@@ -3513,6 +3513,27 @@ mod removal {
         assert!(tui["$schema"].is_string());
     }
 
+    /// A known limit: a `$schema` of the user's own is written over like any managed key, and since
+    /// the record never lists the path, turning the target off does not put the user's value back.
+    #[test]
+    fn a_users_own_schema_is_written_over_and_not_put_back() {
+        let env = Env::new("schema-of-the-users");
+        env.write_config(&json!({"$schema": "https://example.invalid/mine.json", "user": "keep"}));
+        env.apply();
+        let config: Value = serde_json::from_slice(&fs::read(env.config()).unwrap()).unwrap();
+        assert_eq!(config["$schema"], "https://opencode.ai/config.json");
+        let record = env.record_of(&ArtifactId::OpenCodeConfig).unwrap();
+        assert!(!record.replaced.contains_key("$schema"));
+        set_target(false);
+        assert!(review(&preview())
+            .iter()
+            .all(|line| !line.contains("$schema")));
+        env.apply();
+        let config: Value = serde_json::from_slice(&fs::read(env.config()).unwrap()).unwrap();
+        assert_eq!(config["$schema"], "https://opencode.ai/config.json");
+        assert_eq!(config["user"], "keep");
+    }
+
     #[test]
     fn undo_removal_after_schema_rewrite_and_reordering() {
         for reorder in [false, true] {

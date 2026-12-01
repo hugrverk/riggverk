@@ -430,6 +430,7 @@ describe("Overview inspector", () => {
   it("adds the runtime sentence and the Codex override warning to the agent they belong to", () => {
     const health = {
       checks: [{ id: "rules_override", label: "AGENTS.override.md replaces AGENTS.md", status: "warn", detail: "the Riggverk base block is not loaded until it is removed or emptied" }],
+      off_parts: [],
     } as unknown as CodexRuntimeHealth;
     renderOverview({ runtimeHealth: { codex: { harness: "codex", health } } });
     fireEvent.click(node("Codex"));

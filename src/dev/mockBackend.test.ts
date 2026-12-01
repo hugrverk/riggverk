@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "../components/TerminalOutput";
 import type {
   AgentTargetMeta,
+  AppSettings,
   AnswerStyleChoice,
   CodexConfigDefaultsPreview,
   CommentPolicyChoice,
@@ -40,6 +41,22 @@ beforeAll(async () => {
 });
 
 const LIGHT_RULES = ["copilot_rules", "pi_rules", "kilo_rules", "antigravity_rules"] as const;
+
+describe("mock backend: disabled runtime targets", () => {
+  it("reports disabled parts without a false runtime fault", async () => {
+    const { settings } = await invoke<{ settings: AppSettings }>("get_settings");
+    const disabled = new Set(["codex_rules", "codex_agents", "codex_config", "opencode_rules", "opencode_agents", "opencode_config", "cursor_setup", "claude_rules", "claude_agents"]);
+    const saved = await invoke<AppSettings>("update_settings", { settings: { ...settings, enabled_target_ids: settings.enabled_target_ids.filter(id => !disabled.has(id)) }, expectedRevision: settings.revision });
+    try {
+      expect(await invoke("get_codex_runtime_health")).toMatchObject({ off_parts: ["rules", "agents", "config"], rules_status: "off", agents_status: "off", config_status: "off" });
+      expect(await invoke("get_opencode_runtime_health")).toMatchObject({ off_parts: ["rules", "agents", "config"], status: "off", config_status: "off", tui_status: "off" });
+      expect(await invoke("get_cursor_profile_health")).toMatchObject({ off_parts: ["agents", "mcp"], global_agents_status: "off", mcp_status: "off" });
+      expect(await invoke("get_claude_runtime_health")).toMatchObject({ off_parts: ["rules", "agents"], rules_synced: false, agents_synced: false });
+    } finally {
+      await invoke("update_settings", { settings, expectedRevision: saved.revision });
+    }
+  });
+});
 
 describe("mock backend: the light harnesses' rules files", () => {
   it("lists a rules target per light harness, on by default, and counts them in the diagnostics", async () => {

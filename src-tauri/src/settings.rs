@@ -397,6 +397,17 @@ pub fn target_enabled(settings: &AppSettings, target_id: &str) -> bool {
         .any(|enabled| enabled == target_id)
 }
 
+/// Whether any target that gates `surface` is on; true for a surface no target gates. Unlike
+/// [`surface_enabled`] it does not ask whether the harness is enabled: runtime health reports a
+/// part as off only for its own switch.
+pub fn surface_targets_enabled(
+    settings: &AppSettings,
+    surface: crate::setup_lifecycle::SetupSurfaceId,
+) -> bool {
+    let gating = agent_targets::surface_target_ids(surface);
+    gating.is_empty() || gating.iter().any(|id| target_enabled(settings, id))
+}
+
 pub fn enabled_setup_surfaces(
     settings: &AppSettings,
 ) -> Vec<crate::setup_lifecycle::SetupSurfaceId> {
@@ -656,6 +667,21 @@ mod tests {
             update_check: "ask".into(),
             last_update_check: None,
         }
+    }
+
+    #[test]
+    fn surface_targets_are_enabled_when_any_gate_is_on() {
+        let mut settings = settings_with_path(None);
+        settings.enabled_target_ids = vec!["claude_skill_overrides".into()];
+        settings.enabled_harness_ids.clear();
+        assert!(super::surface_targets_enabled(
+            &settings,
+            crate::setup_lifecycle::SetupSurfaceId::ClaudeConfig
+        ));
+        assert!(super::surface_targets_enabled(
+            &settings,
+            crate::setup_lifecycle::SetupSurfaceId::OpenCodeSkills
+        ));
     }
 
     #[test]

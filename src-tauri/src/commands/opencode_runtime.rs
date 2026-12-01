@@ -28,6 +28,7 @@ pub struct OpenCodeAgentMismatch {
 #[derive(Serialize, Clone, Debug)]
 pub struct OpenCodeRuntimeHealth {
     pub checked_version: Option<String>,
+    pub off_parts: Vec<String>,
     pub status: String,
     pub template_config_path: String,
     pub installed_config_path: String,
@@ -49,6 +50,9 @@ pub struct OpenCodeRuntimeHealth {
     pub warnings: Vec<String>,
     /// The installed CLI; `None` until it has been probed.
     pub cli: Option<OpenCodeCliHealth>,
+    /// Why the checks that run a config-loading `opencode` command were not run although the CLI
+    /// answers: running it would change a config file. `None` when they ran or the CLI is absent.
+    pub cli_unverified: Option<String>,
     /// `opencode.json` against the bundled render: `synced`, `diverged`, `missing`, `invalid` or
     /// `unknown` (nothing to compare against).
     pub config_status: String,
@@ -1052,9 +1056,16 @@ pub fn compute_health(
     home_dir: &Path,
     workspace_root: Option<&Path>,
     opencode_major: Option<u32>,
+    targets: [bool; 3],
 ) -> OpenCodeRuntimeHealth {
     let bundled = crate::setup_roots::bundled_root().ok();
-    compute_health_with_bundle(bundled.as_deref(), home_dir, workspace_root, opencode_major)
+    compute_health_with_bundle(
+        bundled.as_deref(),
+        home_dir,
+        workspace_root,
+        opencode_major,
+        targets,
+    )
 }
 
 fn compute_health_with_bundle(
@@ -1062,6 +1073,7 @@ fn compute_health_with_bundle(
     home_dir: &Path,
     workspace_root: Option<&Path>,
     opencode_major: Option<u32>,
+    targets: [bool; 3],
 ) -> OpenCodeRuntimeHealth {
     // The folder the install writes to: `XDG_CONFIG_HOME` moves it, as it moves OpenCode's.
     let config_dir = crate::platform_paths::opencode_config_dir(home_dir);
@@ -1071,6 +1083,7 @@ fn compute_health_with_bundle(
         &config_dir,
         workspace_root,
         opencode_major,
+        targets,
     )
 }
 
@@ -1084,7 +1097,9 @@ fn compute_health_in(
     config_dir: &Path,
     workspace_root: Option<&Path>,
     opencode_major: Option<u32>,
+    targets: [bool; 3],
 ) -> OpenCodeRuntimeHealth {
+    let [rules_on, agents_on, config_on] = targets;
     // OpenCode 2 never reads tui.json: its checks are information, not drift.
     let tui_is_read = opencode_major != Some(2);
     let source_path = |rel: &str| bundled_root.map(|root| root.join(rel)).unwrap_or_default();
@@ -1166,7 +1181,7 @@ fn compute_health_in(
             format!("not found: {}", installed_config_path_str)
         },
     });
-    if !installed_exists {
+    if config_on && !installed_exists {
         has_fail = true;
     }
 
@@ -1229,7 +1244,9 @@ fn compute_health_in(
                     status: "fail".into(),
                     detail,
                 });
-                has_fail = true;
+                if config_on {
+                    has_fail = true;
+                }
                 None
             }
         }
@@ -1270,7 +1287,7 @@ fn compute_health_in(
                 .unwrap_or_else(|| "parsed successfully".into()),
         });
         // Informational: the comparison below still says whether OpenCode runs the team's values.
-        if let Some(reason) = &installed_not_strict_reason {
+        if let Some(reason) = installed_not_strict_reason.as_ref().filter(|_| config_on) {
             warnings.push(reason.clone());
         }
 
@@ -1341,8 +1358,11 @@ fn compute_health_in(
         });
 
         // Compare against the same bundled render that install applies.
-        let diverged_keys =
-            installed_config_diverged_keys(t_json, i_json, home_dir, workspace_root);
+        let diverged_keys = if config_on {
+            installed_config_diverged_keys(t_json, i_json, home_dir, workspace_root)
+        } else {
+            None
+        };
         let configs_match_result = diverged_keys.as_ref().map(|keys| keys.is_empty());
         let configs_match = configs_match_result.unwrap_or(false);
         if let Some(keys) = diverged_keys {
@@ -1375,7 +1395,7 @@ fn compute_health_in(
                 )
             },
         });
-        if !configs_match {
+        if config_on && !configs_match {
             has_warn = true;
         }
     } else if template_json.is_some() || installed_json.is_some() {
@@ -1387,7 +1407,11 @@ fn compute_health_in(
     let template_tui = crate::opencode_tui::managed_keys().and_then(|keys| {
         crate::opencode_tui::bundled(&template_tui_path).map(|template| (keys, template))
     });
-    let installed_tui = crate::opencode_tui::read(&installed_tui_path);
+    let installed_tui = if config_on {
+        crate::opencode_tui::read(&installed_tui_path)
+    } else {
+        Ok(None)
+    };
     let template_tui_exists = template_tui_path.is_file();
     let installed_tui_exists = installed_tui_path.is_file();
     let template_tui_valid = template_tui.is_ok();
@@ -1437,7 +1461,7 @@ fn compute_health_in(
             format!("{TUI_NOT_READ}: {installed_tui_detail}")
         },
     });
-    if tui_is_read && !matches!(installed_tui, Ok(Some(_))) {
+    if config_on && tui_is_read && !matches!(installed_tui, Ok(Some(_))) {
         has_fail = true;
     }
 
@@ -1481,12 +1505,12 @@ fn compute_health_in(
             format!("{TUI_NOT_READ}: {tui_match_detail}")
         },
     });
-    if tui_is_read && !tui_synced {
+    if config_on && tui_is_read && !tui_synced {
         has_warn = true;
     }
 
     // Derive tui_status from checks
-    let tui_status = if !tui_is_read {
+    let mut tui_status = if !tui_is_read {
         "not_read".into()
     } else if tui_synced {
         "synced".into()
@@ -1634,9 +1658,13 @@ fn compute_health_in(
         );
     }
 
-    let rules_status =
-        opencode_rules_status(bundled_root, &config_dir.join("AGENTS.md"), workspace_root);
+    let rules_status = if rules_on {
+        opencode_rules_status(bundled_root, &config_dir.join("AGENTS.md"), workspace_root)
+    } else {
+        "off".into()
+    };
 
+    let agents_before = (has_fail, has_warn, warnings.len(), checks.len());
     // Bundled agents check
     let bundled_agents = list_bundled_agents(&agents_source_dir);
     let bundled_agent_count = bundled_agents.len();
@@ -1666,7 +1694,7 @@ fn compute_health_in(
     let mut installed_bundled_count = 0;
     let bundled_set: BTreeSet<String> = bundled_agents.iter().cloned().collect();
 
-    for agent_name in &bundled_agents {
+    for agent_name in bundled_agents.iter().filter(|_| agents_on) {
         let source_path = agents_source_dir.join(agent_name);
         let target_path = agents_target_dir.join(agent_name);
 
@@ -1690,7 +1718,7 @@ fn compute_health_in(
     }
 
     let legacy_scout_path = agents_target_dir.join("scout.md");
-    let legacy_scout_present = is_legacy_aw_scout(&legacy_scout_path);
+    let legacy_scout_present = agents_on && is_legacy_aw_scout(&legacy_scout_path);
 
     // Extra installed agents (informational only — do not affect status)
     let extra_installed: Vec<String> = installed_agent_names
@@ -1741,12 +1769,20 @@ fn compute_health_in(
         has_warn = true;
     }
 
+    if !agents_on {
+        (has_fail, has_warn) = (agents_before.0, agents_before.1);
+        warnings.truncate(agents_before.2);
+        checks.truncate(agents_before.3);
+        agent_mismatches.clear();
+    }
+
     // OpenCode merges `config.json` (1.x only) and `opencode.jsonc` from the same folder with
     // `opencode.json`; one that sets managed keys means OpenCode does not run the team's values.
     let expected = template_json
         .as_ref()
+        .filter(|_| config_on)
         .and_then(|template| render_expected_opencode_config(template, home_dir));
-    let sibling_files =
+    let sibling_files = if config_on {
         opencode_precedence::sibling_configs(config_dir, opencode_major, |config| {
             let mut names = managed_opencode_key_names(config);
             names.retain(|name| {
@@ -1756,10 +1792,16 @@ fn compute_health_in(
                         .is_some_and(|value| value.get(name).is_some())
             });
             names
-        });
+        })
+    } else {
+        Vec::new()
+    };
     // Native OpenCode 2 keys are applied after the 1.x keys the app manages, whichever major runs.
-    let native_v2_files =
-        opencode_precedence::native_v2_configs(config_dir, installed_json.as_ref());
+    let native_v2_files = if config_on {
+        opencode_precedence::native_v2_configs(config_dir, installed_json.as_ref())
+    } else {
+        Vec::new()
+    };
     let only_overrides_diverge =
         !has_fail && !has_warn && !(sibling_files.is_empty() && native_v2_files.is_empty());
     for (file, keys) in &native_v2_files {
@@ -1786,8 +1828,28 @@ fn compute_health_in(
     }
     config_precedence.sibling_files = sibling_files;
 
+    // The values read from the installed file stay for display; what compared it with the bundle goes.
+    if !config_on {
+        config_status = "off".into();
+        tui_status = "off".into();
+        config_diverged_keys.clear();
+        config_precedence.installed_not_strict.clear();
+        checks.retain(|check| {
+            !matches!(
+                check.id.as_str(),
+                "installed_config_exists"
+                    | "installed_config_valid"
+                    | "configs_match"
+                    | "installed_tui_config_exists"
+                    | "tui_configs_match"
+            )
+        });
+    }
+
     // Determine overall status (now includes TUI)
-    let status: String = if has_fail {
+    let status: String = if !rules_on && !agents_on && !config_on {
+        "off".into()
+    } else if has_fail {
         "missing".into()
     } else if has_warn {
         "diverged".into()
@@ -1799,7 +1861,12 @@ fn compute_health_in(
 
     // Compute summary and next action.
     // Stale generated snapshot takes priority over generic divergence.
-    let (summary, next_action) = if generated_snapshot_status == "stale" {
+    let (summary, next_action) = if status == "off" {
+        (
+            "OpenCode targets are switched off.".to_string(),
+            "No runtime action needed.".to_string(),
+        )
+    } else if generated_snapshot_status == "stale" {
         (
             "OpenCode generated config snapshot is stale.".to_string(),
             "Regenerate opencode.json before sync.".to_string(),
@@ -1854,6 +1921,14 @@ fn compute_health_in(
         checked_version: crate::harness_versions::get(crate::agent_targets::HarnessId::OpenCode)
             .checked_version
             .clone(),
+        off_parts: [
+            ("rules", rules_on),
+            ("agents", agents_on),
+            ("config", config_on),
+        ]
+        .into_iter()
+        .filter_map(|(name, on)| (!on).then_some(name.to_string()))
+        .collect(),
         status,
         template_config_path: template_config_path_str,
         installed_config_path: installed_config_path_str,
@@ -1871,6 +1946,7 @@ fn compute_health_in(
         agent_mismatches,
         warnings,
         cli: None,
+        cli_unverified: None,
         config_status,
         config_diverged_keys,
         rules_status,
@@ -1880,7 +1956,7 @@ fn compute_health_in(
         installed_tui_path: installed_tui_path_str,
         tui_status,
         tui_diverged_keys: tui_diverged_keys
-            .filter(|_| tui_is_read)
+            .filter(|_| tui_is_read && config_on)
             .unwrap_or_default(),
         generated_snapshot_base_path: generated_snapshot_base_path_str,
         generated_snapshot_policy_path: generated_snapshot_policy_path_str,
@@ -1903,21 +1979,50 @@ pub fn get_opencode_runtime_health() -> Result<OpenCodeRuntimeHealth, String> {
     let workspace_root = super::workspace::setup_workspace_target_path().ok();
     // The version first: what OpenCode reads depends on its major.
     let cli = resolve_cli(&opencode_candidates(), ProbeLimits::PRODUCTION);
-    let mut health = compute_health(&home, workspace_root.as_deref(), cli.major());
-    // The app's own environment: the one it was launched with, not the user's shell's.
+    let settings = crate::settings::load();
+    use crate::setup_lifecycle::SetupSurfaceId;
+    let targets = [
+        SetupSurfaceId::OpenCodeRules,
+        SetupSurfaceId::OpenCodeAgents,
+        SetupSurfaceId::OpenCodeConfig,
+    ]
+    .map(|surface| crate::settings::surface_targets_enabled(&settings, surface));
+    let mut health = compute_health(&home, workspace_root.as_deref(), cli.major(), targets);
+    let (env_vars, system_managed_paths, would_write) = config_environment(&home, cli.major());
+    apply_config_environment(&mut health, env_vars, system_managed_paths);
+    apply_resolved_cli(
+        &mut health,
+        cli,
+        ProbeLimits::PRODUCTION,
+        would_write.as_deref(),
+    );
+    Ok(health)
+}
+
+/// What the app's own environment (the one it was launched with, not the user's shell's) and the
+/// machine add to OpenCode's config: the names of the set config variables, the system managed
+/// config paths that exist, and why a config-loading `opencode` command would change a config
+/// file ([`opencode_precedence::cli_load_would_write`]).
+fn config_environment(
+    home: &Path,
+    opencode_major: Option<u32>,
+) -> (Vec<String>, Vec<String>, Option<String>) {
     let user = std::env::var("USER").ok().or_else(|| {
         home.file_name()
             .map(|name| name.to_string_lossy().into_owned())
     });
-    apply_config_environment(
-        &mut health,
-        opencode_precedence::config_env_var_names(std::env::vars_os()),
-        opencode_precedence::existing_paths(&opencode_precedence::system_managed_candidates(
-            user.as_deref(),
-        )),
+    let env_vars = opencode_precedence::config_env_var_names(std::env::vars_os());
+    let system_managed_paths = opencode_precedence::existing_paths(
+        &opencode_precedence::system_managed_candidates(user.as_deref()),
     );
-    apply_resolved_cli(&mut health, cli, ProbeLimits::PRODUCTION);
-    Ok(health)
+    let would_write = opencode_precedence::cli_load_would_write(
+        &crate::platform_paths::opencode_config_dir(home),
+        home,
+        opencode_major,
+        &env_vars,
+        &system_managed_paths,
+    );
+    (env_vars, system_managed_paths, would_write)
 }
 
 /// The `opencode` the health probes, and what its `--version` said.
@@ -1951,8 +2056,19 @@ fn resolve_cli(candidates: &[PathBuf], limits: ProbeLimits) -> ResolvedCli {
 
 /// [`apply_cli_report`] for a resolved CLI. When every candidate found is passed over, the CLI
 /// stays missing and its detail says where one was found and why it is not used.
-fn apply_resolved_cli(health: &mut OpenCodeRuntimeHealth, cli: ResolvedCli, limits: ProbeLimits) {
-    apply_cli_report(health, cli.program.as_deref(), cli.report, limits);
+fn apply_resolved_cli(
+    health: &mut OpenCodeRuntimeHealth,
+    cli: ResolvedCli,
+    limits: ProbeLimits,
+    would_write: Option<&str>,
+) {
+    apply_cli_report(
+        health,
+        cli.program.as_deref(),
+        cli.report,
+        limits,
+        would_write,
+    );
     let Some(found) = cli.passed_over else {
         return;
     };
@@ -2059,7 +2175,7 @@ pub(crate) fn apply_cli_probes(
     limits: ProbeLimits,
 ) {
     let report = opencode_cli::inspect(program.and_then(Path::to_str), limits.version);
-    apply_cli_report(health, program, report, limits);
+    apply_cli_report(health, program, report, limits, None);
 }
 
 /// A default-agent probe as the check sees it: whether the agent resolves, or why that is not
@@ -2082,11 +2198,15 @@ fn agent_outcome(probe: AgentProbe, command: &str, timeout: Duration) -> Result<
 /// CLI that is missing, times out or fails leaves the dependent checks `unknown`: it never fails
 /// the health or changes its status. A model that is not listed, a default agent that does not
 /// resolve and an unsupported major version are warnings.
+///
+/// `would_write` is why loading the config would change a config file: then only the version is
+/// asked, the dependent checks are `unknown` with that reason, and `cli_unverified` carries it.
 fn apply_cli_report(
     health: &mut OpenCodeRuntimeHealth,
     program: Option<&Path>,
     report: opencode_cli::CliReport,
     limits: ProbeLimits,
+    would_write: Option<&str>,
 ) {
     let program = program.and_then(Path::to_str);
     health.warnings.extend(report.warning);
@@ -2103,11 +2223,15 @@ fn apply_cli_report(
     );
     health.cli = Some(report.health);
 
-    // Without a CLI that answers there is nothing to ask.
-    let unreachable = match (program, report.responsive) {
+    // Without a CLI that answers there is nothing to ask. One that answers is still not asked
+    // while loading the config would change a config file (`would_write`): a check writes nothing.
+    let unreachable: Option<&str> = match (program, report.responsive) {
         (None, _) => Some(UNVERIFIED_NO_CLI),
         (Some(_), false) => Some(UNVERIFIED_NO_RESPONSE),
-        (Some(_), true) => None,
+        (Some(_), true) => {
+            health.cli_unverified = would_write.map(str::to_string);
+            would_write
+        }
     };
 
     let configured = [
@@ -2584,12 +2708,21 @@ const OPENCODE_MODELS_STDOUT_CAP: usize = 4 * 1024 * 1024;
 // `async` keeps the (network-bound) subprocess off the main thread.
 #[tauri::command(async)]
 pub fn list_available_opencode_models() -> Result<ListAvailableModelsResult, String> {
-    list_models_with_executable(resolve_opencode_executable(), OPENCODE_MODELS_TIMEOUT)
+    let home = crate::agent_targets::home_dir()?;
+    list_models_with_executable(
+        resolve_opencode_executable(),
+        OPENCODE_MODELS_TIMEOUT,
+        &|major| config_environment(&home, major).2,
+    )
 }
 
+/// `would_write` is asked once the major is known: with a reason why `opencode models` would
+/// change a config file, the listing is not loaded and the error says why. The model fields
+/// still take a typed value.
 fn list_models_with_executable(
     opencode_path: Option<std::path::PathBuf>,
     timeout: Duration,
+    would_write: &dyn Fn(Option<u32>) -> Option<String>,
 ) -> Result<ListAvailableModelsResult, String> {
     let opencode_path = opencode_path.ok_or_else(|| {
         format!(
@@ -2612,6 +2745,9 @@ fn list_models_with_executable(
             ));
         }
     };
+    if let Some(reason) = would_write(version.as_ref().map(|version| version.major)) {
+        return Err(format!("the model list was not loaded: {reason}"));
+    }
     run_models_listing(program, program, version.as_ref(), timeout)
 }
 

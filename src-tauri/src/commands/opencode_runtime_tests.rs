@@ -21,6 +21,7 @@ fn compute_health_for(bundle: &Path, home: &Path, major: Option<u32>) -> OpenCod
         &home.join(".config/opencode"),
         Some(&record_root(home)),
         major,
+        [true; 3],
     )
 }
 
@@ -46,6 +47,162 @@ fn write_file(root: &Path, rel: &str, content: &str) {
 
 fn cleanup(root: &PathBuf) {
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn disabled_opencode_config_is_off() {
+    let ws = temp_root("off-config-ws");
+    let home = temp_root("off-config-home");
+    write_file(&ws, "templates/opencode.json", "{}");
+    let health = super::compute_health_in(
+        Some(&ws),
+        &home,
+        &home.join(".config/opencode"),
+        None,
+        None,
+        [true, true, false],
+    );
+    assert_eq!(health.config_status, "off");
+    assert_eq!(health.tui_status, "off");
+    assert_eq!(health.off_parts, ["config"]);
+    let all_off = super::compute_health_in(
+        Some(&ws),
+        &home,
+        &home.join(".config/opencode"),
+        None,
+        Some(2),
+        [false; 3],
+    );
+    assert_eq!(all_off.status, "off");
+    assert_eq!(all_off.rules_status, "off");
+    assert_eq!(all_off.off_parts, ["rules", "agents", "config"]);
+    assert_eq!(all_off.tui_status, "off");
+    assert_eq!(all_off.next_action, "No runtime action needed.");
+}
+
+/// The config target is off and the app's values are out of both files, as a removal leaves
+/// them: that is not a divergence, and a file that is gone is not a missing install.
+#[test]
+fn disabled_opencode_config_does_not_report_removed_values() {
+    let (ws, home) = setup_synced_bundle_copy("off-config-removed");
+    let config_dir = home.join(".config/opencode");
+    let health = |targets: [bool; 3]| {
+        super::compute_health_in(Some(&ws), &home, &config_dir, None, None, targets)
+    };
+    let synced = health([true; 3]);
+    assert_eq!(synced.status, "synced", "{:?}", synced.warnings);
+
+    write_file(
+        &home,
+        ".config/opencode/opencode.json",
+        r#"{"$schema":"https://opencode.ai/config.json"}"#,
+    );
+    write_file(
+        &home,
+        ".config/opencode/tui.json",
+        r#"{"$schema":"https://opencode.ai/tui.json"}"#,
+    );
+    let on = health([true; 3]);
+    assert_eq!(on.status, "diverged");
+    assert_eq!(on.config_status, "diverged");
+    assert!(!on.config_diverged_keys.is_empty());
+    assert_eq!(on.next_action, "Run diff before apply.");
+
+    let off = health([true, true, false]);
+    assert_eq!(off.status, "synced", "{:?}", off.warnings);
+    assert_eq!(off.config_status, "off");
+    assert_eq!(off.tui_status, "off");
+    assert!(off.config_diverged_keys.is_empty());
+    assert!(off.tui_diverged_keys.is_empty());
+    assert_eq!(off.summary, synced.summary);
+    assert_eq!(off.next_action, synced.next_action);
+    assert_eq!(off.warnings, synced.warnings);
+    assert!(!off
+        .checks
+        .iter()
+        .any(|check| check.status == "fail" || check.status == "warn"));
+
+    fs::remove_file(config_dir.join("opencode.json")).unwrap();
+    fs::remove_file(config_dir.join("tui.json")).unwrap();
+    assert_eq!(health([true; 3]).status, "missing");
+    let gone = health([true, true, false]);
+    assert_eq!(gone.status, "synced", "{:?}", gone.warnings);
+    assert_eq!(gone.config_status, "off");
+}
+
+#[test]
+fn disabled_opencode_parts_do_not_contribute_comparison_results() {
+    let (ws, home) = setup_synced_bundle_copy("off-parts");
+    write_file(&ws, "templates/sync/opencode-rules.md", "rules");
+    for missing in [false, true] {
+        if missing {
+            fs::remove_file(home.join(".config/opencode/AGENTS.md")).unwrap();
+        } else {
+            write_file(&home, ".config/opencode/AGENTS.md", "different");
+        }
+        let config_dir = home.join(".config/opencode");
+        let on = super::compute_health_in(Some(&ws), &home, &config_dir, None, None, [true; 3]);
+        let off = super::compute_health_in(
+            Some(&ws),
+            &home,
+            &config_dir,
+            None,
+            None,
+            [false, true, true],
+        );
+        assert_ne!(on.rules_status, "synced");
+        assert_eq!(off.rules_status, "off");
+        assert_eq!(off.off_parts, ["rules"]);
+        assert_eq!(off.status, on.status);
+        assert_eq!(off.summary, on.summary);
+        assert_eq!(off.next_action, on.next_action);
+        assert_eq!(off.warnings, on.warnings);
+        assert_eq!(
+            serde_json::to_value(&off.checks).unwrap(),
+            serde_json::to_value(&on.checks).unwrap()
+        );
+    }
+    write_file(
+        &home,
+        ".config/opencode/opencode.jsonc",
+        r#"{"model":"other"}"#,
+    );
+    let config_dir = home.join(".config/opencode");
+    let health = super::compute_health_in(
+        Some(&ws),
+        &home,
+        &config_dir,
+        None,
+        None,
+        [true, true, false],
+    );
+    assert_eq!(health.config_status, "off");
+    assert!(health.config_precedence.sibling_files.is_empty());
+    assert!(!health
+        .checks
+        .iter()
+        .any(|c| c.id.starts_with("sibling_config:")));
+    assert!(!health.warnings.iter().any(|w| w.contains("opencode.jsonc")));
+    write_file(&home, ".config/opencode/agents/architect.md", "different");
+    for remove in [false, true] {
+        if remove {
+            fs::remove_file(config_dir.join("agents/architect.md")).unwrap();
+        }
+        let off = super::compute_health_in(
+            Some(&ws),
+            &home,
+            &config_dir,
+            None,
+            None,
+            [true, false, false],
+        );
+        assert!(off.agent_mismatches.is_empty());
+        assert!(!off
+            .checks
+            .iter()
+            .any(|c| c.id == "bundled_agents" || c.id == "legacy_scout"));
+        assert_eq!(off.status, "synced", "{:?}", off.warnings);
+    }
 }
 
 fn add_tui(ws: &Path, home: &Path) {
@@ -128,7 +285,10 @@ fn test_health_and_defaults_follow_the_install_bundle_after_workspace_edits() {
             &fs::read_to_string(bundle.join("agents").join(name)).unwrap(),
         );
     }
-    assert_eq!(super::compute_health(&home, None, None).status, "synced");
+    assert_eq!(
+        super::compute_health(&home, None, None, [true; 3]).status,
+        "synced"
+    );
 
     write_file(
         &ws,
@@ -149,7 +309,7 @@ fn test_health_and_defaults_follow_the_install_bundle_after_workspace_edits() {
     write_file(&ws, "templates/sync/opencode-rules.md", "workspace rules");
     write_file(&ws, "agents/architect.md", "workspace agent");
 
-    let health = super::compute_health(&home, None, None);
+    let health = super::compute_health(&home, None, None, [true; 3]);
     assert_eq!(health.status, "synced", "{:?}", health.checks);
     assert_eq!(health.config_status, "synced");
     assert_eq!(health.tui_status, "synced");
@@ -176,12 +336,12 @@ fn test_health_and_defaults_follow_the_install_bundle_after_workspace_edits() {
         r#"{"model":"workspace/main","provider":{"mine":{}}}"#,
     );
     assert_eq!(
-        super::compute_health(&home, None, None).config_status,
+        super::compute_health(&home, None, None, [true; 3]).config_status,
         "diverged"
     );
     install_for(&bundle, &home);
     assert_eq!(
-        super::compute_health(&home, None, None).config_status,
+        super::compute_health(&home, None, None, [true; 3]).config_status,
         "synced"
     );
     let installed: serde_json::Value =
@@ -189,7 +349,7 @@ fn test_health_and_defaults_follow_the_install_bundle_after_workspace_edits() {
             .unwrap();
     assert_eq!(installed["provider"], serde_json::json!({"mine":{}}));
 
-    let unavailable = super::compute_health_with_bundle(None, &home, None, None);
+    let unavailable = super::compute_health_with_bundle(None, &home, None, None, [true; 3]);
     assert_ne!(unavailable.config_status, "synced");
     assert_eq!(unavailable.bundled_agent_count, 0);
     cleanup(&ws);
@@ -239,7 +399,7 @@ fn test_health_and_precedence_read_the_folder_xdg_config_home_names() {
     write_file(&home, ".config/opencode/opencode.json", r#"{"lsp":false}"#);
     write_file(&home, ".config/opencode/config.json", r#"{"lsp":false}"#);
 
-    let health = super::compute_health(&home, None, None);
+    let health = super::compute_health(&home, None, None, [true; 3]);
     assert_eq!(health.status, "synced", "{:?}", health.checks);
     assert_eq!(
         (
@@ -265,12 +425,12 @@ fn test_health_and_precedence_read_the_folder_xdg_config_home_names() {
 
     // A sibling beside the installed file is found in the same folder.
     write_file(&xdg, "opencode/opencode.jsonc", r#"{"model":"mine/other"}"#);
-    assert!(super::compute_health(&home, None, None)
+    assert!(super::compute_health(&home, None, None, [true; 3])
         .config_precedence
         .sibling_files
         .is_empty());
     write_file(&xdg, "opencode/opencode.jsonc", r#"{"lsp":false}"#);
-    let siblings = super::compute_health(&home, None, None)
+    let siblings = super::compute_health(&home, None, None, [true; 3])
         .config_precedence
         .sibling_files;
     assert_eq!(
@@ -280,7 +440,7 @@ fn test_health_and_precedence_read_the_folder_xdg_config_home_names() {
 
     // Without the variable the default folder is read again.
     unsafe { std::env::remove_var("XDG_CONFIG_HOME") };
-    let health = super::compute_health(&home, None, None);
+    let health = super::compute_health(&home, None, None, [true; 3]);
     assert_eq!(
         PathBuf::from(&health.installed_config_path),
         home.join(".config/opencode/opencode.json")
@@ -1545,7 +1705,7 @@ fn test_resolve_opencode_fallback_path_check_leaves_no_panic() {
 fn test_list_models_missing_cli_error_is_safe() {
     // No executable is spawned: the error for a missing CLI must not expose raw
     // PATH values or the home directory.
-    let msg = list_models_with_executable(None, Duration::from_secs(1))
+    let msg = list_models_with_executable(None, Duration::from_secs(1), &|_| None)
         .expect_err("missing opencode CLI must be an error");
     assert!(msg.contains("opencode CLI not found"), "{msg}");
     assert!(
@@ -1566,7 +1726,7 @@ fn test_list_models_missing_cli_error_is_safe() {
 #[test]
 fn test_list_models_unspawnable_cli_is_an_error() {
     let missing = std::env::temp_dir().join("riggverk-no-such-opencode-binary");
-    let msg = list_models_with_executable(Some(missing), Duration::from_secs(1))
+    let msg = list_models_with_executable(Some(missing), Duration::from_secs(1), &|_| None)
         .expect_err("unspawnable CLI must be an error");
     assert!(msg.starts_with("failed to run opencode models"), "{msg}");
 }
@@ -1588,7 +1748,7 @@ fn test_list_models_parses_stub_output() {
         &dir,
         "echo opencode-go/glm-5.2\necho lmstudio/google/gemma-3n-e4b\necho garbage",
     );
-    let result = list_models_with_executable(Some(stub), Duration::from_secs(10));
+    let result = list_models_with_executable(Some(stub), Duration::from_secs(10), &|_| None);
     cleanup(&dir);
 
     let result = result.expect("stub run succeeds");
@@ -1607,7 +1767,7 @@ fn test_list_models_parses_stub_output() {
 fn test_list_models_nonzero_exit_warns_but_keeps_models() {
     let dir = temp_root("models-stub-fail");
     let stub = write_stub_opencode(&dir, "echo provider/model\nexit 3");
-    let result = list_models_with_executable(Some(stub), Duration::from_secs(10));
+    let result = list_models_with_executable(Some(stub), Duration::from_secs(10), &|_| None);
     cleanup(&dir);
 
     let result = result.expect("non-zero exit is a warning, not an error");
@@ -1625,7 +1785,7 @@ fn test_list_models_times_out_instead_of_hanging() {
     // `exec` so the killed process is the sleeper itself (no orphan holding the pipe).
     let stub = write_stub_opencode(&dir, "exec sleep 30");
     let started = std::time::Instant::now();
-    let result = list_models_with_executable(Some(stub), Duration::from_millis(300));
+    let result = list_models_with_executable(Some(stub), Duration::from_millis(300), &|_| None);
     cleanup(&dir);
 
     let msg = result.expect_err("a hung CLI must time out");
@@ -3158,6 +3318,7 @@ fn test_health_names_an_opencode_it_does_not_use() {
         &mut health,
         resolve_cli(std::slice::from_ref(&stub), LIMITS),
         LIMITS,
+        None,
     );
     cleanup(&open);
     let cli = health.cli.as_ref().expect("cli health");
@@ -3179,7 +3340,7 @@ fn test_health_names_an_opencode_it_does_not_use() {
 
 #[test]
 fn test_missing_cli_error_names_the_install_options() {
-    let msg = list_models_with_executable(None, Duration::from_secs(1))
+    let msg = list_models_with_executable(None, Duration::from_secs(1), &|_| None)
         .expect_err("missing opencode CLI must be an error");
     for needle in ["opencode-ai", "anomalyco/tap/opencode", "~/.opencode/bin"] {
         assert!(msg.contains(needle), "{msg}");
@@ -3610,7 +3771,7 @@ fn test_models_are_listed_with_the_arguments_of_the_installed_major() {
     ] {
         let dir = temp_root("models-args");
         let stub = health_stub(&dir, version, 0, &GOOD_MODELS);
-        let listed = list_models_with_executable(Some(stub), Duration::from_secs(10));
+        let listed = list_models_with_executable(Some(stub), Duration::from_secs(10), &|_| None);
         let args = fs::read_to_string(dir.join("models-args.txt")).expect("models called");
         cleanup(&dir);
 
@@ -4054,6 +4215,97 @@ fn probe_with_subagent(name: &str, subagent: Option<&str>, stub: &Path) -> OpenC
     cleanup(&ws);
     cleanup(&home);
     health
+}
+
+/// Loading the config would change a config file: only the version is asked. The stub records
+/// every call, so a `debug` or `models` call would show.
+#[cfg(unix)]
+#[test]
+fn test_probes_that_load_the_config_do_not_run_while_that_would_write() {
+    let dir = temp_root("probe-would-write");
+    let stub = write_stub_opencode(
+        &dir,
+        r#"echo "$1" >> "$(dirname "$0")/calls.txt"
+case "$1" in
+  --version) echo 1.19.6; exit 0 ;;
+  debug) exit 0 ;;
+  models) echo opencode-go/glm-5.2; exit 0 ;;
+esac
+exit 64"#,
+    );
+    let calls = || fs::read_to_string(dir.join("calls.txt")).unwrap_or_default();
+    let (ws, home) = setup_synced_bundle_copy("probe-would-write");
+    let reason = "running OpenCode would add \"$schema\" to opencode.json";
+
+    let mut gated = compute_health(&ws, &home);
+    let report = opencode_cli::inspect(stub.to_str(), LIMITS.version);
+    apply_cli_report(&mut gated, Some(&stub), report, LIMITS, Some(reason));
+    assert_eq!(calls(), "--version\n");
+    assert_eq!(gated.cli_unverified.as_deref(), Some(reason));
+    assert_eq!(gated.cli.as_ref().expect("cli").status, "supported");
+    for id in ["default_agent_resolves", "model", "small_model"] {
+        let check = gated.checks.iter().find(|check| check.id == id).expect(id);
+        assert_eq!(check.status, "unknown", "{id}");
+        assert!(
+            check.detail.ends_with(&format!("(not verified: {reason})")),
+            "{id}: {}",
+            check.detail
+        );
+    }
+    let before = compute_health(&ws, &home);
+    assert_eq!(gated.status, before.status);
+    assert_eq!(gated.warnings, before.warnings);
+
+    // Without a reason both probes run, as before.
+    let mut open = compute_health(&ws, &home);
+    apply_cli_probes(&mut open, Some(&stub), LIMITS);
+    assert_eq!(open.cli_unverified, None);
+    let ran = calls();
+    assert!(ran.contains("debug\n") && ran.contains("models\n"), "{ran}");
+
+    // A CLI that is not there is the reason shown, not the write.
+    let mut absent = compute_health(&ws, &home);
+    let report = opencode_cli::inspect(None, LIMITS.version);
+    apply_cli_report(&mut absent, None, report, LIMITS, Some(reason));
+    assert_eq!(absent.cli_unverified, None);
+    cleanup(&ws);
+    cleanup(&home);
+    cleanup(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_the_model_listing_is_not_loaded_while_that_would_write() {
+    let dir = temp_root("models-would-write");
+    let stub = write_stub_opencode(
+        &dir,
+        r#"echo "$1" >> "$(dirname "$0")/calls.txt"
+case "$1" in
+  --version) echo 2.3.2; exit 0 ;;
+  models) echo opencode-go/glm-5.2; exit 0 ;;
+esac
+exit 64"#,
+    );
+    let asked = std::cell::Cell::new(None);
+    let result =
+        list_models_with_executable(Some(stub.clone()), Duration::from_secs(10), &|major| {
+            asked.set(major);
+            Some("running OpenCode would create opencode.jsonc".to_string())
+        });
+    assert_eq!(
+        result.err().as_deref(),
+        Some("the model list was not loaded: running OpenCode would create opencode.jsonc")
+    );
+    // The gate is asked with the major the version probe found, and `models` never ran.
+    assert_eq!(asked.get(), Some(2));
+    assert_eq!(
+        fs::read_to_string(dir.join("calls.txt")).unwrap_or_default(),
+        "--version\n"
+    );
+    let listed = list_models_with_executable(Some(stub), Duration::from_secs(10), &|_| None)
+        .expect("listing");
+    cleanup(&dir);
+    assert_eq!(listed.models, ["opencode-go/glm-5.2"]);
 }
 
 #[cfg(unix)]

@@ -636,6 +636,7 @@ export interface OpenCodeConfigPrecedence {
 }
 
 export interface OpenCodeRuntimeHealth {
+  off_parts: string[];
   checked_version?: string | null;
   status: string;
   template_config_path: string;
@@ -657,6 +658,8 @@ export interface OpenCodeRuntimeHealth {
   warnings: string[];
   /** Null until the CLI has been probed. */
   cli: OpenCodeCliHealth | null;
+  /** Why the checks that run a config-loading `opencode` command were not run although the CLI answers: running it would change a config file. */
+  cli_unverified: string | null;
   /** `opencode.json` against the bundled render: synced, diverged, missing, invalid or unknown. */
   config_status: string;
   /** Managed keys that differ: top-level names, `mcp.<server>`, `agent.<name>` and `agent.<role>.model`. */
@@ -722,6 +725,7 @@ export interface CodexAgentMismatch {
 }
 
 export interface CodexRuntimeHealth {
+  off_parts: string[];
   checked_version?: string | null;
   status: string;
   rules_status: string;
@@ -754,6 +758,7 @@ export interface CodexRuntimeHealth {
 }
 
 export interface CursorProfileHealth {
+  off_parts: string[];
   checked_version?: string | null;
   status: "synced" | "diverged" | "missing" | "partial" | "unsafe" | "stale" | "unknown" | string;
   profile_root: string;
@@ -774,6 +779,7 @@ export interface CursorProfileHealth {
 }
 
 export interface ClaudeRuntimeHealth {
+  off_parts: string[];
   checked_version?: string | null;
   rules_synced: boolean;
   agents_synced: boolean;

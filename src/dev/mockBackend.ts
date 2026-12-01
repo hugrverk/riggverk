@@ -1291,14 +1291,18 @@ function diagnostics(): WorkspaceDiagnostics {
 
 function codexHealth(): CodexRuntimeHealth {
   const fresh = scenario === "fresh";
+  const rulesOn = settings.enabled_target_ids.includes("codex_rules");
+  const agentsOn = settings.enabled_target_ids.includes("codex_agents");
+  const configOn = settings.enabled_target_ids.includes("codex_config");
   // Codex reads AGENTS.override.md instead of AGENTS.md when it has content, which drops the base.
   const override = scenario === "conflict";
   const overrideDetail = `${HOME}/.codex/AGENTS.override.md exists and replaces AGENTS.md; the Riggverk base block is not loaded until it is removed or emptied`;
   const status = fresh ? "missing" : "synced";
   return {
+    off_parts: [["rules", rulesOn], ["agents", agentsOn], ["config", configOn]].filter(([, on]) => !on).map(([name]) => name as string),
     checked_version: "0.171.0",
     status,
-    rules_status: status,
+    rules_status: rulesOn ? status : "off",
     rules_source_path: `${WORKSPACE}/templates/sync/codex-rules.md`,
     rules_installed_path: `${HOME}/.codex/AGENTS.md`,
     skills_status: status,
@@ -1309,20 +1313,20 @@ function codexHealth(): CodexRuntimeHealth {
     legacy_skills_path: `${HOME}/.codex/skills`,
     legacy_skills_migratable_count: 0,
     legacy_skills_conflict_count: 0,
-    agents_status: status,
+    agents_status: agentsOn ? status : "off",
     bundled_agent_count: 6,
     installed_bundled_agent_count: fresh ? 0 : 6,
     extra_installed_agent_count: 0,
     agent_mismatches: [],
-    config_status: scenario === "conflict" && codexConfigKeys.differing.length > 0 ? "diverged" : "manual",
-    config_kept: codexConfigKeys.kept.map(item => item.key),
+    config_status: !configOn ? "off" : scenario === "conflict" && codexConfigKeys.differing.length > 0 ? "diverged" : "manual",
+    config_kept: configOn ? codexConfigKeys.kept.map(item => item.key) : [],
     template_config_path: `${WORKSPACE}/templates/codex/config.toml`,
     installed_config_path: `${HOME}/.codex/config.toml`,
     approval_policy: fresh ? null : "on-request",
     sandbox_mode: fresh ? null : "workspace-write",
     checks: [
       { id: "cli", label: "codex cli", status: "ok", detail: "codex 0.42.0" },
-      { id: "rules", label: "rules", status: fresh ? "missing" : "ok", detail: fresh ? "not installed" : "synced" },
+      ...(rulesOn ? [{ id: "rules", label: "rules", status: fresh ? "missing" : "ok", detail: fresh ? "not installed" : "synced" }] : []),
       ...(override ? [{ id: "rules_override", label: "AGENTS.override.md replaces AGENTS.md", status: "warn", detail: overrideDetail }] : []),
     ],
     warnings: override ? [overrideDetail] : [],
@@ -1332,20 +1336,24 @@ function codexHealth(): CodexRuntimeHealth {
 }
 
 function opencodeHealth(): OpenCodeRuntimeHealth {
+  const rulesOn = settings.enabled_target_ids.includes("opencode_rules");
+  const agentsOn = settings.enabled_target_ids.includes("opencode_agents");
+  const configOn = settings.enabled_target_ids.includes("opencode_config");
   const fresh = surfaceStates.get("open_code_config") === "not_installed";
   const divergedKeys = [...new Set([...(opencodeTemplateUpdate ? ["model", "lsp"] : []), ...opencodeModelDivergedKeys()])];
   const update = divergedKeys.length > 0;
-  const status = fresh ? "missing" : update ? "stale" : "synced";
+  const status = !rulesOn && !agentsOn && !configOn ? "off" : fresh && (agentsOn || configOn) ? "missing" : update && configOn ? "stale" : "synced";
   const installedSubagent = installedModelSelection.subagent_model || null;
   const installedCritic = installedModelSelection.critic_model || installedSubagent;
   return {
+    off_parts: [["rules", rulesOn], ["agents", agentsOn], ["config", configOn]].filter(([, on]) => !on).map(([name]) => name as string),
     checked_version: "1.19.3",
     status,
     template_config_path: `${WORKSPACE}/templates/opencode.json`,
     installed_config_path: `${HOME}/.config/opencode/opencode.json`,
     checks: [
-      { id: "config", label: "config", status, detail: update ? "template changed" : "synced" },
-      { id: "agents", label: "agents", status: fresh ? "missing" : "ok", detail: fresh ? "0/6" : "6/6" },
+      ...(configOn ? [{ id: "config", label: "config", status, detail: update ? "template changed" : "synced" }] : []),
+      ...(agentsOn ? [{ id: "agents", label: "agents", status: fresh ? "missing" : "ok", detail: fresh ? "0/6" : "6/6" }] : []),
     ],
     default_agent: fresh ? null : "claude",
     model: fresh ? null : installedModelSelection.model,
@@ -1360,29 +1368,32 @@ function opencodeHealth(): OpenCodeRuntimeHealth {
     agent_mismatches: [],
     warnings: [],
     cli: { status: "supported", version: "1.19.3", major: 1, detail: "OpenCode 1.19.3" },
-    config_status: fresh ? "missing" : update ? "diverged" : "synced",
-    config_diverged_keys: divergedKeys,
-    rules_status: fresh ? "missing" : "synced",
+    cli_unverified: null,
+    config_status: !configOn ? "off" : fresh ? "missing" : update ? "diverged" : "synced",
+    config_diverged_keys: configOn ? divergedKeys : [],
+    rules_status: !rulesOn ? "off" : fresh ? "missing" : "synced",
     playwright_mcp_version: fresh ? null : "0.0.83",
     config_precedence: { installed_not_strict: [], sibling_files: [], env_vars: [], system_managed_paths: [] },
     template_tui_path: `${WORKSPACE}/templates/opencode-tui.json`,
     installed_tui_path: `${HOME}/.config/opencode/tui.json`,
-    tui_status: fresh ? "missing" : update ? "diverged" : "synced",
-    tui_diverged_keys: update ? ["theme", "mouse"] : [],
+    tui_status: !configOn ? "off" : fresh ? "missing" : update ? "diverged" : "synced",
+    tui_diverged_keys: configOn && update ? ["theme", "mouse"] : [],
     generated_snapshot_base_path: `${WORKSPACE}/templates/opencode.json`,
     generated_snapshot_policy_path: `${WORKSPACE}/templates/opencode-policy.json`,
     generated_snapshot_path: `${WORKSPACE}/generated/opencode.json`,
     generated_snapshot_status: "current",
     generated_snapshot_detail: "generated from template + policy",
-    summary: fresh ? "OpenCode is not set up yet." : update ? "OpenCode config has an update available." : "OpenCode is current.",
-    next_action: fresh ? "Install OpenCode surfaces." : update ? "Update OpenCode." : "Nothing to do.",
+    summary: status === "off" ? "OpenCode targets are switched off." : status === "missing" ? "OpenCode is not set up yet." : status === "stale" ? "OpenCode config has an update available." : "OpenCode is current.",
+    next_action: status === "off" ? "No runtime action needed." : status === "missing" ? "Install OpenCode surfaces." : status === "stale" ? "Update OpenCode." : "Nothing to do.",
   };
 }
 
 function cursorHealth(): CursorProfileHealth {
   const fresh = scenario === "fresh";
-  const mcpConflict = surfaceStates.get("cursor_mcp") === "conflict";
+  const setupOn = settings.enabled_target_ids.includes("cursor_setup");
+  const mcpConflict = setupOn && surfaceStates.get("cursor_mcp") === "conflict";
   return {
+    off_parts: setupOn ? [] : ["agents", "mcp"],
     checked_version: null,
     status: fresh ? "missing" : mcpConflict ? "diverged" : "synced",
     profile_root: `${HOME}/.cursor`,
@@ -1390,13 +1401,13 @@ function cursorHealth(): CursorProfileHealth {
     workspace_resources_status: fresh ? "missing" : "current",
     manifest_status: fresh ? "missing" : "current",
     user_rules_status: "manual",
-    global_agents_status: fresh ? "missing" : "synced",
+    global_agents_status: !setupOn ? "off" : fresh ? "missing" : "synced",
     global_agents_count: fresh ? 0 : 6,
     expected_global_agents_count: 6,
     global_skills_status: fresh ? "missing" : "synced",
     global_skills_count: fresh ? 0 : 18,
     expected_global_skills_count: 18,
-    mcp_status: fresh ? "missing" : mcpConflict ? "diverged" : "synced",
+    mcp_status: !setupOn ? "off" : fresh ? "missing" : mcpConflict ? "diverged" : "synced",
     legacy_permission_cleanup_status: "clean",
     warnings: mcpConflict ? ["~/.cursor/mcp.json was edited locally; the managed block is preserved."] : [],
     next_action: fresh ? "Install Cursor surfaces." : mcpConflict ? "Review the MCP conflict." : "Nothing to do.",
@@ -1405,16 +1416,21 @@ function cursorHealth(): CursorProfileHealth {
 
 function claudeHealth(): ClaudeRuntimeHealth {
   const fresh = scenario === "fresh";
+  const rulesOn = settings.enabled_target_ids.includes("claude_rules");
+  const agentsOn = settings.enabled_target_ids.includes("claude_agents");
+  const rulesSynced = rulesOn && !fresh && surfaceStates.get("claude_rules") === "current";
+  const agentsSynced = agentsOn && !fresh && surfaceStates.get("claude_agents") === "current";
   return {
+    off_parts: [["rules", rulesOn], ["agents", agentsOn]].filter(([, on]) => !on).map(([name]) => name as string),
     checked_version: "2.1.323",
-    rules_synced: !fresh && surfaceStates.get("claude_rules") === "current",
-    agents_synced: !fresh && surfaceStates.get("claude_agents") === "current",
+    rules_synced: rulesSynced,
+    agents_synced: agentsSynced,
     skills_synced: !fresh && surfaceStates.get("skills") === "current",
     expected_agent_count: 6,
     installed_agent_count: fresh ? 0 : 5,
     claude_cli_available: true,
     skill_listing: { skills: 34, characters: 8870 },
-    summary: fresh ? "Claude is not set up yet." : "Claude CLI available · agents 5/6 · skills 17/18",
+    summary: !rulesOn || !agentsOn ? `Claude: ${rulesOn ? rulesSynced ? "rules synced" : "rules need sync" : "rules off"}, ${agentsOn ? agentsSynced ? "agents synced" : "agents need sync" : "agents off"}, ${fresh ? "skills missing" : "skills synced"}` : fresh ? "Claude is not set up yet." : "Claude CLI available · agents 5/6 · skills 17/18",
   };
 }
 

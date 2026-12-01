@@ -14,6 +14,7 @@ export function runtimeChipTone(status: string): "ok" | "warn" | "fail" | "muted
 
 export function runtimeChipLabel(status: string): string {
   switch (status) {
+    case "off": return "Off";
     case "synced": return "Synced";
     case "diverged": return "Diverged";
     case "partial": return "Partial";
