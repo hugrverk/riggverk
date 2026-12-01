@@ -38,7 +38,7 @@ The OpenCode Runtime cell compares files, and it also asks the installed CLI thr
 | Probe | Result |
 |-------|--------|
 | `opencode --version` (10 s) | The `cli` row, and the 1.x or 2.x code path below |
-| `opencode debug agent <default_agent> --pure` (20 s, 1.x) | Exit 0 means the default agent parses and resolves. A non-zero exit warns, usually for a frontmatter error in an agent file that OpenCode otherwise skips silently |
+| `opencode debug agent <default_agent> --pure` (20 s, 1.x) | Exit 0 means the default agent parses and resolves. A non-zero exit warns. Seen on 1.19.6: the agent has no file, its frontmatter holds a value OpenCode rejects, or OpenCode cannot start with the config at all, as with a `provider` entry without models. The exit status does not say which |
 | `opencode debug agents --standalone` (20 s, 2.x) | The default agent must be listed by its id. 2.x leaves out an agent file it cannot read and still exits 0, so a missing id warns, usually for a frontmatter error. Output that is not the agent list leaves the check `unknown` |
 | `opencode models --pure` (30 s; `--standalone` on 2.x) | `model`, `small_model` and, when installed, the subagent and critic models must be listed. A missing one warns. OpenCode does not pick another small model when `small_model` is set but unknown. A model only appears while its provider is signed in |
 
