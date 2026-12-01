@@ -273,11 +273,11 @@ describe("HarnessPage", () => {
     expect(region.querySelector(".hp-ch b")!.textContent).toBe("synced");
   });
 
-  it("shows a failed status check and the files an update preserved as notes of the page", () => {
+  it("shows a failed status check and the files an update leaves alone as notes of the page", () => {
     const status = installationStatus("conflict", [surfaceStatus("codex_rules", "conflict")], { conflict_count: 1 }, { conflict_details: ["~/.codex/AGENTS.md", "~/.codex/config.toml"] });
     const overview = overviewOf({ codex: status });
     const { props: p, rerenderFrame } = renderCodex({ overview });
-    expect(surfaces().textContent).toContain("The update left alone: ~/.codex/AGENTS.md, ~/.codex/config.toml");
+    expect(surfaces().textContent).toContain("Updates leave alone: ~/.codex/AGENTS.md, ~/.codex/config.toml");
     expect(surfaces().textContent).not.toContain("conflict summary");
     const failed = { ...overview, entries: { codex: { id: "codex" as const, status: null, loading: false, error: "hash failed" } } };
     rerenderFrame(<CodexView {...p} overview={failed} runtimeHealth={CODEX_HEALTH} />);

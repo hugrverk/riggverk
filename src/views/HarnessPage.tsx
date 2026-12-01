@@ -475,7 +475,7 @@ export function HarnessPage({
         )}
         {conflictDetails.length > 0 && fileModels.length === 0 && (
           <p className="hp-alert" role="status">
-            The update left alone: {conflictDetails.join(", ")}
+            Updates leave alone: {conflictDetails.join(", ")}
           </p>
         )}
 
