@@ -1,6 +1,27 @@
 {
   "releases": [
     {
+      "version": "2026.12.1",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Take the app's values out of the OpenCode files when off",
+            "Record what the OpenCode writes add and replace",
+            "Take the playwright entries out again",
+            "Take the attribution values out again",
+            "List on-request skills by name only, and take the values out again"
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Off targets read off, and CLI checks never write a config"
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.11.15",
       "sections": [
         {
