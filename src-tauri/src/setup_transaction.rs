@@ -1024,6 +1024,16 @@ pub fn compute_plan_fingerprint_with(
                     crate::stable_digest::bytes(rewrite.content.as_bytes())
                 ));
             }
+            // The managed digest of `opencode.json` leaves out a main model no override sets, and
+            // whether an earlier model comes back depends on a backup: the stale models a write
+            // takes out or puts back are part of what was previewed. Paths only.
+            if let Some(leaves) = op.settings.as_ref().filter(|leaves| leaves.of_write) {
+                parts.push(format!(
+                    "models:{}:{}",
+                    leaves.removed.join(","),
+                    leaves.restored.join(",")
+                ));
+            }
         }
     }
     stable_fingerprint(&parts)
@@ -1822,12 +1832,19 @@ fn detect_config_artifact(
             Some(v) => v,
             None => return (OperationKind::Unavailable, PreviousState::Unavailable),
         };
-        // The user's own role models are theirs: no drift, and an install keeps them.
+        // The user's own role models are theirs: no drift, and an install keeps them. A model the
+        // app wrote that no override sets any more is drift: the install takes it out, or puts
+        // the user's earlier one back.
         let app = crate::commands::AppRoleModels::load(Some(workspace_root), home);
-        if crate::commands::managed_opencode_keys_match(
-            &crate::commands::without_user_role_models(&installed_json, &app),
+        let stale = crate::managed_state::opencode_removal::stale_models(
+            Some(workspace_root),
+            home,
+            &installed_json,
             &rendered,
-        ) {
+        );
+        if crate::commands::opencode_install_changed_keys(&installed_json, &rendered, &app, &stale)
+            .is_empty()
+        {
             (OperationKind::NoChange, PreviousState::MergeableConfigFile)
         } else {
             (OperationKind::Update, PreviousState::MergeableConfigFile)
@@ -2342,6 +2359,36 @@ fn mcp_write_leaves(
         created_object: !servers,
         ..Default::default()
     })
+}
+
+/// The stale models a regular write of `opencode.json` takes out or puts back (see
+/// [`crate::managed_state::opencode_removal::stale_models`]), as the plan keeps them: paths only.
+/// `None` for every other artifact, when there is none, and when the file or the template cannot
+/// be read (the write then fails or is a conflict on its own).
+fn opencode_write_leaves<R: SourceRoot + ?Sized>(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+    sources: &R,
+) -> Option<crate::claude_settings::Leaves> {
+    if *artifact != ArtifactId::OpenCodeConfig {
+        return None;
+    }
+    let dest = artifact.resolve_dest(home, workspace_root).ok()?;
+    let installed: serde_json::Value = serde_json::from_str(
+        &crate::setup_fingerprint::read_user_config(&dest, "OpenCode opencode.json").ok()?,
+    )
+    .ok()?;
+    let template: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(artifact.resolve_source(sources)?).ok()?).ok()?;
+    let rendered = crate::commands::render_expected_opencode_config(&template, home)?;
+    crate::managed_state::opencode_removal::stale_models(
+        Some(workspace_root),
+        home,
+        &installed,
+        &rendered,
+    )
+    .leaves()
 }
 
 /// Whether the next Update still has to take the app's Playwright entry out of the MCP file of
@@ -3298,6 +3345,11 @@ pub fn plan_artifacts_for_surfaces_with(
         // A write of a Playwright entry says what it adds, for the review and the record.
         if settings.is_none() && matches!(kind, OperationKind::Create | OperationKind::Update) {
             settings = mcp_write_leaves(&artifact, workspace_root, home);
+        }
+        // A write of `opencode.json` says which stale models it takes out or puts back, for the
+        // fingerprint, the record and the undo.
+        if settings.is_none() && kind == OperationKind::Update {
+            settings = opencode_write_leaves(&artifact, workspace_root, home, sources);
         }
         let rollback_action = rollback_action_for(kind, previous_state);
         planned.push(PlannedArtifact {
@@ -5131,11 +5183,22 @@ fn restore_artifact_from_backup_with_mode(
                         }
                         // An object the undone write created goes again once it is empty; one the
                         // backup held, also an empty one, is the user's and stays.
-                        let merged = crate::commands::merge_managed_opencode_config(
+                        let mut merged = crate::commands::merge_managed_opencode_config(
                             &installed_json,
                             &projection,
                             &crate::commands::opencode_objects_absent_from(&backup_json),
                         );
+                        // The merge never takes a main model out. One the undone write added
+                        // goes again here: the backup has none, and an override sets the key, so
+                        // the digest this undo was checked against covers it: the file holds the
+                        // model the write left.
+                        if let Some(object) = merged.as_object_mut() {
+                            for key in ["model", "small_model"] {
+                                if backup_json.get(key).is_none() && expected.get(key).is_some() {
+                                    object.shift_remove(key);
+                                }
+                            }
+                        }
                         crate::safe_filesystem::write_regular_file_atomic(
                             &dest,
                             crate::commands::serialize_opencode_preserving_models(

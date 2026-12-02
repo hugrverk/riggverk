@@ -121,30 +121,37 @@ fn config_file_lines(
         return Vec::new();
     };
     let app = crate::commands::AppRoleModels::load(Some(workspace_root), home);
-    config_lines(&installed, &rendered, &app)
+    let stale = crate::managed_state::opencode_removal::stale_models(
+        Some(workspace_root),
+        home,
+        &installed,
+        &rendered,
+    );
+    config_lines(&installed, &rendered, &app, &stale)
 }
 
-/// One line per managed key on which an install changes `installed`: the keys the plan compares
-/// (the user's own role models left out), with the value now and the one the merge writes.
+/// One line per managed key an install changes in `installed`: the keys the plan compares (the
+/// user's own role models left out), with the value now and the one the merge writes, and the
+/// stale models (`stale`) the install takes out or puts back. An earlier model put back is named
+/// as the removal of the app's values names it, without its value.
 pub(crate) fn config_lines(
     installed: &Value,
     rendered: &Value,
     app: &crate::commands::AppRoleModels,
+    stale: &crate::managed_state::opencode_removal::StaleModels,
 ) -> Vec<String> {
-    use crate::commands::{
-        differing_managed_opencode_keys, managed_opencode_install_projection,
-        merge_managed_opencode_config, without_user_role_models,
-    };
+    use crate::commands::{opencode_install_changed_keys, opencode_install_merge};
     // The lines show values of managed keys only, so which empty objects the write drops makes no
     // difference here.
-    let merged = merge_managed_opencode_config(
-        installed,
-        &managed_opencode_install_projection(installed, rendered, app),
-        &Default::default(),
-    );
-    differing_managed_opencode_keys(&without_user_role_models(installed, app), rendered)
+    let merged = opencode_install_merge(installed, rendered, app, stale, &Default::default());
+    opencode_install_changed_keys(installed, rendered, app, stale)
         .iter()
         .filter_map(|key| {
+            if stale.restored.contains_key(key) {
+                return Some(format!(
+                    "~ opencode.json {key} (restored: your earlier value)"
+                ));
+            }
             let (name, before, after) = match key.split_once('.') {
                 Some(("mcp", server)) => (
                     key.clone(),

@@ -388,6 +388,82 @@ fn set_agent_model(
     }
 }
 
+/// Whether `path` is one of the two main model keys of `opencode.json`.
+pub(crate) fn is_main_model(path: &str) -> bool {
+    matches!(path, "model" | "small_model")
+}
+
+/// The model paths `rendered` does not set: `model`, `small_model` and `agent.<role>.model` of the
+/// subagent roles. A model the app wrote at one of them is stale: no override sets it any more.
+pub(crate) fn model_paths_not_set(rendered: &serde_json::Value) -> Vec<String> {
+    let mut paths: Vec<String> = ["model", "small_model"]
+        .into_iter()
+        .filter(|key| rendered.get(key).is_none())
+        .map(String::from)
+        .collect();
+    paths.extend(
+        SUBAGENT_MODEL_ROLES
+            .iter()
+            .filter(|role| agent_model(rendered, role).is_none())
+            .map(|role| format!("agent.{role}.model")),
+    );
+    paths
+}
+
+/// What an install writes over `installed`: the merge of its projection (see
+/// [`managed_opencode_install_projection`]) with the stale models (`stale`) taken out or put back.
+/// An earlier value put back goes through the projection, so its key keeps its place.
+pub(crate) fn opencode_install_merge(
+    installed: &serde_json::Value,
+    rendered: &serde_json::Value,
+    app: &AppRoleModels,
+    stale: &crate::managed_state::opencode_removal::StaleModels,
+    droppable: &BTreeSet<String>,
+) -> serde_json::Value {
+    let mut managed = managed_opencode_install_projection(installed, rendered, app);
+    if let Some(managed) = managed.as_object_mut() {
+        for (path, value) in &stale.restored {
+            let role = path
+                .strip_prefix("agent.")
+                .and_then(|rest| rest.strip_suffix(".model"));
+            match role {
+                Some(role) => set_agent_model(managed, role, value.clone()),
+                None if is_main_model(path) => {
+                    managed.insert(path.clone(), value.clone());
+                }
+                None => {}
+            }
+        }
+    }
+    let mut merged = merge_managed_opencode_config(installed, &managed, droppable);
+    if let Some(merged) = merged.as_object_mut() {
+        for key in stale.removed.iter().filter(|key| is_main_model(key)) {
+            merged.shift_remove(key);
+        }
+    }
+    merged
+}
+
+/// Names of the managed keys an install changes in `installed`: the ones on which it differs from
+/// `rendered` (see [`differing_managed_opencode_keys`]; the user's own role models left out), then
+/// each stale model the install takes out or puts back that is not among them. The plan, the
+/// review and the health all read this list, so they agree on whether there is an update.
+pub(crate) fn opencode_install_changed_keys(
+    installed: &serde_json::Value,
+    rendered: &serde_json::Value,
+    app: &AppRoleModels,
+    stale: &crate::managed_state::opencode_removal::StaleModels,
+) -> Vec<String> {
+    let mut keys =
+        differing_managed_opencode_keys(&without_user_role_models(installed, app), rendered);
+    for path in stale.removed.iter().chain(stale.restored.keys()) {
+        if !keys.contains(path) {
+            keys.push(path.clone());
+        }
+    }
+    keys
+}
+
 pub(crate) fn extract_managed_opencode_config(config: &serde_json::Value) -> serde_json::Value {
     let mut managed = serde_json::Map::new();
     if let Some(obj) = config.as_object() {
@@ -586,6 +662,7 @@ pub(crate) fn differing_managed_opencode_keys(
     keys
 }
 
+#[cfg(test)]
 pub(crate) fn managed_opencode_keys_match(
     installed: &serde_json::Value,
     rendered: &serde_json::Value,
@@ -926,8 +1003,9 @@ pub(crate) fn render_expected_opencode_config(
     Some(rendered)
 }
 
-/// Managed keys of the installed config that differ from the rendered bundled template, or
-/// `None` when the expected config cannot be rendered. The user's own role models are not.
+/// Managed keys of the installed config that an install changes (see
+/// [`opencode_install_changed_keys`]), or `None` when the expected config cannot be rendered. The
+/// user's own role models are not among them.
 fn installed_config_diverged_keys(
     template_json: &serde_json::Value,
     installed_json: &serde_json::Value,
@@ -936,7 +1014,13 @@ fn installed_config_diverged_keys(
 ) -> Option<Vec<String>> {
     let app = AppRoleModels::load(workspace_root, home_dir);
     render_expected_opencode_config(template_json, home_dir).map(|expected| {
-        differing_managed_opencode_keys(&without_user_role_models(installed_json, &app), &expected)
+        let stale = crate::managed_state::opencode_removal::stale_models(
+            workspace_root,
+            home_dir,
+            installed_json,
+            &expected,
+        );
+        opencode_install_changed_keys(installed_json, &expected, &app, &stale)
     })
 }
 

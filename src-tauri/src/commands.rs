@@ -23,11 +23,14 @@ pub(crate) use codex_runtime::{
 };
 pub(crate) use content::personal_doc_count;
 #[cfg(test)]
-pub(crate) use opencode_runtime::every_opencode_object;
 pub(crate) use opencode_runtime::{
-    differing_managed_opencode_keys, extract_managed_opencode_config,
-    managed_opencode_install_projection, managed_opencode_keys_match, managed_opencode_paths,
-    merge_managed_opencode_config, opencode_objects_absent_from, pinned_role_models,
+    compute_health as compute_opencode_health, every_opencode_object,
+    managed_opencode_install_projection, managed_opencode_keys_match,
+};
+pub(crate) use opencode_runtime::{
+    extract_managed_opencode_config, is_main_model, managed_opencode_paths,
+    merge_managed_opencode_config, model_paths_not_set, opencode_install_changed_keys,
+    opencode_install_merge, opencode_objects_absent_from, pinned_role_models,
     render_expected_opencode_config, serialize_opencode_preserving_models,
     with_recorded_role_models, without_user_role_models, AppRoleModels,
 };

@@ -1241,12 +1241,22 @@ fn apply_single_artifact(
         };
         let installed = serde_json::from_str(&content)
             .map_err(|_| "the OpenCode opencode.json is not valid JSON".to_string())?;
-        // A role model the app cannot prove it wrote is the user's: kept as it is.
+        // A role model the app cannot prove it wrote is the user's: kept as it is. A model the app
+        // wrote that no override sets any more goes, or the user's earlier one comes back, decided
+        // here from the record, the file and the backups as the plan decided it.
         let app = crate::commands::AppRoleModels::load(Some(workspace_root), home);
-        // An object the write leaves empty goes only when the record says the app created it.
-        let merged = crate::commands::merge_managed_opencode_config(
+        let stale = crate::managed_state::opencode_removal::stale_models(
+            Some(workspace_root),
+            home,
             &installed,
-            &crate::commands::managed_opencode_install_projection(&installed, &rendered, &app),
+            &rendered,
+        );
+        // An object the write leaves empty goes only when the record says the app created it.
+        let merged = crate::commands::opencode_install_merge(
+            &installed,
+            &rendered,
+            &app,
+            &stale,
             &crate::managed_state::opencode_created_objects(workspace_root),
         );
         crate::safe_filesystem::write_private_regular_file_atomic(
