@@ -6156,6 +6156,48 @@ mod uninstall {
     }
 
     #[test]
+    fn an_edit_after_the_uninstall_refuses_its_undo_and_the_next_install_goes_through() {
+        let env = Env::new("uninstall-edit-after");
+        env.write_config(&users_config());
+        env.apply();
+        let result = uninstall();
+        // The user changes a value the uninstall gave back, then asks for the undo.
+        let mut config = env.read_config();
+        config["share"] = json!("auto");
+        env.write_config(&config);
+        let bytes = fs::read(env.config()).unwrap();
+        let rolled = undo(&result);
+        assert!(!rolled.success, "{}", rolled.message);
+        assert!(
+            rolled.message.contains("changed since apply"),
+            "{}",
+            rolled.message
+        );
+        assert!(!format!("{} {:?}", rolled.message, rolled.failed).contains("DUMMY"));
+        // The undo is refused as a whole: the edit stays, and nothing else comes back either.
+        assert_eq!(fs::read(env.config()).unwrap(), bytes);
+        let after: Value = serde_json::from_slice(&fs::read(tui(&env)).unwrap()).unwrap();
+        assert_eq!(after, only_schema("tui"));
+        // The record still says the file is as a removal left it, so an install is planned as a
+        // first install: no conflict, and the review names the edit it goes over.
+        assert!(env.record().after_removal);
+        let plan = crate::commands::setup::preview_setup(vec!["open_code_config".to_string()])
+            .expect("preview");
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        let lines: Vec<&String> = plan.operations.iter().flat_map(|op| &op.details).collect();
+        assert!(
+            lines.iter().any(|line| line.as_str()
+                == "~ opencode.json share (now \"auto\"; becomes \"disabled\")"),
+            "{lines:?}"
+        );
+        assert_eq!(
+            fs::read(env.config()).unwrap(),
+            bytes,
+            "a preview writes nothing"
+        );
+    }
+
+    #[test]
     fn no_value_of_the_file_or_a_backup_leaves_it_through_an_uninstall() {
         let env = Env::new("uninstall-secrecy");
         let users = users_config();
