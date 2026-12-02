@@ -127,7 +127,7 @@ OpenCode agent definitions live at `agents/*.md` in the workspace. The bundled a
 
 `architect` is the primary agent. `repo-scout`, `inspector`, `sentinel`, `scribe` and `verifier` are subagents: the architect delegates to them, and you can run one directly by typing `@` and its name in the prompt. None of them is `hidden`, because OpenCode 2 leaves a hidden agent out of the list the model delegates from.
 
-`templates/opencode.json` defines `default_agent` and no model. Riggverk sets no model; your agent's own default applies. Existing `model` and `small_model` values stay yours, including values written by earlier releases. Optional saved model overrides can explicitly set them or pin subagent and critic roles; bundled agent files carry no model.
+`templates/opencode.json` defines `default_agent` and no model. Riggverk sets no model; your agent's own default applies. Existing `model` and `small_model` values stay yours, including values written by earlier releases. A main model a saved override wrote is taken out again, or your earlier one put back, at the next install after you clear the override (see App-level model override). Optional saved model overrides can explicitly set them or pin subagent and critic roles; bundled agent files carry no model.
 
 ## Permission model
 
@@ -254,7 +254,7 @@ Each value has a line under it:
 - `source: override | bundled default`. `override` means the app-level file holds a choice. `bundled default` means no override: the main model fields are empty, and the subagent and critic inherit.
 - `state: applied | pending apply (u to update)`. An explicit override is compared with the installed config. A model with no override is unmanaged and does not cause drift. The subagent row checks its role entries, excluding inspector while a critic override is set; the critic row checks inspector.
 - Saving (`s`) stores nonempty choices. Empty main model fields leave existing installed values alone. When nothing is selected, the override file is deleted.
-- `x` deletes the override file and clears unsaved edits. The next install removes the app-owned role pins; existing global model values stay in the installed config.
+- `x` deletes the override file and clears unsaved edits. The next install removes the app-owned role pins and takes out a main model the app wrote, or puts your earlier model back; a model the app cannot prove it wrote stays in the installed config.
 
 The options of each field are grouped by provider (`<optgroup>`). A value that `opencode models` does not list (a provider that is not signed in, a removed model, a typed custom one) stays selectable but is marked `(not in opencode models)`; nothing is marked while the list is unavailable or incomplete. For a custom provider choose `custom provider/model…`, which turns the field into a text input (Esc returns to the list). The text input is also used while no model list is available.
 
@@ -276,7 +276,7 @@ A main or small model the override does not hold is unmanaged; OpenCode uses the
 
 ### Subagent model
 
-With a subagent model set, the install writes `agent.<role>.model` for exactly `repo-scout`, `inspector`, `sentinel`, `verifier` and `scribe` (inspector uses the critic override when set); the bundled agent files stay as they are. `architect`, OpenCode's own agents and every other `agent.*` entry are not touched. Like the `plan` and `explore` permission entries, these are managed sub-entries: only the `model` field is owned, so a role's other keys (`description`, `temperature`, your own `permission` edits ...) and every other agent survive, and a model you set on the primary or on your own agents is left alone. When the subagent override is cleared, the next install removes those `model` fields again, except inspector while a critic override remains; an `agent.<role>` or `agent` object that held nothing else goes with them.
+With a subagent model set, the install writes `agent.<role>.model` for exactly `repo-scout`, `inspector`, `sentinel`, `verifier` and `scribe` (inspector uses the critic override when set); the bundled agent files stay as they are. `architect`, OpenCode's own agents and every other `agent.*` entry are not touched. Like the `plan` and `explore` permission entries, these are managed sub-entries: only the `model` field is owned, so a role's other keys (`description`, `temperature`, your own `permission` edits ...) and every other agent survive, and a model you set on the primary or on your own agents is left alone. When the subagent override is cleared, the next install removes those `model` fields again, except inspector while a critic override remains; an `agent.<role>` or `agent` object that held nothing else goes with them when the app created it. An empty one you created stays, and so do the emptied entries of an install made with 2026.11.15 or earlier, which did not record who created them. Where the override went over a role model of yours, that model comes back while the backup of that install still proves it.
 
 The app changes or removes a role's `model` only when it can prove it wrote that value: it is the one the override pins now, or the one the ownership record (`managed-state.json`) says the last install wrote. Any other `agent.<role>.model` is yours. A model you set on a role without an override stays through every install and never shows as diverged or as a conflict, and neither does a pinned model you change after clearing the override. An override you save still pins every role it covers, over your own models too (the install backs the file up first). A record written by an app version before this one holds no models, so a pin that version wrote is not proven: after a reset it stays until you remove it yourself.
 
@@ -293,7 +293,7 @@ Press `x` in the Model cell, then install again (`u`, `y`). Deleting the file by
 | macOS | `rm "$HOME/Library/Application Support/se.hugrverk.riggverk/opencode-model-selection.json"` |
 | Linux | `rm "${XDG_CONFIG_HOME:-$HOME/.config}/se.hugrverk.riggverk/opencode-model-selection.json"` |
 
-The override is safe to delete; existing global model values remain yours, and role overrides return to inheritance.
+The override is safe to delete. At the next install a main model the app wrote is taken out, or your earlier one is put back while the backup of the install that replaced it still proves it; the review shows one line per model. A model the app cannot prove it wrote (one from an install upgraded with an override already set, or one whose backup is gone) stays, and so does every model you set yourself. Role overrides return to inheritance.
 
 ## Customization
 
