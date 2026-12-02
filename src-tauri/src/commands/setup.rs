@@ -433,11 +433,65 @@ fn restore_previous_managed_state(
         {
             return Err("restored trusted managed state failed validation".to_string());
         }
+        follow_opencode_undo_with_the_record(manifest, &restored, workspace_root, home)?;
     } else {
         crate::safe_filesystem::remove_regular_file_no_symlinks(&state_path, workspace_root)
             .map_err(|e| format!("remove managed state: {e}"))?;
     }
     Ok(())
+}
+
+/// The record of `opencode.json` an undo put back must describe the file as the undo left it. The
+/// undo's merge leaves a main model no override sets as the file holds it: a stale model the undone
+/// write took out stays out, and an earlier model it put back stays. The snapshot's `hash`, which
+/// covers the app's models, then misses, and the next plan would be a conflict over the app's own
+/// undo. So for a write that could take a main model out (it carries leaves) and that this undo
+/// restored: when the planner's gate fails for the restored record, its `hash` becomes the managed
+/// digest of the file as it is. The undo wrote those keys and checked them against the backup.
+/// Judged with the restored state on disk, since the role models it lists decide what the digest
+/// covers; `raw` is that state.
+fn follow_opencode_undo_with_the_record(
+    manifest: &ArtifactTransactionManifest,
+    raw: &[u8],
+    workspace_root: &Path,
+    home: &Path,
+) -> Result<(), String> {
+    let artifact = crate::artifact_registry::ArtifactId::OpenCodeConfig;
+    let restored = manifest.operations.iter().any(|op| {
+        op.artifact == artifact
+            && op.settings_leaves.is_some()
+            && op.rollback_status == setup_transaction::RollbackStatus::Restored
+    });
+    if !restored {
+        return Ok(());
+    }
+    let identity = crate::managed_state::artifact_identity(&artifact);
+    let record = crate::managed_state::read_managed_state(workspace_root).and_then(|state| {
+        state
+            .artifacts
+            .into_iter()
+            .find(|record| record.identity == identity)
+    });
+    let Some(record) = record.filter(|record| !record.after_removal) else {
+        return Ok(());
+    };
+    let Ok(installed) = crate::setup_fingerprint::artifact_installed_managed_digest(
+        &artifact,
+        workspace_root,
+        home,
+    ) else {
+        return Ok(());
+    };
+    if installed == crate::setup_fingerprint::ABSENT_DIGEST
+        || installed == record.hash
+        || crate::setup_fingerprint::opencode_record_holds(workspace_root, home, &record.hash)
+    {
+        return Ok(());
+    }
+    match crate::managed_state::with_opencode_config_hash(raw, &installed) {
+        Some(raw) => crate::managed_state::restore_managed_state_raw_atomic(workspace_root, &raw),
+        None => Ok(()),
+    }
 }
 
 /// Puts the managed state and `pack-skills.json` back as they were before the transaction. Both

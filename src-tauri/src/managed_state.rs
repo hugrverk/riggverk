@@ -940,6 +940,26 @@ pub fn end_opencode_ownership_the_files_lack(
     serde_json::to_vec_pretty(&state).ok()
 }
 
+/// The state `raw` with the `hash` of its record of `opencode.json` set to `hash` and every other
+/// field as it is. `None` when the state cannot be read or has no such record.
+pub fn with_opencode_config_hash(raw: &[u8], hash: &str) -> Option<Vec<u8>> {
+    let mut state: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let entry = state
+        .get_mut("artifacts")?
+        .as_array_mut()?
+        .iter_mut()
+        .find(|entry| {
+            serde_json::from_value::<ManagedArtifactRecord>((*entry).clone()).is_ok_and(|record| {
+                crate::managed_bootstrap::artifact_from_identity(&record.identity)
+                    .is_ok_and(|artifact| artifact == ArtifactId::OpenCodeConfig)
+            })
+        })?;
+    entry
+        .as_object_mut()?
+        .insert("hash".into(), serde_json::Value::String(hash.to_string()));
+    serde_json::to_vec_pretty(&state).ok()
+}
+
 fn is_opencode_file(artifact: &ArtifactId) -> bool {
     matches!(
         artifact,

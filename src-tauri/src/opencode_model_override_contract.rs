@@ -6695,6 +6695,7 @@ mod stale_models {
         assert_eq!(record.owned_values, before.owned_values);
         assert_eq!(record.replaced, before.replaced);
         env.assert_invariant();
+        assert!(preview().conflicts.is_empty());
         drop(env);
         // A model the write put the user's earlier one back for.
         let (env, _) = override_over_the_users_models("stale-undo-restored");
@@ -6737,6 +6738,49 @@ mod stale_models {
         assert_eq!(owned["agent.inspector.model"], digest(&json!("cheap/fast")));
         assert!(record.replaced.contains_key("agent.inspector.model"));
         env.assert_invariant();
+        // The record the undo put back describes the file as the undo left it: the next plan is
+        // the update that clears the role models again, not a conflict over the app's own undo.
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        let lines = review(&plan);
+        assert!(
+            lines.contains(&restored_line("agent.inspector.model")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains(" model (")),
+            "{lines:?}"
+        );
+        env.apply();
+        let config = env.read_config();
+        assert_eq!(config["model"], "mine/large");
+        assert_eq!(config["agent"]["inspector"]["model"], "mine/pin");
+        super::assert_config_synced();
+    }
+
+    #[test]
+    fn the_undo_of_a_removal_beside_an_edit_puts_the_models_back_and_is_no_conflict_after() {
+        let (env, _) = override_over_the_users_models("stale-removal-undo-merge");
+        set_target(false);
+        let removal = env.apply();
+        assert_eq!(env.read_config()["model"], "mine/large");
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        let undone = undo(&removal);
+        assert!(undone.success, "{}", undone.message);
+        let config = env.read_config();
+        // The override still sets the models, so the merge puts the app's back.
+        assert_eq!(config["model"], "main/large");
+        assert_eq!(config["small_model"], "main/small");
+        let owned = env.record().owned_values.unwrap();
+        assert!(owned.contains_key("model") && owned.contains_key("small_model"));
+        env.assert_invariant();
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        set_target(true);
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
     }
 
     #[test]
