@@ -669,6 +669,40 @@ describe("OpenCodeView model override", () => {
     expect(detailPane.textContent).toContain("opencode models: unavailable");
   });
 
+  describe("typing a model while no list is available", () => {
+    const NOT_LOADED = "the model list was not loaded: running OpenCode would create opencode.jsonc";
+    const input = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+
+    async function typesWholeValue() {
+      renderOpenCode();
+      await screen.findByText(/opencode models: unavailable|the model list was not loaded/);
+      const field = input("model");
+      expect(field.tagName).toBe("INPUT");
+      // One change per keystroke: the value gets its slash in the middle of the typing.
+      for (const typed of ["main", "main/", "main/large"]) {
+        fireEvent.change(input("model"), { target: { value: typed } });
+        expect(input("model")).toBe(field);
+        expect(input("model").value).toBe(typed);
+      }
+      // The typed value is no reason to turn the other fields into lists either.
+      for (const label of ["small model", "subagent model", "critic model"]) expect(input(label).tagName).toBe("INPUT");
+    }
+
+    it("keeps the text input when the listing failed", async () => {
+      invokeMock.mockImplementation(async (command: string) => {
+        if (command === "read_opencode_model_selection") return { ...BUNDLED, model: "", small_model: "" };
+        if (command === "list_available_opencode_models") throw new Error(NOT_LOADED);
+        throw new Error(`unexpected ${command}`);
+      });
+      await typesWholeValue();
+    });
+
+    it("keeps the text input when the listing came back empty", async () => {
+      backend({ initial: { ...BUNDLED, model: "", small_model: "" }, models: [], warning: "opencode models: unavailable" });
+      await typesWholeValue();
+    });
+  });
+
   it("does not load models without a valid workspace", () => {
     backend();
     const merged = props({ dataFolderOk: false, overview: overviewOf({}) });

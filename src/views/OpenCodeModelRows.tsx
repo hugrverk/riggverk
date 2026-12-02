@@ -86,6 +86,8 @@ interface ModelFieldProps {
   models: readonly string[];
   /** The models `opencode models` lists; null while that is not known, so nothing is marked unavailable. */
   listed: ReadonlySet<string> | null;
+  /** `opencode models` gave a list. Without one the field is a text input, whatever is typed into it. */
+  hasList: boolean;
   /** Label of the empty choice; set on an optional field. */
   emptyLabel?: string;
   placeholder: string;
@@ -96,7 +98,7 @@ interface ModelFieldProps {
  * One model value: a select grouped by provider, or a text input while there is no list or a custom
  * provider/model is typed. Esc leaves the custom input and returns to the list.
  */
-function ModelField({ id, value, onChange, error, disabled, models, listed, emptyLabel, placeholder, fieldRef }: ModelFieldProps) {
+function ModelField({ id, value, onChange, error, disabled, models, listed, hasList, emptyLabel, placeholder, fieldRef }: ModelFieldProps) {
   const [custom, setCustom] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const selectRef = useRef<HTMLSelectElement | null>(null);
@@ -113,7 +115,7 @@ function ModelField({ id, value, onChange, error, disabled, models, listed, empt
   }, [custom]);
 
   const describedBy = error ? `${id}-error` : undefined;
-  if (models.length === 0 || custom) {
+  if (!hasList || custom) {
     return (
       <input
         id={id}
@@ -319,6 +321,10 @@ export function OpenCodeModelRows({ dataFolderOk, health, onModelUpdated, onUnsa
     return [...set].sort();
   }, [available, selection, draftModel, draftSmall, draftSubagent, draftCritic]);
 
+  // Only the discovered list makes a field a select: a typed value with a slash is an option too, and
+  // deciding from the options would swap the input for a select in the middle of the typing.
+  const hasList = (available?.models.length ?? 0) > 0;
+
   // A listing that failed, or exited non-zero, may be partial: it marks nothing unavailable.
   const listed = useMemo(
     () => (available && !available.warning && available.models.length > 0 ? new Set(available.models) : null),
@@ -390,6 +396,7 @@ export function OpenCodeModelRows({ dataFolderOk, health, onModelUpdated, onUnsa
       disabled={saving}
       models={modelOptions}
       listed={listed}
+      hasList={hasList}
       placeholder="provider/model"
       {...extra}
     />
