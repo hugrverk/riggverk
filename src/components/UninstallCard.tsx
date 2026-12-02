@@ -116,11 +116,21 @@ export function UninstallCard({
                 </details>
               )}
               {plan.edited.length > 0 && (
-                <details className="uninstall-detail">
+                // Open: these are the user's own files, and a line can say what changes for them afterwards.
+                <details className="uninstall-detail" open>
                   <summary>{plural(plan.edited.length, "file")} Riggverk's values are taken out of</summary>
                   <ul className="uninstall-list">
                     {plan.edited.map((item) => (
-                      <li key={item.path}><code>{item.path}</code></li>
+                      <li key={item.path}>
+                        <code>{item.path}</code>
+                        {item.details && item.details.length > 0 && (
+                          <ul className="uninstall-lines">
+                            {item.details.map((line) => (
+                              <li key={line}>{line}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
                     ))}
                   </ul>
                 </details>

@@ -180,6 +180,7 @@ Use a scratch profile or back up `~/.claude/settings.json` first.
 - [ ] With `CLAUDE_CONFIG_DIR` set when the app starts, the row is a conflict ("CLAUDE_CONFIG_DIR is set; Riggverk only edits ~/.claude/settings.json") and nothing is written
 - [ ] Turning `config` off: the next Update's review says `~ settings.json attribution.commit (removed)` and `~ settings.json attribution.pr (removed)`, and a commit made by Claude Code has its `Co-Authored-By` trailer again
 - [ ] Uninstall lists `~/.claude/settings.json` under the files Riggverk's values are taken out of (not as left in place), takes the two values out and does not delete it; Claude health shows nothing from the file
+- [ ] Uninstall after an OpenCode install over your own `opencode.json` (your own `share`, `permission` and a provider): the preview lists `opencode.json` and `tui.json` under the files Riggverk's values are taken out of, that list is open, and each file has one line per value (`(removed)`, `(restored: your earlier value)`, and for `permission` the line that names OpenCode's own default rules or your earlier rules); afterwards your earlier values and your other keys are in the file, `model`, `small_model` and `$schema` stay, `~/.config/playwright-mcp/config.json` stays, and Undo puts Riggverk's values back
 
 ## 8. Settings, workspace folder, harness enablement
 

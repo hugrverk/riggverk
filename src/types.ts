@@ -1005,13 +1005,15 @@ export interface SetupPlan {
 export interface UninstallItem {
   label: string;
   path: string;
+  /** For a file the uninstall edits: one line per value it takes out or puts back, never a value. */
+  details?: string[];
 }
 
 export interface UninstallPlanView {
   removable: UninstallItem[];
   preserved: UninstallItem[];
   merged: UninstallItem[];
-  /** Files of the user's the uninstall takes the app's values out of (Claude's skill overrides). */
+  /** Files of the user's the uninstall takes the app's values out of (Claude's settings, the MCP files, OpenCode's config). */
   edited: UninstallItem[];
   summary: string;
   plan_fingerprint: string | null;

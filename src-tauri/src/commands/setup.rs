@@ -3071,10 +3071,6 @@ fn attach_mcp_details(plan: &mut SetupPlan, workspace_root: &Path, home: &Path) 
                 .ok()
                 .and_then(|planned| planned.into_iter().find_map(|p| p.settings))
                 .unwrap_or_default();
-        let name = dest
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
         let mut lines = Vec::new();
         if op.kind == OperationKind::Create {
             let path = match &artifact {
@@ -3093,9 +3089,19 @@ fn attach_mcp_details(plan: &mut SetupPlan, workspace_root: &Path, home: &Path) 
         } else {
             "updated"
         };
-        lines.push(format!("~ {name} {entry} ({note})"));
+        lines.push(mcp_entry_line(&dest, &entry, note));
         op.details = lines;
     }
+}
+
+/// The review line of the Playwright entry at `entry` in the MCP file `dest`: the file's name, the
+/// entry's path and what happens to it.
+fn mcp_entry_line(dest: &Path, entry: &str, note: &str) -> String {
+    let name = dest
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("~ {name} {entry} ({note})")
 }
 
 /// The review of Claude's `settings.json` names what changes in it: one line per attribution leaf
@@ -3742,6 +3748,9 @@ pub(crate) fn apply_setup_plan_with_token(
 pub struct UninstallItem {
     pub label: String,
     pub path: String,
+    /// For a file the uninstall edits: one line per value it takes out or puts back, as the review
+    /// of an update names it. Never a value. Empty for every other item.
+    pub details: Vec<String>,
 }
 
 /// Read-only uninstall preview across all managed surfaces.
@@ -3768,6 +3777,32 @@ fn uninstall_item(
             .resolve_dest(home, ws_root)
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
+        details: Vec::new(),
+    }
+}
+
+/// What the uninstall changes in a file it edits (see [`UninstallItem::details`]).
+fn uninstall_edit_lines(
+    edit: &setup_transaction::PlannedArtifact,
+    ws_root: &Path,
+    home: &Path,
+) -> Vec<String> {
+    use crate::artifact_registry::ArtifactId;
+    let Some(leaves) = &edit.settings else {
+        return Vec::new();
+    };
+    match &edit.artifact {
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui => {
+            crate::opencode_review::removal_lines(&edit.artifact, leaves)
+        }
+        ArtifactId::ClaudeSettings => claude_settings_lines(edit.kind, leaves),
+        artifact => match (
+            setup_transaction::mcp_entry_paths(artifact),
+            artifact.resolve_dest(home, ws_root),
+        ) {
+            (Some((_, entry)), Ok(dest)) => vec![mcp_entry_line(&dest, &entry, "removed")],
+            _ => Vec::new(),
+        },
     }
 }
 
@@ -3811,7 +3846,10 @@ pub fn preview_uninstall() -> Result<UninstallPlanView, String> {
     let edited: Vec<UninstallItem> = plan
         .edits
         .iter()
-        .map(|p| uninstall_item(&p.artifact, &ws_root, &home))
+        .map(|p| UninstallItem {
+            details: uninstall_edit_lines(p, &ws_root, &home),
+            ..uninstall_item(&p.artifact, &ws_root, &home)
+        })
         .collect();
 
     let mut summary = format!(

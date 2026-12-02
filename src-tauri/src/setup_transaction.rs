@@ -2706,8 +2706,8 @@ pub struct UninstallArtifactPlan {
     /// Merge-managed config files (user-owned by contract); never deleted.
     pub merged: Vec<ArtifactId>,
     /// Merge-managed files the uninstall edits: the values the app owns per leaf are taken out of
-    /// them (Claude's attribution and skill overrides, the Playwright entries of the MCP files),
-    /// everything else stays.
+    /// them (Claude's attribution and skill overrides, the Playwright entries of the MCP files,
+    /// the values in OpenCode's `opencode.json` and `tui.json`), everything else stays.
     pub edits: Vec<PlannedArtifact>,
 }
 
@@ -2783,19 +2783,12 @@ pub fn plan_artifacts_for_uninstall(
                 ));
                 if let (OperationKind::Update, Some((rewrite, leaves))) = (plan.kind, plan.settings)
                 {
-                    edits.push(PlannedArtifact {
-                        artifact: artifact.clone(),
-                        surface: artifact.surface(),
-                        kind: plan.kind,
-                        previous_state: plan.previous_state,
-                        rollback_action: rollback_action_for(plan.kind, plan.previous_state),
-                        rules: None,
-                        rules_rewrite: Some(rewrite),
-                        mcp: None,
-                        file: None,
-                        overwrite: None,
-                        settings: Some(leaves),
-                    });
+                    edits.push(uninstall_edit(
+                        &artifact,
+                        plan.previous_state,
+                        rewrite,
+                        leaves,
+                    ));
                     edited = true;
                 }
             }
@@ -2806,24 +2799,51 @@ pub fn plan_artifacts_for_uninstall(
                 let plan = mcp_removal_plan(&artifact, workspace_root, home, &owned, may_own);
                 if let (OperationKind::Update, Some((rewrite, leaves))) = (plan.kind, plan.settings)
                 {
-                    edits.push(PlannedArtifact {
-                        artifact: artifact.clone(),
-                        surface: artifact.surface(),
-                        kind: plan.kind,
-                        previous_state: plan.previous_state,
-                        rollback_action: rollback_action_for(plan.kind, plan.previous_state),
-                        rules: None,
-                        rules_rewrite: Some(rewrite),
-                        mcp: None,
-                        file: None,
-                        overwrite: None,
-                        settings: Some(leaves),
-                    });
+                    edits.push(uninstall_edit(
+                        &artifact,
+                        plan.previous_state,
+                        rewrite,
+                        leaves,
+                    ));
                 } else if may_own && plan.kind != OperationKind::NoChange {
                     // A file the app does not edit keeps what the app may have written there.
                     merged.push(artifact);
                 }
                 continue;
+            }
+            // The values the app wrote to `opencode.json` and `tui.json` go, and the user's earlier
+            // values come back where a backup proves them, whatever the targets say: the removal a
+            // target that is off plans (`opencode_plan_when_off`). Only a record on disk says what
+            // is the app's there; a file without one is not opened. A file the app does not edit,
+            // and one with nothing to take out, are left in place as before.
+            if exists
+                && matches!(
+                    artifact,
+                    ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui
+                )
+            {
+                use crate::managed_state::opencode_removal::{plan_removal, RemovalPlan};
+                let record = managed
+                    .iter()
+                    .flat_map(|state| state.artifacts.iter())
+                    .find(|record| record.identity == identity);
+                if let Some(RemovalPlan::Write {
+                    content,
+                    expected_installed_digest,
+                    leaves,
+                }) = record.map(|record| plan_removal(&artifact, workspace_root, home, record))
+                {
+                    edits.push(uninstall_edit(
+                        &artifact,
+                        PreviousState::MergeableConfigFile,
+                        RulesRewrite {
+                            content,
+                            expected_installed_digest,
+                        },
+                        leaves,
+                    ));
+                    continue;
+                }
             }
             // A file the uninstall takes the app's values out of is listed as edited only.
             if exists && !edited && holds_managed_entry(&artifact, home, workspace_root) {
@@ -2955,6 +2975,29 @@ pub fn plan_artifacts_for_uninstall(
         merged,
         edits,
     })
+}
+
+/// The operation that takes the app's values out of a file of the user's on uninstall: an update
+/// carrying the file without them (`rewrite`) and what it changes (`leaves`).
+fn uninstall_edit(
+    artifact: &ArtifactId,
+    previous_state: PreviousState,
+    rewrite: RulesRewrite,
+    leaves: crate::claude_settings::Leaves,
+) -> PlannedArtifact {
+    PlannedArtifact {
+        artifact: artifact.clone(),
+        surface: artifact.surface(),
+        kind: OperationKind::Update,
+        previous_state,
+        rollback_action: rollback_action_for(OperationKind::Update, previous_state),
+        rules: None,
+        rules_rewrite: Some(rewrite),
+        mcp: None,
+        file: None,
+        overwrite: None,
+        settings: Some(leaves),
+    }
 }
 
 /// Whether a merge-managed file may hold something of the app's (the MCP files with a Playwright

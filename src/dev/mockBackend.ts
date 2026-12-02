@@ -2272,7 +2272,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         preserved: [],
         merged: [{ label: "opencode config", path: "~/.config/opencode/opencode.json" }],
         // The Playwright entry of Cursor's file goes; the user's other servers stay.
-        edited: [{ label: "Cursor Playwright configuration", path: "~/.cursor/mcp.json" }],
+        edited: [
+          { label: "Cursor Playwright configuration", path: "~/.cursor/mcp.json", details: ["~ mcp.json mcpServers.playwright (removed)"] },
+        ],
         summary: "2 removable, 0 preserved, 1 merged, 1 edited",
         plan_fingerprint: uninstallPreview?.fingerprint ?? null,
         preview_token: uninstallPreview?.token ?? null,

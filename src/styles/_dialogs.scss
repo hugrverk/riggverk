@@ -36,6 +36,18 @@
   font-size: var(--fs-sm);
 }
 
+/* What the uninstall changes inside one edited file, as the review of an update words it. The lines
+   scroll with the list of files: the dialog's own list rule would give them a second scroll area. */
+.app-modal-body ul.uninstall-lines {
+  max-height: none;
+  margin: 2px 0 4px;
+  padding-left: 0;
+  overflow: visible;
+  list-style: none;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
 /* ---- error boundary fallback ----
    Rendered by ErrorBoundary outside the shell providers, straight into #root: one fail-tinted pane
    centred in the window with the actions in its footer. */
