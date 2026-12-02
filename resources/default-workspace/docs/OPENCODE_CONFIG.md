@@ -252,7 +252,7 @@ Keys in the cell: `e` edit, `s` save, `x` clear the overrides, `R` reload the mo
 Each value has a line under it:
 
 - `source: override | bundled default`. `override` means the app-level file holds a choice. `bundled default` means no override: the main model fields are empty, and the subagent and critic inherit.
-- `state: applied | pending apply (u to update)`. An explicit override is compared with the installed config. A model with no override is unmanaged and does not cause drift. The subagent row checks its role entries, excluding inspector while a critic override is set; the critic row checks inspector.
+- `state: applied | pending apply (u to update)`. An explicit override is compared with the installed config. A model with no override is unmanaged and does not cause drift, with one exception: a main model the app wrote under an override you cleared shows as pending until the next update takes it out or puts your earlier one back. The subagent row checks its role entries, excluding inspector while a critic override is set; the critic row checks inspector.
 - Saving (`s`) stores nonempty choices. Empty main model fields leave existing installed values alone. When nothing is selected, the override file is deleted.
 - `x` deletes the override file and clears unsaved edits. The next install removes the app-owned role pins and takes out a main model the app wrote, or puts your earlier model back; a model the app cannot prove it wrote stays in the installed config.
 
