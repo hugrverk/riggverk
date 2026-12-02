@@ -273,11 +273,11 @@ describe("HarnessPage", () => {
     expect(region.querySelector(".hp-ch b")!.textContent).toBe("synced");
   });
 
-  it("shows a failed status check and the files an update preserved as notes of the page", () => {
+  it("shows a failed status check and the files an update leaves alone as notes of the page", () => {
     const status = installationStatus("conflict", [surfaceStatus("codex_rules", "conflict")], { conflict_count: 1 }, { conflict_details: ["~/.codex/AGENTS.md", "~/.codex/config.toml"] });
     const overview = overviewOf({ codex: status });
     const { props: p, rerenderFrame } = renderCodex({ overview });
-    expect(surfaces().textContent).toContain("The update left alone: ~/.codex/AGENTS.md, ~/.codex/config.toml");
+    expect(surfaces().textContent).toContain("Updates leave alone: ~/.codex/AGENTS.md, ~/.codex/config.toml");
     expect(surfaces().textContent).not.toContain("conflict summary");
     const failed = { ...overview, entries: { codex: { id: "codex" as const, status: null, loading: false, error: "hash failed" } } };
     rerenderFrame(<CodexView {...p} overview={failed} runtimeHealth={CODEX_HEALTH} />);
@@ -438,6 +438,22 @@ describe("HarnessPage", () => {
     const codexSafety = await within(surfaces()).findByRole("region", { name: "Safety notes" });
     expect(codexSafety.textContent).toContain("no risky settings found in ~/.codex/config.toml");
     expect(invokeMock).toHaveBeenCalledWith("get_security_posture", { harness: "codex" });
+  });
+
+  it("reads the safety notes again when a check of the installation settles", async () => {
+    const missing = { ...CLEAN_CODEX, findings: [], sources: [{ file: "~/.codex/config.toml", state: "missing" as const }] };
+    let answer: typeof CLEAN_CODEX = missing;
+    invokeMock.mockImplementation(async (command: string) => (command === "get_security_posture" ? answer : undefined));
+    const overview = overviewOf({ codex: installationStatus("current", [surfaceStatus("codex_rules", "current")]) });
+    const { props: p, rerenderFrame } = renderCodex({ overview });
+    const safety = await within(surfaces()).findByRole("region", { name: "Safety notes" });
+    expect(safety.textContent).not.toContain("no risky settings found");
+
+    // The config appeared outside the app. Check fetches the same installation state again.
+    answer = CLEAN_CODEX;
+    rerenderFrame(<CodexView {...p} overview={{ ...overview, loading: true }} runtimeHealth={CODEX_HEALTH} />);
+    rerenderFrame(<CodexView {...p} overview={overview} runtimeHealth={CODEX_HEALTH} />);
+    await waitFor(() => expect(safety.textContent).toContain("no risky settings found in ~/.codex/config.toml"));
   });
 });
 

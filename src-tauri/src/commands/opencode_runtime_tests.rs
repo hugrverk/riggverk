@@ -3490,6 +3490,8 @@ fn test_a_default_agent_that_does_not_resolve_warns() {
     assert_eq!(check_of(&after, "default_agent_resolves").status, "fail");
     assert_eq!(after.warnings.len(), 1, "{:?}", after.warnings);
     assert!(after.warnings[0].contains("cannot resolve default agent architect"));
+    // The exit status alone does not say which: the agent file, or a config OpenCode cannot start with.
+    assert!(after.warnings[0].contains("a config OpenCode cannot start with"));
     assert_eq!(after.status, before.status);
 }
 

@@ -2304,8 +2304,10 @@ fn apply_cli_report(
                 } else {
                     format!(
                         "OpenCode cannot resolve default agent {agent}: opencode debug agent failed. \
-                         Check the agent files in {agents_dir} for a frontmatter error, \
-                         or run Install/Update."
+                         Known causes: no file for {agent} in {agents_dir}, a frontmatter value \
+                         OpenCode rejects in that file, or a config OpenCode cannot start with, such \
+                         as one whose only provider entry has no models. For a missing file, run \
+                         Install/Update."
                     )
                 });
                 ("fail", format!("{agent} does not resolve"))
