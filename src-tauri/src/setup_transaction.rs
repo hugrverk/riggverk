@@ -5129,9 +5129,12 @@ fn restore_artifact_from_backup_with_mode(
                                 }
                             }
                         }
+                        // An object the undone write created goes again once it is empty; one the
+                        // backup held, also an empty one, is the user's and stays.
                         let merged = crate::commands::merge_managed_opencode_config(
                             &installed_json,
                             &projection,
+                            &crate::commands::opencode_objects_absent_from(&backup_json),
                         );
                         crate::safe_filesystem::write_regular_file_atomic(
                             &dest,

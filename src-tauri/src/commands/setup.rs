@@ -1243,9 +1243,11 @@ fn apply_single_artifact(
             .map_err(|_| "the OpenCode opencode.json is not valid JSON".to_string())?;
         // A role model the app cannot prove it wrote is the user's: kept as it is.
         let app = crate::commands::AppRoleModels::load(Some(workspace_root), home);
+        // An object the write leaves empty goes only when the record says the app created it.
         let merged = crate::commands::merge_managed_opencode_config(
             &installed,
             &crate::commands::managed_opencode_install_projection(&installed, &rendered, &app),
+            &crate::managed_state::opencode_created_objects(workspace_root),
         );
         crate::safe_filesystem::write_private_regular_file_atomic(
             &dest,

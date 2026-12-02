@@ -1027,7 +1027,11 @@ fn managed_opencode_rollback_removes_added_entries_and_keeps_user_edits_and_orde
             "explore":{"permission":{"edit":"deny"}},
             "inspector":{"model":"new/cheap"},"sentinel":{"model":"new/cheap"}}
     });
-    let mut current = crate::commands::merge_managed_opencode_config(&backup, &rendered);
+    let mut current = crate::commands::merge_managed_opencode_config(
+        &backup,
+        &rendered,
+        &crate::commands::every_opencode_object(),
+    );
     current["theme"] = serde_json::json!("edited after apply");
     current["agent"]["inspector"]["prompt"] = serde_json::json!("edited after apply");
     current["user_after_apply"] = serde_json::json!({"keep":true});

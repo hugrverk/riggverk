@@ -267,6 +267,7 @@ fn saving_only_a_subagent_model_leaves_the_main_models_following_the_bundled_def
             crate::commands::merge_managed_opencode_config(
                 installed,
                 &crate::commands::extract_managed_opencode_config(&rendered),
+                &crate::commands::every_opencode_object(),
             )
         };
         let first = install(
@@ -537,6 +538,7 @@ fn critic_precedence_clearing_and_repeated_merges_preserve_user_keys_and_order()
             let merged = crate::commands::merge_managed_opencode_config(
                 installed,
                 &crate::commands::extract_managed_opencode_config(&expected),
+                &crate::commands::every_opencode_object(),
             );
             assert!(crate::commands::managed_opencode_keys_match(
                 &merged, &expected
@@ -648,6 +650,7 @@ fn install_merge_pins_exactly_the_five_roles_keeps_user_agent_keys_and_clearing_
             crate::commands::merge_managed_opencode_config(
                 installed,
                 &crate::commands::extract_managed_opencode_config(&rendered),
+                &crate::commands::every_opencode_object(),
             )
         };
 
@@ -2061,6 +2064,83 @@ pub(crate) mod replaced_values {
         assert_eq!(record.owned_values, first.owned_values);
         assert_eq!(record.replaced, first.replaced);
         assert_owns_only_what_the_file_holds(&env);
+    }
+
+    #[test]
+    fn a_reset_drops_the_role_entries_the_app_created_and_keeps_an_empty_one_of_the_users() {
+        let env = Env::new("reset-objects");
+        env.write_config(&json!({"agent": {"inspector": {}}, "provider": {"mine": {}}}));
+        crate::commands::update_opencode_model_selection(
+            String::new(),
+            String::new(),
+            Some("cheap/fast".into()),
+            None,
+        )
+        .expect("override");
+        env.apply();
+        assert_eq!(
+            env.read_config()["agent"]["inspector"]["model"],
+            "cheap/fast"
+        );
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        env.apply();
+        let config = env.read_config();
+        assert_eq!(config["agent"]["inspector"], json!({}), "{config}");
+        for role in ["repo-scout", "sentinel", "verifier", "scribe"] {
+            assert!(config["agent"].get(role).is_none(), "{role}: {config}");
+        }
+        assert_owns_only_what_the_file_holds(&env);
+    }
+
+    #[test]
+    fn under_a_record_without_per_path_fields_a_reset_leaves_the_emptied_role_entries() {
+        let env = Env::new("reset-objects-older");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        crate::commands::update_opencode_model_selection(
+            String::new(),
+            String::new(),
+            Some("cheap/fast".into()),
+            None,
+        )
+        .expect("override");
+        env.apply();
+        // As 2026.11.15 kept the record: it never said who created an object.
+        env.make_records_older();
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        env.apply();
+        let config = env.read_config();
+        for role in super::ROLES {
+            assert_eq!(config["agent"][role], json!({}), "{role}: {config}");
+        }
+    }
+
+    #[test]
+    fn the_undo_of_a_first_write_beside_an_edit_keeps_the_users_empty_objects() {
+        let env = Env::new("undo-objects");
+        let users = json!({"mcp": {}, "agent": {"plan": {}}, "provider": {"mine": {}}});
+        env.write_config(&users);
+        let first = env.apply();
+        // An edit of a key the app does not manage: the undo merges instead of copying the backup.
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        undo(&env, &first);
+        let mut expected = users;
+        expected["provider"]["mine"] = json!({"later": 1});
+        assert_eq!(env.read_config(), expected);
+        drop(env);
+        // The same undo over a file without those objects takes out the ones the write created.
+        let env = Env::new("undo-objects-created");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        let first = env.apply();
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        undo(&env, &first);
+        assert_eq!(
+            env.read_config(),
+            json!({"provider": {"mine": {"later": 1}}})
+        );
     }
 
     #[test]

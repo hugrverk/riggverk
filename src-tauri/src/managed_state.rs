@@ -990,6 +990,31 @@ pub(crate) struct Paths {
     objects: BTreeSet<String>,
 }
 
+/// The objects of `opencode.json` (`mcp`, `agent`, `agent.<name>`) the record kept in
+/// `workspace_root` says the app created: a write may drop only those once it leaves them empty.
+/// None without a record, and for a record of an older version, which never said who created an
+/// object.
+pub(crate) fn opencode_created_objects(workspace_root: &Path) -> BTreeSet<String> {
+    let identity = artifact_identity(&ArtifactId::OpenCodeConfig);
+    read_managed_state(workspace_root)
+        .and_then(|state| {
+            state
+                .artifacts
+                .into_iter()
+                .find(|record| record.identity == identity)
+        })
+        .and_then(|record| record.owned_values)
+        .map(|owned| {
+            let created = created_object_digest();
+            owned
+                .into_iter()
+                .filter(|(_, digest)| *digest == created)
+                .map(|(path, _)| path)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The paths of `config`, a file of `artifact` (`opencode.json` or `tui.json`).
 pub(crate) fn opencode_file_paths(
     artifact: &ArtifactId,

@@ -1117,6 +1117,7 @@ mod tests {
                 &rendered,
                 &crate::commands::AppRoleModels::default(),
             ),
+            &crate::commands::every_opencode_object(),
         );
         crate::commands::serialize_opencode_preserving_models(current, &merged).unwrap()
     }

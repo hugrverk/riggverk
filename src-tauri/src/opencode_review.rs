@@ -135,9 +135,12 @@ pub(crate) fn config_lines(
         differing_managed_opencode_keys, managed_opencode_install_projection,
         merge_managed_opencode_config, without_user_role_models,
     };
+    // The lines show values of managed keys only, so which empty objects the write drops makes no
+    // difference here.
     let merged = merge_managed_opencode_config(
         installed,
         &managed_opencode_install_projection(installed, rendered, app),
+        &Default::default(),
     );
     differing_managed_opencode_keys(&without_user_role_models(installed, app), rendered)
         .iter()

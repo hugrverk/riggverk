@@ -187,13 +187,16 @@ fn shared_subagent_model(config: &serde_json::Value, critic_is_overridden: bool)
         .then(|| first.to_string())
 }
 
-/// Remove a managed agent field, and the agent entry and object it leaves empty.
-/// Anything else a user keeps there is untouched.
+/// Remove a managed agent field, and the agent entry and object it leaves empty when `droppable`
+/// lists them (`agent.<role>`, `agent`; `None`: whichever is empty, for a view that is compared and
+/// never written). Anything else a user keeps there is untouched.
 fn remove_agent_field(
     config: &mut serde_json::Map<String, serde_json::Value>,
     role: &str,
     field: &str,
+    droppable: Option<&BTreeSet<String>>,
 ) {
+    let may_drop = |path: &str| droppable.is_none_or(|objects| objects.contains(path));
     let Some(agent) = config
         .get_mut("agent")
         .and_then(serde_json::Value::as_object_mut)
@@ -209,12 +212,40 @@ fn remove_agent_field(
     if entry.shift_remove(field).is_none() {
         return;
     }
-    if entry.is_empty() {
+    if entry.is_empty() && may_drop(&format!("agent.{role}")) {
         agent.shift_remove(role);
     }
-    if agent.is_empty() {
+    if agent.is_empty() && may_drop("agent") {
         config.shift_remove("agent");
     }
+}
+
+/// The objects the app may create in `opencode.json` (`mcp`, `agent`, `agent.<name>` for the
+/// managed agents and roles) that `config` does not hold.
+pub(crate) fn opencode_objects_absent_from(config: &serde_json::Value) -> BTreeSet<String> {
+    let mut absent = BTreeSet::new();
+    for group in ["mcp", "agent"] {
+        if config.get(group).is_none() {
+            absent.insert(group.to_string());
+        }
+    }
+    for name in MANAGED_AGENT_PERMISSIONS.iter().chain(SUBAGENT_MODEL_ROLES) {
+        if config
+            .get("agent")
+            .and_then(|agent| agent.get(name))
+            .is_none()
+        {
+            absent.insert(format!("agent.{name}"));
+        }
+    }
+    absent
+}
+
+/// Every object the app may create in `opencode.json`: what a merge may drop when the app created
+/// them all.
+#[cfg(test)]
+pub(crate) fn every_opencode_object() -> BTreeSet<String> {
+    opencode_objects_absent_from(&serde_json::json!({}))
 }
 
 /// The `agent.<role>.model` values the app may change in `opencode.json`, by role: the one the
@@ -294,7 +325,7 @@ pub(crate) fn without_user_role_models(
     let roles = app.user_roles(&config);
     if let Some(obj) = config.as_object_mut() {
         for role in roles {
-            remove_agent_field(obj, role, "model");
+            remove_agent_field(obj, role, "model", None);
         }
     }
     config
@@ -643,10 +674,14 @@ pub(crate) fn serialize_opencode_preserving_models(
 }
 
 /// Align the managed projection with `managed`, removing absent entries and preserving user fields
-/// and their order. The same operation restores the backup projection on rollback.
+/// and their order. The same operation restores the backup projection on rollback. An object the
+/// removal of an entry leaves empty (`mcp`, `agent`, `agent.<name>`) goes with it only when
+/// `droppable` lists it: an install lists the objects its record says the app created, an undo the
+/// ones the backup lacks. Any other empty object is the user's and stays.
 pub(crate) fn merge_managed_opencode_config(
     installed: &serde_json::Value,
     managed: &serde_json::Value,
+    droppable: &BTreeSet<String>,
 ) -> serde_json::Value {
     let mut merged = installed.clone();
     let Some(target) = merged.as_object_mut() else {
@@ -674,7 +709,7 @@ pub(crate) fn merge_managed_opencode_config(
             .get_mut("mcp")
             .and_then(serde_json::Value::as_object_mut)
         {
-            if mcp.shift_remove(*server).is_some() && mcp.is_empty() {
+            if mcp.shift_remove(*server).is_some() && mcp.is_empty() && droppable.contains("mcp") {
                 target.shift_remove("mcp");
             }
         }
@@ -694,14 +729,14 @@ pub(crate) fn merge_managed_opencode_config(
                 entry_obj.insert("permission".to_string(), permission.clone());
             }
         } else {
-            remove_agent_field(target, name, "permission");
+            remove_agent_field(target, name, "permission", Some(droppable));
         }
     }
     // A role without a model in `managed` loses its managed one: that is how a cleared override
     // leaves the installed config.
     for role in SUBAGENT_MODEL_ROLES {
         let Some(model) = agent_model(managed, role) else {
-            remove_agent_field(target, role, "model");
+            remove_agent_field(target, role, "model", Some(droppable));
             continue;
         };
         let agent = target
