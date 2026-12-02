@@ -3658,6 +3658,10 @@ fn uninstall_takes_the_cursor_entry_out_and_keeps_the_other_servers() {
         .iter()
         .any(|op| op.artifact == ArtifactId::CursorMcp));
     assert!(!plan.merged.contains(&ArtifactId::CursorMcp));
+    // The preview names the entry that goes.
+    let view = preview_uninstall().expect("uninstall preview");
+    let lines: Vec<&String> = view.edited.iter().flat_map(|item| &item.details).collect();
+    assert_eq!(lines, ["~ mcp.json mcpServers.playwright (removed)"]);
     let result = uninstall_everything();
     assert!(result.success, "{}", result.message);
     assert_eq!(read_json(&path), before);

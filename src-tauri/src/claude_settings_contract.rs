@@ -540,6 +540,14 @@ mod tests {
         env.apply();
         let plan = preview_uninstall().expect("uninstall preview");
         assert!(plan.plan_fingerprint.is_some(), "the edit alone is work");
+        // The preview names each value that goes, as the review of an update does.
+        assert_eq!(
+            plan.edited[0].details,
+            [
+                "~ settings.json attribution.commit (removed)",
+                "~ settings.json attribution.pr (removed)"
+            ]
+        );
         let result = apply_uninstall(plan.plan_fingerprint, plan.preview_token).expect("uninstall");
         assert!(result.success, "uninstall: {}", result.message);
         assert_eq!(parse(&env.read_settings()), parse(USER_FILE));

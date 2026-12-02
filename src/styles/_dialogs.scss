@@ -36,6 +36,16 @@
   font-size: var(--fs-sm);
 }
 
+/* What the uninstall changes inside one edited file, as the review of an update words it. */
+.uninstall-lines {
+  margin: 2px 0 4px;
+  padding-left: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
 /* ---- error boundary fallback ----
    Rendered by ErrorBoundary outside the shell providers, straight into #root: one fail-tinted pane
    centred in the window with the actions in its footer. */
