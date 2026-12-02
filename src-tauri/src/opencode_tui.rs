@@ -208,7 +208,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("aw-tui-{label}-{n}"));
+        let dir = std::env::temp_dir().join(format!("aw-tui-unit-{label}-{n}"));
         fs::create_dir_all(&dir).expect("temp dir");
         dir
     }

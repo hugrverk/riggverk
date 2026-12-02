@@ -1243,7 +1243,7 @@ mod tests {
         }
 
         fn mcp_env(label: &str, harness: HarnessId) -> M {
-            let env = Env::new(label, harness);
+            let env = Env::new(&format!("mcp-{label}"), harness);
             enable_everything();
             M(env)
         }
@@ -3768,7 +3768,7 @@ mod tests {
                     if linked && !cfg!(unix) {
                         continue;
                     }
-                    let env = mcp_env("grok-refused", GROK);
+                    let env = mcp_env("grok-refused-off", GROK);
                     env.put(user_toml());
                     assert!(env.apply_mcp().success);
                     let (path, reason) = if linked {
