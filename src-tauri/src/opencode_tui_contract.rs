@@ -361,25 +361,36 @@ mod tests {
     }
 
     #[test]
-    fn uninstall_keeps_the_file_with_the_users_keys() {
+    fn uninstall_takes_the_managed_keys_out_and_keeps_the_users_keys() {
         let env = Env::new("uninstall");
-        env.write_tui(&format!("{{{USER_KEYS}}}"));
+        let users = format!("{{{USER_KEYS}}}");
+        env.write_tui(&users);
         // The rules file is removable, so the uninstall has something to remove.
         env.apply_surfaces(&[SURFACE, "open_code_rules"]);
-        let installed = env.read_tui();
 
         let plan = preview_uninstall().expect("uninstall preview");
         let tui = env.tui();
         let is_tui = |path: &str| std::path::Path::new(path) == tui.as_path();
         assert!(
-            plan.merged.iter().any(|item| is_tui(&item.path)),
+            plan.edited.iter().any(|item| is_tui(&item.path)),
             "{}",
             tui.display()
         );
+        assert!(plan.merged.iter().all(|item| !is_tui(&item.path)));
         assert!(plan.removable.iter().all(|item| !is_tui(&item.path)));
         let result = apply_uninstall(plan.plan_fingerprint, plan.preview_token).expect("uninstall");
         assert!(result.success, "uninstall: {}", result.message);
-        assert_eq!(env.read_tui(), installed);
+        // The file is kept with the user's keys in their order; of the app's, `$schema` stays.
+        let mut expected: Map<String, Value> = serde_json::from_str(&users).unwrap();
+        expected.insert(
+            "$schema".to_string(),
+            Value::String("https://opencode.ai/tui.json".to_string()),
+        );
+        let after: Map<String, Value> = serde_json::from_str(&env.read_tui()).unwrap();
+        assert_eq!(
+            serde_json::to_string(&after).unwrap(),
+            serde_json::to_string(&expected).unwrap()
+        );
     }
 
     #[test]
@@ -618,13 +629,11 @@ mod tests {
             plan.plan_fingerprint = None;
             plan.preview_token = None;
             let plan = serde_json::to_string(&plan).unwrap()
-                + &crate::opencode_model_override_contract::replaced_values::status_and_uninstall_text();
+                + &crate::opencode_model_override_contract::replaced_values::status_text();
             env.apply();
             let hash = env.record().expect("record");
             assert_eq!(hash, env.installed_managed_digest());
-            let after =
-                crate::opencode_model_override_contract::replaced_values::status_and_uninstall_text(
-                );
+            let after = crate::opencode_model_override_contract::replaced_values::status_text();
             (plan, after, env.read_tui(), hash)
         };
         let with_fields = run();

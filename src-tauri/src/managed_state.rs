@@ -1253,8 +1253,8 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
         // by the file as the removal left it. A record without per-path fields keeps none. The
         // role models stay the record's proof of what the app wrote: a role model the removal left
         // (of unknown origin, or not provable) is still the app's. Only that removal gives these
-        // files leaves (`setup_transaction::opencode_plan_when_off`); a write that ever carries
-        // leaves of its own needs another mark here.
+        // files leaves (`setup_transaction::opencode_plan_when_off`, and the same removal on
+        // uninstall); a write that ever carries leaves of its own needs another mark here.
         if operation.settings_leaves.is_some() {
             if let Some(mut known) = known {
                 let file = artifact

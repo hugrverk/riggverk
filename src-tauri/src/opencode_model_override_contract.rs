@@ -1961,23 +1961,20 @@ pub(crate) mod replaced_values {
         assert!(!env.state_text().contains("DUMMY"));
     }
 
-    /// The status and the uninstall preview as the app shows them, without the one-time
-    /// fingerprint and token.
-    pub(crate) fn status_and_uninstall_text() -> String {
+    /// The status as the app shows it. The uninstall preview is left out: there the per-path
+    /// fields decide what goes (see the `uninstall` module), as they do with the target off.
+    pub(crate) fn status_text() -> String {
         let status = crate::commands::get_installation_status(vec![]).expect("status");
-        let mut uninstall = crate::commands::preview_uninstall().expect("uninstall preview");
-        uninstall.plan_fingerprint = None;
-        uninstall.preview_token = None;
-        serde_json::to_string(&status).unwrap() + &serde_json::to_string(&uninstall).unwrap()
+        serde_json::to_string(&status).unwrap()
     }
 
     /// A preview and an apply of a template change, from the same file and the same record:
     /// the plan as shown, the status and uninstall preview before and after, the bytes written and
     /// the record `hash`.
     fn plan_bytes_and_hash(env: &Env) -> (String, String, Vec<u8>, String) {
-        let plan = env.plan_text() + &status_and_uninstall_text();
+        let plan = env.plan_text() + &status_text();
         env.apply();
-        let after = status_and_uninstall_text();
+        let after = status_text();
         let hash = env.record().hash;
         let installed = crate::setup_fingerprint::artifact_installed_managed_digest(
             &ArtifactId::OpenCodeConfig,
@@ -2137,29 +2134,6 @@ pub(crate) mod replaced_values {
         let record = env.record();
         assert_eq!(record.owned_values, Some(Default::default()));
         assert!(record.replaced.is_empty() && record.origin_unknown.is_empty());
-    }
-
-    #[test]
-    fn uninstall_keeps_the_opencode_records_and_their_earlier_values() {
-        let env = Env::new("uninstall");
-        env.write_config(&users_config());
-        // The rules file is removable, so the uninstall has something to remove.
-        env.apply_surfaces(&[SURFACE, "open_code_rules"]);
-        let recorded = env.record();
-        let bytes = fs::read(env.config()).unwrap();
-        let plan = crate::commands::preview_uninstall().expect("uninstall preview");
-        let result = crate::commands::apply_uninstall(plan.plan_fingerprint, plan.preview_token)
-            .expect("uninstall");
-        assert!(result.success, "uninstall: {}", result.message);
-        assert_eq!(fs::read(env.config()).unwrap(), bytes);
-        assert_eq!(env.record(), recorded);
-        assert!(crate::commands::backups::backup_root()
-            .unwrap()
-            .join("setup")
-            .join(&recorded.replaced["share"].transaction)
-            .join("artifacts/opencode-config")
-            .is_file());
-        env.assert_invariant();
     }
 
     #[test]
@@ -3352,7 +3326,7 @@ mod removal {
         crate::settings::save_with_revision_check(settings, None).expect("settings");
     }
 
-    fn set_harness(on: bool) {
+    pub(super) fn set_harness(on: bool) {
         use crate::agent_targets::HarnessId;
         let mut settings = crate::settings::load();
         settings
@@ -3368,7 +3342,7 @@ mod removal {
         env.home.join(".config/opencode/tui.json")
     }
 
-    fn sidecar(env: &Env) -> PathBuf {
+    pub(super) fn sidecar(env: &Env) -> PathBuf {
         crate::commands::cursor_profile::default_playwright_mcp_config_path(&env.home)
     }
 
@@ -3449,7 +3423,7 @@ mod removal {
         "theme",
     ];
 
-    fn removed_line(file: &str, path: &str) -> String {
+    pub(super) fn removed_line(file: &str, path: &str) -> String {
         if path == "permission" || path.ends_with(".permission") {
             format!("~ {file} {path} (removed; OpenCode's own default rules apply)")
         } else {
@@ -4273,7 +4247,7 @@ mod removal {
         env.assert_invariant();
     }
 
-    fn undo(result: &SetupResult) -> SetupResult {
+    pub(super) fn undo(result: &SetupResult) -> SetupResult {
         crate::commands::setup::rollback_setup_transaction(result.transaction_id.clone(), false)
             .expect("undo")
     }
@@ -4286,7 +4260,7 @@ mod removal {
     }
 
     /// The per-path part of the records, which an undo gives back.
-    fn per_path(env: &Env) -> Vec<String> {
+    pub(super) fn per_path(env: &Env) -> Vec<String> {
         records(env)
             .into_iter()
             .map(|record| {
@@ -5612,5 +5586,609 @@ mod removal {
             entry.digest,
             super::replaced_values::digest(&json!("mine-later"))
         );
+    }
+}
+
+/// What a full uninstall does with `opencode.json` and `tui.json`: the removal a target that is
+/// off plans, whatever the targets and the harness say. Real previews and applies against a temp
+/// HOME; the values are dummies and none may leave the files.
+mod uninstall {
+    use std::fs;
+    use std::path::Path;
+
+    use serde_json::{json, Value};
+
+    use super::removal::{
+        per_path, planned, refuse, removed_line, restored_line, set_harness, set_target, sidecar,
+        tui, undo, users_config, DUMMIES, TEMPLATE_PATHS, TUI_KEYS,
+    };
+    use super::replaced_values::{at, manifest_path_of, Env};
+    use crate::artifact_registry::ArtifactId;
+    use crate::commands::setup::{
+        apply_uninstall, preview_uninstall, SetupResult, UninstallPlanView,
+    };
+    use crate::setup_transaction::{plan_artifacts_for_uninstall, UninstallArtifactPlan};
+
+    const FILES: [ArtifactId; 2] = [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui];
+
+    fn uninstall() -> SetupResult {
+        let view = preview_uninstall().expect("uninstall preview");
+        let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+        assert!(result.success, "uninstall: {}", result.message);
+        result
+    }
+
+    fn plan(env: &Env) -> UninstallArtifactPlan {
+        plan_artifacts_for_uninstall(&env.ws, &env.home).expect("uninstall plan")
+    }
+
+    fn edits(env: &Env) -> Vec<ArtifactId> {
+        plan(env).edits.into_iter().map(|op| op.artifact).collect()
+    }
+
+    /// The lines the preview gives the edited file at `path`; none when it is not edited.
+    fn lines(view: &UninstallPlanView, path: &Path) -> Vec<String> {
+        view.edited
+            .iter()
+            .filter(|item| Path::new(&item.path) == path)
+            .flat_map(|item| item.details.clone())
+            .collect()
+    }
+
+    fn listed(items: &[crate::commands::setup::UninstallItem], path: &Path) -> bool {
+        items.iter().any(|item| Path::new(&item.path) == path)
+    }
+
+    fn only_schema(file: &str) -> Value {
+        json!({"$schema": format!("https://opencode.ai/{file}.json")})
+    }
+
+    #[test]
+    fn uninstall_after_a_fresh_install_takes_out_everything_the_app_added() {
+        let env = Env::new("uninstall-fresh");
+        env.apply();
+        let before = (
+            fs::read(env.config()).unwrap(),
+            fs::read(tui(&env)).unwrap(),
+            fs::read(sidecar(&env)).unwrap(),
+        );
+        // The target is on, as at most uninstalls.
+        let view = preview_uninstall().expect("uninstall preview");
+        let config_lines: Vec<String> = TEMPLATE_PATHS
+            .iter()
+            .map(|path| removed_line("opencode.json", path))
+            .collect();
+        let tui_lines: Vec<String> = TUI_KEYS
+            .iter()
+            .map(|key| removed_line("tui.json", key))
+            .collect();
+        assert_eq!(lines(&view, &env.config()), config_lines);
+        assert_eq!(lines(&view, &tui(&env)), tui_lines);
+        // A file the uninstall edits is listed as edited only; the Playwright config both
+        // entries point to stays, listed as left.
+        for path in [env.config(), tui(&env)] {
+            assert!(!listed(&view.merged, &path), "{}", path.display());
+            assert!(!listed(&view.removable, &path), "{}", path.display());
+        }
+        assert!(listed(&view.merged, &sidecar(&env)));
+        assert!(
+            view.summary.contains("taken out of 2 file(s)"),
+            "{}",
+            view.summary
+        );
+        // A preview writes nothing.
+        assert_eq!(
+            (
+                fs::read(env.config()).unwrap(),
+                fs::read(tui(&env)).unwrap(),
+                fs::read(sidecar(&env)).unwrap(),
+            ),
+            before
+        );
+
+        let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+        assert!(result.success, "{}", result.message);
+        assert_eq!(env.read_config(), only_schema("config"));
+        let after: Value = serde_json::from_slice(&fs::read(tui(&env)).unwrap()).unwrap();
+        assert_eq!(after, only_schema("tui"));
+        assert_eq!(fs::read(sidecar(&env)).unwrap(), before.2);
+        // Nothing is left to take out: the files are left in place from now on.
+        assert!(edits(&env).is_empty());
+        let again = preview_uninstall().expect("second preview");
+        assert!(listed(&again.merged, &env.config()));
+        assert!(again.edited.is_empty() && again.plan_fingerprint.is_none());
+    }
+
+    #[test]
+    fn uninstall_puts_the_users_earlier_values_back_and_keeps_their_other_keys() {
+        let env = Env::new("uninstall-users");
+        let users = users_config();
+        env.write_config(&users);
+        env.apply();
+        let view = preview_uninstall().expect("uninstall preview");
+        let shown = lines(&view, &env.config());
+        for path in ["mcp.playwright", "permission", "share"] {
+            assert!(shown.contains(&restored_line(path)), "{path}: {shown:?}");
+        }
+        assert!(
+            shown.contains(&removed_line("opencode.json", "agent.plan.permission")),
+            "{shown:?}"
+        );
+        let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+        assert!(result.success, "{}", result.message);
+        let mut expected = users.clone();
+        expected["$schema"] = json!("https://opencode.ai/config.json");
+        assert_eq!(
+            serde_json::to_string(&env.read_config()).unwrap(),
+            serde_json::to_string(&expected).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_uninstall_plans_the_removal_a_target_that_is_off_plans() {
+        let env = Env::new("uninstall-same-plan");
+        env.write_config(&users_config());
+        env.apply();
+        let uninstall = plan(&env);
+        set_target(false);
+        let off = planned(&env);
+        for artifact in FILES {
+            let edit = uninstall
+                .edits
+                .iter()
+                .find(|op| op.artifact == artifact)
+                .expect("edit");
+            let removal = off.iter().find(|op| op.artifact == artifact).expect("off");
+            assert!(edit.rules_rewrite.is_some(), "{artifact:?}");
+            assert_eq!(edit.rules_rewrite, removal.rules_rewrite, "{artifact:?}");
+            assert_eq!(edit.settings, removal.settings, "{artifact:?}");
+            assert_eq!(
+                (edit.kind, edit.previous_state, edit.rollback_action),
+                (
+                    removal.kind,
+                    removal.previous_state,
+                    removal.rollback_action
+                ),
+                "{artifact:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn uninstall_acts_whatever_the_target_and_the_harness_say() {
+        for (target, harness) in [(false, true), (true, false), (false, false)] {
+            let env = Env::new("uninstall-off");
+            env.apply();
+            let files = (
+                fs::read(env.config()).unwrap(),
+                fs::read(tui(&env)).unwrap(),
+            );
+            set_target(target);
+            set_harness(harness);
+            let result = uninstall();
+            assert_eq!(
+                env.read_config(),
+                only_schema("config"),
+                "target {target}, harness {harness}"
+            );
+            let after: Value = serde_json::from_slice(&fs::read(tui(&env)).unwrap()).unwrap();
+            assert_eq!(
+                after,
+                only_schema("tui"),
+                "target {target}, harness {harness}"
+            );
+            // The undo does not ask the settings either.
+            let rolled = undo(&result);
+            assert!(rolled.success, "{}", rolled.message);
+            assert_eq!(
+                (
+                    fs::read(env.config()).unwrap(),
+                    fs::read(tui(&env)).unwrap()
+                ),
+                files,
+                "target {target}, harness {harness}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_the_user_changed_survives_the_uninstall() {
+        let env = Env::new("uninstall-changed");
+        env.apply();
+        let mut config = env.read_config();
+        config["share"] = json!("manual");
+        // The same rules in another order are the user's too.
+        let reordered: serde_json::Map<String, Value> = config["permission"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .rev()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        assert!(reordered.len() > 1);
+        config["permission"] = Value::Object(reordered);
+        env.write_config(&config);
+        let view = preview_uninstall().expect("uninstall preview");
+        let shown = lines(&view, &env.config());
+        assert!(
+            !shown
+                .iter()
+                .any(|line| line.contains(" share ") || line.contains(" permission ")),
+            "{shown:?}"
+        );
+        assert!(shown.contains(&removed_line("opencode.json", "snapshot")));
+        let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+        assert!(result.success, "{}", result.message);
+        let after = env.read_config();
+        assert_eq!(after["share"], "manual");
+        assert_eq!(
+            serde_json::to_string(&after["permission"]).unwrap(),
+            serde_json::to_string(&config["permission"]).unwrap()
+        );
+        assert!(after.get("snapshot").is_none(), "{after}");
+    }
+
+    #[test]
+    fn files_with_nothing_to_take_out_keep_their_bytes_through_an_uninstall() {
+        let env = Env::new("uninstall-nothing");
+        // The rules file is removable, so the uninstall has something to do.
+        env.apply_surfaces(&["open_code_config", "open_code_rules"]);
+        let mut config = env.read_config();
+        for path in TEMPLATE_PATHS {
+            super::removal::set_at(&mut config, path, json!("mine"));
+        }
+        env.write_config(&config);
+        let mut tui_config: Value =
+            serde_json::from_str(&fs::read_to_string(tui(&env)).unwrap()).unwrap();
+        for key in TUI_KEYS {
+            tui_config[key] = json!("mine");
+        }
+        fs::write(
+            tui(&env),
+            serde_json::to_string_pretty(&tui_config).unwrap(),
+        )
+        .unwrap();
+        let bytes = (
+            fs::read(env.config()).unwrap(),
+            fs::read(tui(&env)).unwrap(),
+        );
+        let planned = plan(&env);
+        assert!(planned.edits.is_empty());
+        for artifact in FILES {
+            assert!(planned.merged.contains(&artifact), "{artifact:?}");
+        }
+        let result = uninstall();
+        assert!(!result.applied.is_empty(), "the rules file went");
+        assert_eq!(
+            (
+                fs::read(env.config()).unwrap(),
+                fs::read(tui(&env)).unwrap()
+            ),
+            bytes
+        );
+    }
+
+    #[test]
+    fn an_earlier_value_that_cannot_be_proven_is_left_by_the_uninstall() {
+        for case in ["folder gone", "backup changed", "path missing"] {
+            let env = Env::new("uninstall-unproven");
+            let id = super::removal::write_over_users_share(&env);
+            let entry = env.record().replaced["share"].clone();
+            let backup = env.backup(&id);
+            match case {
+                "folder gone" => {
+                    fs::remove_dir_all(backup.parent().unwrap().parent().unwrap()).unwrap()
+                }
+                "backup changed" => fs::write(&backup, r#"{"share": "auto"}"#).unwrap(),
+                _ => fs::write(&backup, r#"{"snapshot": true}"#).unwrap(),
+            }
+            let view = preview_uninstall().expect("uninstall preview");
+            let shown = lines(&view, &env.config());
+            assert!(
+                !shown.iter().any(|line| line.contains(" share ")),
+                "{case}: {shown:?}"
+            );
+            let result =
+                apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+            assert!(result.success, "{case}: {}", result.message);
+            // The app's value stays, and the record keeps it with its pointer.
+            let after = env.read_config();
+            assert_eq!(after["share"], "disabled", "{case}");
+            assert!(after.get("snapshot").is_none(), "{case}: {after}");
+            let record = env.record();
+            assert_eq!(
+                record.owned_values.unwrap().keys().collect::<Vec<_>>(),
+                ["share"],
+                "{case}"
+            );
+            assert_eq!(record.replaced["share"], entry, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_model_the_app_wrote_over_is_left_as_the_app_set_it() {
+        let env = Env::new("uninstall-users-model");
+        env.write_config(&json!({"model": "mine/large", "share": "manual"}));
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            None,
+            None,
+        )
+        .expect("override");
+        env.apply();
+        let entry = env.record().replaced["model"].clone();
+        uninstall();
+        // The main models are never taken out or put back here, whatever the record points to.
+        let after = env.read_config();
+        assert_eq!(after["model"], "main/large");
+        assert_eq!(after["small_model"], "main/small");
+        assert_eq!(after["share"], "manual");
+        assert_eq!(env.record().replaced["model"], entry);
+    }
+
+    #[test]
+    fn under_a_record_without_per_path_fields_only_an_unchanged_playwright_entry_goes() {
+        let env = Env::new("uninstall-older");
+        env.apply();
+        env.make_records_older();
+        let installed = env.read_config();
+        let tui_bytes = fs::read(tui(&env)).unwrap();
+        let view = preview_uninstall().expect("uninstall preview");
+        assert_eq!(
+            lines(&view, &env.config()),
+            [removed_line("opencode.json", "mcp.playwright")]
+        );
+        assert!(listed(&view.merged, &tui(&env)));
+        assert!(!listed(&view.edited, &tui(&env)));
+        let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+        assert!(result.success, "{}", result.message);
+        let mut expected = installed;
+        expected["mcp"]
+            .as_object_mut()
+            .unwrap()
+            .remove("playwright");
+        assert_eq!(env.read_config(), expected);
+        assert_eq!(fs::read(tui(&env)).unwrap(), tui_bytes);
+        assert_eq!(env.record().owned_values, None);
+    }
+
+    #[test]
+    fn a_file_without_a_record_plans_nothing_whatever_it_holds() {
+        // The user's own file: the app never wrote it.
+        let env = Env::new("uninstall-no-record");
+        env.write_config(&users_config());
+        let bytes = fs::read(env.config()).unwrap();
+        let uninstall = plan(&env);
+        assert!(uninstall.edits.is_empty());
+        assert!(uninstall.merged.contains(&ArtifactId::OpenCodeConfig));
+        assert_eq!(fs::read(env.config()).unwrap(), bytes);
+        // A file that is not even JSON plans the same.
+        fs::write(env.config(), "DUMMY-NOT-JSON").unwrap();
+        assert!(plan(&env).edits.is_empty());
+    }
+
+    #[test]
+    fn a_file_the_app_cannot_edit_is_left_while_the_other_goes() {
+        for (file, linked) in [
+            ("opencode.json", false),
+            ("opencode.json", true),
+            ("tui.json", false),
+            ("tui.json", true),
+        ] {
+            if linked && !cfg!(unix) {
+                continue;
+            }
+            let env = Env::new("uninstall-refused");
+            env.apply();
+            let (artifact, path, other, other_artifact) = if file == "tui.json" {
+                (
+                    ArtifactId::OpenCodeTui,
+                    tui(&env),
+                    env.config(),
+                    ArtifactId::OpenCodeConfig,
+                )
+            } else {
+                (
+                    ArtifactId::OpenCodeConfig,
+                    env.config(),
+                    tui(&env),
+                    ArtifactId::OpenCodeTui,
+                )
+            };
+            refuse(&env, &path, linked);
+            let bytes = fs::read(&path).unwrap();
+            let uninstall = plan(&env);
+            assert_eq!(edits(&env), [other_artifact], "{file} {linked}");
+            assert!(uninstall.merged.contains(&artifact), "{file} {linked}");
+            let view = preview_uninstall().expect("uninstall preview");
+            let text = serde_json::to_string(&view).unwrap();
+            assert!(!text.contains("DUMMY"), "{file} {linked}: {text}");
+            let result =
+                apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+            assert!(result.success, "{file} {linked}: {}", result.message);
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{file} {linked}");
+            if linked {
+                assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+            }
+            let after: Value = serde_json::from_slice(&fs::read(&other).unwrap()).unwrap();
+            assert_eq!(
+                after.as_object().unwrap().len(),
+                1,
+                "{file} {linked}: {after}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_edit_between_the_preview_and_the_uninstall_is_refused() {
+        for (file, name) in [
+            ("opencode.json", "share"),
+            ("opencode.json", "plugin"),
+            ("tui.json", "theme"),
+            ("tui.json", "plugin"),
+        ] {
+            let key = format!("{file} {name}");
+            let env = Env::new("uninstall-edit");
+            env.apply();
+            let view = preview_uninstall().expect("uninstall preview");
+            let path = if file == "tui.json" {
+                tui(&env)
+            } else {
+                env.config()
+            };
+            let mut edited: Value =
+                serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            edited[name] = json!("DUMMY-EDIT-4c1");
+            fs::write(&path, serde_json::to_string_pretty(&edited).unwrap()).unwrap();
+            let bytes = fs::read(env.config()).unwrap();
+            let tui_bytes = fs::read(tui(&env)).unwrap();
+            let error =
+                apply_uninstall(view.plan_fingerprint, view.preview_token).expect_err("refused");
+            assert!(
+                error.contains("installed files changed since preview"),
+                "{key}: {error}"
+            );
+            assert!(!error.contains("DUMMY"));
+            assert_eq!(fs::read(env.config()).unwrap(), bytes, "{key}");
+            assert_eq!(fs::read(tui(&env)).unwrap(), tui_bytes, "{key}");
+        }
+    }
+
+    #[test]
+    fn uninstall_leaves_the_models_and_the_schema() {
+        let env = Env::new("uninstall-models");
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            Some("cheap/fast".into()),
+            None,
+        )
+        .expect("override");
+        env.apply();
+        uninstall();
+        assert_eq!(
+            env.read_config(),
+            json!({
+                "$schema": "https://opencode.ai/config.json",
+                "model": "main/large",
+                "small_model": "main/small",
+            })
+        );
+    }
+
+    #[test]
+    fn after_an_uninstall_the_record_owns_nothing_it_took_out_and_keeps_its_backups() {
+        let env = Env::new("uninstall-record");
+        env.write_config(&users_config());
+        let first = env.apply();
+        uninstall();
+        let record = env.record();
+        let owned = record.owned_values.clone().expect("per-path fields stay");
+        assert!(owned.is_empty(), "{owned:?}");
+        assert!(record.replaced.is_empty(), "{:?}", record.replaced);
+        assert!(record.after_removal);
+        assert_eq!(
+            Some(record.hash.clone()),
+            crate::setup_fingerprint::artifact_installed_managed_digest(
+                &ArtifactId::OpenCodeConfig,
+                &env.ws,
+                &env.home
+            )
+            .ok()
+        );
+        let tui_record = env.record_of(&ArtifactId::OpenCodeTui).expect("tui record");
+        assert_eq!(tui_record.owned_values, Some(Default::default()));
+        // No backup folder is removed.
+        assert!(env.backup(&first.transaction_id).is_file());
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn an_install_after_an_uninstall_is_a_first_install_whatever_the_user_changed() {
+        let env = Env::new("uninstall-reinstall");
+        env.write_config(&users_config());
+        env.apply();
+        uninstall();
+        // The user changes a value the uninstall gave back.
+        let mut config = env.read_config();
+        config["share"] = json!("auto");
+        env.write_config(&config);
+        // `Env::apply` asserts that the preview has no conflict.
+        let again = env.apply();
+        assert_eq!(env.read_config()["share"], "disabled");
+        let record = env.record();
+        assert!(!record.after_removal);
+        let entry = &record.replaced["share"];
+        assert_eq!(entry.transaction, again.transaction_id);
+        assert_eq!(entry.digest, super::replaced_values::digest(&json!("auto")));
+        // The next uninstall gives the newer value back.
+        uninstall();
+        assert_eq!(env.read_config()["share"], "auto");
+    }
+
+    #[test]
+    fn the_undo_of_an_uninstall_puts_the_apps_values_back_and_owns_them_again() {
+        let env = Env::new("uninstall-undo");
+        env.write_config(&users_config());
+        env.apply();
+        let files = (
+            fs::read(env.config()).unwrap(),
+            fs::read(tui(&env)).unwrap(),
+        );
+        let known = per_path(&env);
+        assert!(!env.record().replaced.is_empty());
+        let result = uninstall();
+        let rolled = undo(&result);
+        assert!(rolled.success, "{}", rolled.message);
+        assert_eq!(
+            (
+                fs::read(env.config()).unwrap(),
+                fs::read(tui(&env)).unwrap()
+            ),
+            files
+        );
+        assert_eq!(per_path(&env), known);
+        for artifact in FILES {
+            assert!(!env.record_of(&artifact).expect("record").after_removal);
+        }
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn no_value_of_the_file_or_a_backup_leaves_it_through_an_uninstall() {
+        let env = Env::new("uninstall-secrecy");
+        let users = users_config();
+        env.write_config(&users);
+        env.apply();
+        let mut shown: Vec<String> = Vec::new();
+        let view = preview_uninstall().expect("uninstall preview");
+        shown.push(serde_json::to_string(&view).unwrap());
+        let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+        assert!(result.success, "{}", result.message);
+        shown.push(format!(
+            "{} {:?} {:?}",
+            result.message, result.applied, result.manual_steps
+        ));
+        shown.push(fs::read_to_string(manifest_path_of(&result.transaction_id)).unwrap());
+        shown.push(env.state_text());
+        // The user's values are in the file again: the point is where else.
+        assert_eq!(
+            at(&env.read_config(), "mcp.playwright"),
+            at(&users, "mcp.playwright")
+        );
+        let rolled = undo(&result);
+        assert!(rolled.success, "{}", rolled.message);
+        shown.push(format!(
+            "{} {:?} {:?}",
+            rolled.message, rolled.rolled_back, rolled.failed
+        ));
+        shown.push(fs::read_to_string(manifest_path_of(&result.transaction_id)).unwrap());
+        shown.push(env.state_text());
+        for text in &shown {
+            for dummy in DUMMIES {
+                assert!(!text.contains(dummy), "{dummy} in {text}");
+            }
+        }
     }
 }
