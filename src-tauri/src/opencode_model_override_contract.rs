@@ -6784,6 +6784,31 @@ mod stale_models {
     }
 
     #[test]
+    fn the_undo_of_a_removal_keeps_the_conflict_over_a_key_the_user_changed() {
+        let env = Env::new("stale-removal-undo-users-key");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        set_override("main/large", "main/small", None);
+        env.apply();
+        let edited = env.read_config_with(|config| config["share"] = json!("mine-later"));
+        env.write_config(&edited);
+        reset();
+        // With the target on, the user's edit of a managed key is theirs to resolve.
+        assert!(!preview().conflicts.is_empty());
+        set_target(false);
+        let removal = env.apply();
+        assert!(env.read_config().get("model").is_none());
+        let undone = undo(&removal);
+        assert!(undone.success, "{}", undone.message);
+        let config = env.read_config();
+        assert_eq!(config["share"], "mine-later");
+        assert_eq!(config["model"], "main/large");
+        // The undo gave the record back as it was: it does not describe the user's edit, and
+        // nothing makes that edit the app's.
+        set_target(true);
+        assert!(!preview().conflicts.is_empty());
+    }
+
+    #[test]
     fn a_backup_that_goes_between_the_preview_and_the_apply_refuses_the_apply() {
         let (env, write) = override_over_the_users_models("stale-fingerprint");
         reset();
