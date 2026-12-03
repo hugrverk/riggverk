@@ -1615,7 +1615,7 @@ const packLibrary: PackLibrary = scenario === "empty" || scenario === "fresh"
     skills: [
       { id: "pack:imported/pdf-tools", name: "pdf-tools", description: "Fill, merge and split PDF files with the bundled scripts.", pack: "imported", state: "active", reason: "", path: "skills/pdf-tools/SKILL.md", privileged: [], provenance: { source: "~/Downloads/pdf-tools", kind: "folder", imported_at: 1761984000, digest: "sha256:5e1f" } },
       { id: "pack:mine/my-checklist", name: "my-checklist", description: "A checklist kept in the pack.", pack: "mine", state: "active", reason: "", path: "skills/my-checklist/SKILL.md" },
-      { id: "pack:mine/tdd", name: "tdd", description: "A pack skill named like a bundled one.", pack: "mine", state: "shadowed", reason: "the bundle ships a skill with this name; the bundle's version is used", path: "skills/tdd/SKILL.md" },
+      { id: "pack:mine/tdd", name: "tdd", description: "A pack skill named like a bundled one.", pack: "mine", state: "shadowed", reason: "the bundle ships a skill with this name; the bundle's version is used", path: "skills/tdd/SKILL.md", bundled_name: true },
       { id: "pack:old-pack/old-skill", name: "old-skill", description: "", pack: "old-pack", state: "missing", reason: "pack missing", path: "" },
       { id: "pack:team/team-review", name: "team-review", description: "A review checklist the team shares.", pack: "team", state: "active", reason: "", path: "skills/team-review/SKILL.md", privileged: [{ key: "allowed-tools", value: "Bash(git diff *)", note: "grants tool access without asking" }] },
     ],
@@ -2323,6 +2323,18 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       packLibrary.packs = packLibrary.packs.filter(pack => pack.name !== name);
       packLibrary.skills = packLibrary.skills.filter(skill => skill.pack !== name);
       return 1;
+    }
+    case "prefer_pack_skill": {
+      const name = arg<string>(args, "name");
+      const pack = arg<string | null>(args, "pack");
+      for (const skill of packLibrary.skills) {
+        if (skill.name !== name || !skill.bundled_name) continue;
+        const chosen = pack !== null && skill.pack === pack;
+        skill.state = chosen ? "active" : "shadowed";
+        skill.reason = chosen ? "" : "the bundle ships a skill with this name; the bundle's version is used";
+      }
+      if (pack !== null) disabledSkills.delete(name);
+      return null;
     }
     case "list_skill_choices":
       return {

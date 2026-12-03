@@ -2750,4 +2750,293 @@ mod tests {
         assert_eq!(fs::read(outside).expect("outside unchanged"), original);
         assert!(!env.base.join("backups").exists());
     }
+
+    // ── The user's choice of a pack skill over a bundled one ──
+
+    use crate::commands::{prefer_pack_skill, set_skills_enabled};
+    use crate::skill_sources::SourceRoot as _;
+
+    const CHOSEN: &str = "tdd";
+
+    fn choice_file(env: &Env) -> PathBuf {
+        crate::workspace_layout::state_file(&env.ws, "preferred-pack-skills.json")
+    }
+
+    fn installed_tdd(env: &Env) -> Vec<u8> {
+        fs::read(env.path(&file_of(SkillRoot::Claude, CHOSEN, "SKILL.md"))).expect("installed tdd")
+    }
+
+    fn bundled_tdd() -> Vec<u8> {
+        fs::read(Env::real_bundle().join("skills/tdd/SKILL.md")).expect("bundled tdd")
+    }
+
+    fn packs_tdd(env: &Env, pack: &str) -> Vec<u8> {
+        fs::read(env.packs().join(pack).join("skills/tdd/SKILL.md")).expect("pack tdd")
+    }
+
+    fn state_of(env: &Env, pack: &str, name: &str) -> PackSkillState {
+        env.sources()
+            .packs()
+            .iter()
+            .find(|report| report.name == pack)
+            .expect("pack")
+            .skills
+            .iter()
+            .find(|skill| skill.name == name)
+            .expect("skill")
+            .state
+    }
+
+    /// The bundle installed, and a pack `mine` with its own `tdd`.
+    fn bundle_installed_beside_a_pack_tdd(label: &str) -> Env {
+        let env = Env::new(label);
+        env.pack_skill("mine", None, CHOSEN, "the pack's own idea of tdd", &[]);
+        let result = env.apply();
+        assert!(result.success, "install: {}", result.message);
+        assert_eq!(installed_tdd(&env), bundled_tdd());
+        env
+    }
+
+    #[test]
+    fn a_pack_never_replaces_a_bundled_skill_without_the_users_choice_for_that_pack() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-invariant");
+        // A second pack with the name, and a choice for the first: only the chosen one is used.
+        env.pack_skill("other", None, CHOSEN, "another idea of tdd", &[]);
+        assert!(!choice_file(&env).exists());
+        assert_eq!(state_of(&env, "mine", CHOSEN), PackSkillState::Shadowed);
+        assert_eq!(state_of(&env, "other", CHOSEN), PackSkillState::Shadowed);
+        assert_eq!(
+            env.pending(),
+            vec![],
+            "nothing changes by a pack being there"
+        );
+
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        assert_eq!(state_of(&env, "mine", CHOSEN), PackSkillState::Active);
+        assert_eq!(
+            state_of(&env, "other", CHOSEN),
+            PackSkillState::Shadowed,
+            "the choice is for one pack"
+        );
+        let sources = env.sources();
+        assert_eq!(sources.replaced_by(CHOSEN), Some("mine"));
+        assert_eq!(
+            sources
+                .catalog()
+                .expect("catalog")
+                .iter()
+                .filter(|skill| skill.skill.name == CHOSEN)
+                .map(|skill| skill.pack.clone())
+                .collect::<Vec<_>>(),
+            [Some("mine".to_string())],
+            "one tdd in the catalog, the pack's"
+        );
+    }
+
+    #[test]
+    fn the_choice_installs_the_packs_skill_in_place_of_the_bundled_one_and_goes_back() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-apply");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        // Nothing is written by the choice itself.
+        assert_eq!(installed_tdd(&env), bundled_tdd());
+        assert_eq!(
+            env.kind(&file_of(SkillRoot::Claude, CHOSEN, "SKILL.md")),
+            Some(OperationKind::Update)
+        );
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        assert_eq!(installed_tdd(&env), packs_tdd(&env, "mine"));
+        assert_eq!(env.pending(), vec![]);
+
+        // Undo puts the bundled copy back; the choice stays, so the next plan offers it again.
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "undo: {}", rolled.message);
+        assert_eq!(installed_tdd(&env), bundled_tdd());
+        assert!(env.preview().conflicts.is_empty());
+        assert_eq!(
+            env.kind(&file_of(SkillRoot::Claude, CHOSEN, "SKILL.md")),
+            Some(OperationKind::Update)
+        );
+        let again = env.apply();
+        assert!(again.success, "update again: {}", again.message);
+        assert_eq!(installed_tdd(&env), packs_tdd(&env, "mine"));
+
+        // Back to the bundled skill: the pack's is shadowed again and the copy follows.
+        prefer_pack_skill(CHOSEN.into(), None).expect("use bundled");
+        assert_eq!(state_of(&env, "mine", CHOSEN), PackSkillState::Shadowed);
+        assert_eq!(env.sources().replaced_by(CHOSEN), None);
+        let back = env.apply();
+        assert!(back.success, "back: {}", back.message);
+        assert_eq!(installed_tdd(&env), bundled_tdd());
+        assert_eq!(env.pending(), vec![]);
+    }
+
+    #[test]
+    fn a_bundled_skill_with_more_files_than_the_chosen_pack_skill_loses_the_extra_files() {
+        let env = Env::new("choice-extras");
+        env.pack_skill("mine", None, BUNDLED_FROM_PACK, "one file only", &[]);
+        let result = env.apply();
+        assert!(result.success, "install: {}", result.message);
+        let extras = bundled_support_files(SkillRoot::Claude);
+        assert!(!extras.is_empty());
+        assert!(extras.iter().all(|file| env.path(file).is_file()));
+
+        prefer_pack_skill(BUNDLED_FROM_PACK.into(), Some("mine".into())).expect("choose");
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        assert!(
+            extras.iter().all(|file| !env.path(file).exists()),
+            "the bundled skill's other files are retired with it"
+        );
+        assert_eq!(env.pending(), vec![]);
+        let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "undo: {}", rolled.message);
+        assert!(extras.iter().all(|file| env.path(file).is_file()));
+        assert!(env.preview().conflicts.is_empty());
+    }
+
+    #[test]
+    fn an_edited_copy_is_a_conflict_when_the_choice_changes_its_source() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-edited");
+        let installed = env.path(&file_of(SkillRoot::Claude, CHOSEN, "SKILL.md"));
+        fs::write(&installed, "my own edit of the installed copy\n").expect("edit");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        assert_eq!(
+            env.kind(&file_of(SkillRoot::Claude, CHOSEN, "SKILL.md")),
+            Some(OperationKind::Conflict)
+        );
+        let _ = env.apply();
+        assert_eq!(
+            fs::read_to_string(&installed).expect("installed"),
+            "my own edit of the installed copy\n"
+        );
+    }
+
+    #[test]
+    fn a_chosen_pack_that_is_away_is_held_and_the_bundle_does_not_take_the_name_back() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-held");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        let pack_bytes = packs_tdd(&env, "mine");
+
+        let away = env.base.join("mine-away");
+        fs::rename(env.packs().join("mine"), &away).expect("unmount");
+        let sources = env.sources();
+        assert!(
+            sources
+                .held()
+                .iter()
+                .any(|held| held.name == CHOSEN && held.pack == "mine"),
+            "{:?}",
+            sources.held()
+        );
+        assert_eq!(sources.replaced_by(CHOSEN), Some("mine"));
+        assert_eq!(env.pending(), vec![], "the installed copy is kept as it is");
+        assert_eq!(installed_tdd(&env), pack_bytes);
+
+        // The pack is back without the skill: that is a removal, and the bundled skill returns.
+        fs::rename(&away, env.packs().join("mine")).expect("mount");
+        fs::remove_dir_all(env.packs().join("mine/skills/tdd")).expect("remove the skill");
+        env.pack_skill("mine", None, "my-checklist", "still a pack", &[]);
+        assert_eq!(env.sources().replaced_by(CHOSEN), None);
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        assert_eq!(installed_tdd(&env), bundled_tdd());
+    }
+
+    #[test]
+    fn forgetting_the_pack_drops_its_choice_and_a_new_folder_of_its_name_inherits_nothing() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-forget");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        fs::remove_dir_all(env.packs().join("mine")).expect("remove the pack");
+        crate::commands::forget_pack("mine".to_string()).expect("forget");
+        let stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(choice_file(&env)).expect("choice file"))
+                .expect("JSON");
+        assert_eq!(stored["prefer"], serde_json::json!({}));
+        // A new folder with the old name is a pack like any other.
+        env.pack_skill("mine", None, CHOSEN, "someone else's tdd", &[]);
+        assert_eq!(state_of(&env, "mine", CHOSEN), PackSkillState::Shadowed);
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        assert_eq!(installed_tdd(&env), bundled_tdd());
+    }
+
+    #[test]
+    fn choosing_a_pack_skill_turns_a_disabled_name_on_again() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-disabled");
+        set_skills_enabled(vec![CHOSEN.to_string()], false).expect("disable");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        assert!(!env.sources().is_disabled(CHOSEN));
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        assert_eq!(installed_tdd(&env), packs_tdd(&env, "mine"));
+        // Disable still works by name, on the skill that is used now.
+        set_skills_enabled(vec![CHOSEN.to_string()], false).expect("disable");
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        assert!(!env
+            .path(&file_of(SkillRoot::Claude, CHOSEN, "SKILL.md"))
+            .exists());
+    }
+
+    #[test]
+    fn a_choice_file_the_app_cannot_use_fails_closed_and_is_never_rewritten() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-unusable");
+        fs::write(choice_file(&env), "not json").expect("garbage");
+        let sources = env.sources();
+        assert_eq!(
+            sources.disabled().expect_err("fails closed"),
+            crate::preferred_pack_skills::UNUSABLE
+        );
+        assert_eq!(state_of(&env, "mine", CHOSEN), PackSkillState::Shadowed);
+        assert!(prefer_pack_skill(CHOSEN.into(), Some("mine".into())).is_err());
+        assert!(prefer_pack_skill(CHOSEN.into(), None).is_err());
+        assert_eq!(
+            fs::read_to_string(choice_file(&env)).expect("file"),
+            "not json"
+        );
+        assert_eq!(installed_tdd(&env), bundled_tdd());
+        // Uninstall is not blocked by it and still finds the app's copy.
+        let view = preview_uninstall().expect("uninstall preview");
+        let text = serde_json::to_string(&view).expect("json");
+        assert!(text.contains("skills/tdd"), "{text}");
+    }
+
+    #[test]
+    fn the_choice_is_refused_for_anything_that_is_not_one_valid_skill_of_a_bundled_name() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-refused");
+        env.pack_skill("mine", None, "my-checklist", "not a bundled name", &[]);
+        for (name, pack) in [
+            ("my-checklist", "mine"),
+            (CHOSEN, "no-such-pack"),
+            ("diagnose", "mine"),
+            ("Not A Name", "mine"),
+        ] {
+            assert!(
+                prefer_pack_skill(name.into(), Some(pack.into())).is_err(),
+                "{name} {pack}"
+            );
+        }
+        assert!(!choice_file(&env).exists());
+    }
+
+    #[test]
+    fn an_uninstall_removes_the_installed_copy_of_a_chosen_pack_skill() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-uninstall");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        let view = preview_uninstall().expect("uninstall preview");
+        let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+        assert!(result.success, "uninstall: {}", result.message);
+        assert!(!env
+            .path(&file_of(SkillRoot::Claude, CHOSEN, "SKILL.md"))
+            .exists());
+        // The pack and the choice are the user's and stay.
+        assert_eq!(state_of(&env, "mine", CHOSEN), PackSkillState::Active);
+    }
 }
