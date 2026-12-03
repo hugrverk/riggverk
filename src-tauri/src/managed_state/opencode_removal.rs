@@ -180,8 +180,6 @@ fn restorable_backups(
             !file.objects.contains(*path)
                 && file.values.get(*path) == Some(*owned)
                 && !known.origin_unknown.contains(*path)
-                && !(*artifact == ArtifactId::OpenCodeConfig
-                    && matches!(path.as_str(), "model" | "small_model"))
         })
         .filter_map(|(path, _)| known.replaced.get(path))
         .map(|entry| entry.transaction.as_str())
@@ -210,19 +208,27 @@ fn older_playwright_is_apps(
     let Some(entry) = installed.get("mcp").and_then(|mcp| mcp.get("playwright")) else {
         return false;
     };
-    let artifact = ArtifactId::OpenCodeConfig;
-    let gate_holds = crate::setup_fingerprint::artifact_installed_managed_digest(
-        &artifact,
-        workspace_root,
-        home,
-    )
-    .is_ok_and(|digest| digest == record.hash)
-        || crate::setup_fingerprint::opencode_record_holds(workspace_root, home, &record.hash);
-    gate_holds
+    record_gate_holds(workspace_root, home, record)
         || rendered_playwright_entry(workspace_root, home).is_some_and(|rendered| {
             crate::claude_settings::value_digest(&rendered)
                 == crate::claude_settings::value_digest(entry)
         })
+}
+
+/// Whether the planner's gate holds for `record`, the record of `opencode.json`: its `hash` is the
+/// managed projection of the installed file, or [`crate::setup_fingerprint::opencode_record_holds`].
+fn record_gate_holds(
+    workspace_root: &Path,
+    home: &Path,
+    record: &super::ManagedArtifactRecord,
+) -> bool {
+    crate::setup_fingerprint::artifact_installed_managed_digest(
+        &ArtifactId::OpenCodeConfig,
+        workspace_root,
+        home,
+    )
+    .is_ok_and(|digest| digest == record.hash)
+        || crate::setup_fingerprint::opencode_record_holds(workspace_root, home, &record.hash)
 }
 
 /// The Playwright entry of `opencode.json` as this version renders it for `home`.
@@ -234,6 +240,106 @@ fn rendered_playwright_entry(workspace_root: &Path, home: &Path) -> Option<serde
         serde_json::from_str(&fs::read_to_string(template).ok()?).ok()?;
     let rendered = crate::commands::render_expected_opencode_config(&template, home)?;
     rendered.get("mcp")?.get("playwright").cloned()
+}
+
+/// What a regular write of `opencode.json` does with the models the app wrote there that no
+/// override sets any more: a main model it takes out, and a main or role model it puts the user's
+/// earlier value back for. The values are file content, read from a backup: kept in memory, never
+/// printed or serialized, so the type has neither `Debug` nor `Serialize`.
+#[derive(Default)]
+pub(crate) struct StaleModels {
+    /// `model` and `small_model`, when the app's value goes and nothing comes back.
+    pub(crate) removed: Vec<String>,
+    /// The path (`model`, `small_model`, `agent.<role>.model`) and the earlier value put back.
+    pub(crate) restored: BTreeMap<String, serde_json::Value>,
+}
+
+impl StaleModels {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.restored.is_empty()
+    }
+
+    /// The paths, as the plan and the manifest of the write keep them.
+    pub(crate) fn leaves(&self) -> Option<crate::claude_settings::Leaves> {
+        (!self.is_empty()).then(|| crate::claude_settings::Leaves {
+            removed: self.removed.clone(),
+            restored: self.restored.keys().cloned().collect(),
+            of_write: true,
+            ..Default::default()
+        })
+    }
+}
+
+/// The stale models of `installed`, the `opencode.json` an install is about to merge `rendered`
+/// into (see [`StaleModels`]). A model path `rendered` does not set, which the record on disk owns
+/// with the digest the file holds, gets the outcome [`opencode_removal`] gives every value: an
+/// earlier value the backup proves comes back; a model of unknown origin, and one whose earlier
+/// value cannot be proven, stay; any other main model goes. A role model that only goes is not
+/// listed: the merge takes out every role model the app wrote, as before. Nothing without a record
+/// with per-path fields, and nothing after a removal of the app's values: the next write is then
+/// planned as a first install. Nothing either while the planner's gate does not hold for the
+/// record (the user changed a managed key since the app wrote the file): a stale model alone
+/// never turns a file that was current into a conflict. A backup is read once per transaction,
+/// and only for an entry that could be put back.
+pub(crate) fn stale_models(
+    workspace_root: Option<&Path>,
+    home: &Path,
+    installed: &serde_json::Value,
+    rendered: &serde_json::Value,
+) -> StaleModels {
+    let artifact = ArtifactId::OpenCodeConfig;
+    let identity = super::artifact_identity(&artifact);
+    let record = workspace_root
+        .and_then(super::read_managed_state)
+        .and_then(|state| {
+            state
+                .artifacts
+                .into_iter()
+                .find(|record| record.identity == identity)
+        })
+        .filter(|record| !record.after_removal);
+    let (Some(workspace_root), Some(installed), Some(mut known)) = (
+        workspace_root,
+        installed.as_object(),
+        record.as_ref().and_then(EarlierValues::of),
+    ) else {
+        return StaleModels::default();
+    };
+    let stale = crate::commands::model_paths_not_set(rendered);
+    known.owned.retain(|path, _| stale.contains(path));
+    known
+        .replaced
+        .retain(|path, _| known.owned.contains_key(path));
+    known
+        .origin_unknown
+        .retain(|path| known.owned.contains_key(path));
+    if known.owned.is_empty()
+        || !record
+            .as_ref()
+            .is_some_and(|record| record_gate_holds(workspace_root, home, record))
+    {
+        return StaleModels::default();
+    }
+    let backups = restorable_backups(&artifact, workspace_root, home, &known, installed);
+    let removal = opencode_removal(&artifact, installed, RecordKnows::PerPath(&known), &backups);
+    let restored = removal
+        .leaves
+        .restored
+        .iter()
+        .filter_map(|path| {
+            managed_value_at(&artifact, &removal.config, path)
+                .map(|value| (path.clone(), value.clone()))
+        })
+        .collect();
+    StaleModels {
+        removed: removal
+            .leaves
+            .removed
+            .into_iter()
+            .filter(|path| crate::commands::is_main_model(path))
+            .collect(),
+        restored,
+    }
 }
 
 /// What a record of `opencode.json` or `tui.json` knows when the app takes its values out.
@@ -252,8 +358,6 @@ pub(crate) enum PathOutcome {
     Removed,
     /// The user's earlier value, read from a transaction backup, goes in place of the app's.
     Restored,
-    /// `model` or `small_model`: never taken out here.
-    LeftModel,
     /// The file holds another value than the app wrote: the user's now.
     LeftChanged,
     /// Whose the value before the app's was is not known.
@@ -267,8 +371,7 @@ pub(crate) enum PathOutcome {
 /// `Serialize`.
 pub(crate) struct Removal {
     pub(crate) config: serde_json::Map<String, serde_json::Value>,
-    /// One outcome per managed value path the record lists and the file holds (`model` and
-    /// `small_model` whether the file holds them or not).
+    /// One outcome per managed value path the record lists and the file holds.
     #[allow(dead_code)]
     // The review, the record and the undo use the leaves; the tests read this.
     pub(crate) outcomes: BTreeMap<String, PathOutcome>,
@@ -286,14 +389,14 @@ impl Removal {
 
 /// `installed`, a file of `artifact` (`opencode.json` or `tui.json`), with the values the record
 /// says are the app's taken out. Pure: no file is read. For each managed value path the record
-/// owns, the first that holds of: `model` or `small_model`: left; absent from the file: nothing;
-/// another digest than the owned one: left changed; of unknown origin: left; an earlier value
-/// that the backup of its transaction (in `backups`, by transaction id) holds with the recorded
-/// digest: restored in place; another earlier value: left unproven; else removed. Then each object
-/// the record owns (the app created it) goes once it is empty, deepest first; one the user created
-/// stays, also when empty. A record of an older version takes out only a Playwright entry proven
-/// the app's, and drops no object. A path that is not a managed path of `artifact` is never
-/// touched, whatever the record lists.
+/// owns, the first that holds of: absent from the file: nothing; another digest than the owned
+/// one: left changed; of unknown origin: left; an earlier value that the backup of its transaction
+/// (in `backups`, by transaction id) holds with the recorded digest: restored in place; another
+/// earlier value: left unproven; else removed. `model`, `small_model` and the role models follow
+/// the same rule as every other value. Then each object the record owns (the app created it) goes
+/// once it is empty, deepest first; one the user created stays, also when empty. A record of an
+/// older version takes out only a Playwright entry proven the app's, and drops no object. A path
+/// that is not a managed path of `artifact` is never touched, whatever the record lists.
 pub(crate) fn opencode_removal(
     artifact: &ArtifactId,
     installed: &serde_json::Map<String, serde_json::Value>,
@@ -320,43 +423,36 @@ pub(crate) fn opencode_removal(
                 if file.objects.contains(path) {
                     continue;
                 }
-                let outcome = if *artifact == ArtifactId::OpenCodeConfig
-                    && matches!(path.as_str(), "model" | "small_model")
-                {
-                    PathOutcome::LeftModel
-                } else {
-                    match file.values.get(path) {
-                        None => continue,
-                        Some(digest) if digest != owned => PathOutcome::LeftChanged,
-                        Some(_) if known.origin_unknown.contains(path) => PathOutcome::LeftUnknown,
-                        Some(_) => match known.replaced.get(path) {
-                            None => {
-                                take_out(artifact, &mut config, path);
-                                PathOutcome::Removed
-                            }
-                            Some(entry) => {
-                                let earlier = backups.get(&entry.transaction).and_then(|backup| {
-                                    managed_value_at(artifact, backup, path).filter(|value| {
-                                        crate::claude_settings::value_digest(value) == entry.digest
-                                    })
-                                });
-                                match earlier {
-                                    // The file holds that value already: nothing to put back.
-                                    Some(value)
-                                        if crate::claude_settings::value_digest(value)
-                                            == *owned =>
-                                    {
-                                        continue
-                                    }
-                                    Some(value) => {
-                                        put_in_place(artifact, &mut config, path, value.clone());
-                                        PathOutcome::Restored
-                                    }
-                                    None => PathOutcome::LeftUnproven,
+                let outcome = match file.values.get(path) {
+                    None => continue,
+                    Some(digest) if digest != owned => PathOutcome::LeftChanged,
+                    Some(_) if known.origin_unknown.contains(path) => PathOutcome::LeftUnknown,
+                    Some(_) => match known.replaced.get(path) {
+                        None => {
+                            take_out(artifact, &mut config, path);
+                            PathOutcome::Removed
+                        }
+                        Some(entry) => {
+                            let earlier = backups.get(&entry.transaction).and_then(|backup| {
+                                managed_value_at(artifact, backup, path).filter(|value| {
+                                    crate::claude_settings::value_digest(value) == entry.digest
+                                })
+                            });
+                            match earlier {
+                                // The file holds that value already: nothing to put back.
+                                Some(value)
+                                    if crate::claude_settings::value_digest(value) == *owned =>
+                                {
+                                    continue
                                 }
+                                Some(value) => {
+                                    put_in_place(artifact, &mut config, path, value.clone());
+                                    PathOutcome::Restored
+                                }
+                                None => PathOutcome::LeftUnproven,
                             }
-                        },
-                    }
+                        }
+                    },
                 };
                 outcomes.insert(path.clone(), outcome);
             }
@@ -469,7 +565,8 @@ fn put_in_place(
 
 /// The bytes a removal writes to `opencode.json`: `config` (see [`opencode_removal`]) through
 /// the apply's writer, which keeps the raw bytes of a `model` or `small_model` the removal leaves
-/// as `current` (the file's text now) holds it.
+/// as `current` (the file's text now) holds it. A model the removal puts back is written as the
+/// writer writes any value: equal in value to the earlier one, not byte for byte.
 pub(crate) fn render_opencode_config_removal(
     current: &str,
     config: &serde_json::Map<String, serde_json::Value>,
@@ -571,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn a_model_path_is_left_whatever_the_record_says() {
+    fn a_model_path_follows_the_rule_of_every_other_value() {
         let installed = json!({"model": "app/large", "small_model": "app/small", "share": "x"});
         let known = knows(
             &[
@@ -587,16 +684,32 @@ mod tests {
         assert_eq!(
             removal.outcomes,
             outcomes(&[
-                ("model", PathOutcome::LeftModel),
-                ("small_model", PathOutcome::LeftModel)
+                ("model", PathOutcome::Restored),
+                ("small_model", PathOutcome::Removed)
             ])
         );
-        assert_eq!(text(&removal.config), text(&object(installed)));
-        assert!(!removal.changes_values());
-        // Also when the file no longer holds it: the model row comes first.
-        let removal = remove(&json!({}), &known, &backup);
-        assert_eq!(removal.outcomes["model"], PathOutcome::LeftModel);
-        assert!(removal.config.is_empty());
+        assert_eq!(
+            text(&removal.config),
+            text(&object(json!({"model": "mine/large", "share": "x"})))
+        );
+        // An earlier model no backup proves stays as the app set it; the other model still goes.
+        let removal = remove(&installed, &known, &BTreeMap::new());
+        assert_eq!(
+            removal.outcomes,
+            outcomes(&[
+                ("model", PathOutcome::LeftUnproven),
+                ("small_model", PathOutcome::Removed)
+            ])
+        );
+        assert_eq!(removal.config["model"], "app/large");
+        // A model the user changed since is theirs, and one the file no longer holds has no outcome.
+        let changed = json!({"model": "mine/other", "share": "x"});
+        let removal = remove(&changed, &known, &backup);
+        assert_eq!(
+            removal.outcomes,
+            outcomes(&[("model", PathOutcome::LeftChanged)])
+        );
+        assert_eq!(text(&removal.config), text(&object(changed)));
     }
 
     #[test]
@@ -1117,6 +1230,7 @@ mod tests {
                 &rendered,
                 &crate::commands::AppRoleModels::default(),
             ),
+            &crate::commands::every_opencode_object(),
         );
         crate::commands::serialize_opencode_preserving_models(current, &merged).unwrap()
     }

@@ -358,6 +358,11 @@ pub struct Leaves {
     /// put back in place of the app's. Left out when empty, so the other manifests read as before.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub restored: Vec<String>,
+    /// `opencode.json` only: the leaves are those of a regular write, which took out or put back
+    /// the models listed (see `managed_state::opencode_removal::stale_models`), not of a removal of
+    /// the app's values. Left out when false, so the other manifests read as before.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub of_write: bool,
 }
 
 impl Leaves {

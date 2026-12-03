@@ -433,9 +433,70 @@ fn restore_previous_managed_state(
         {
             return Err("restored trusted managed state failed validation".to_string());
         }
+        follow_opencode_undo_with_the_record(manifest, &restored, workspace_root, home)?;
     } else {
         crate::safe_filesystem::remove_regular_file_no_symlinks(&state_path, workspace_root)
             .map_err(|e| format!("remove managed state: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The record of `opencode.json` an undo put back must describe the file as the undo left it. The
+/// undo's merge leaves a main model no override sets as the file holds it: a stale model the undone
+/// write took out stays out, and an earlier model it put back stays. The snapshot's `hash`, which
+/// covers the app's models, then misses, and the next plan would be a conflict over the app's own
+/// undo. So for a regular write that took a stale model out or put one back (its leaves are marked
+/// `of_write`) and that this undo restored: when the planner's gate fails for the restored record,
+/// its `hash` becomes the managed digest of the file as it is. The planner let that write through,
+/// so the record described the file before it, and the undo is refused when a managed key changed
+/// since: no key the user changed can be among the ones the new hash covers. The removal of the
+/// app's values (target off, uninstall) is planned without that gate, so its undo keeps the
+/// snapshot's hash: a key the user had changed stays a conflict. Judged with the restored state on
+/// disk, since the role models it lists decide what the digest covers; `raw` is that state. Best
+/// effort: when the second write fails, the state is the snapshot and the plan shows a conflict.
+fn follow_opencode_undo_with_the_record(
+    manifest: &ArtifactTransactionManifest,
+    raw: &[u8],
+    workspace_root: &Path,
+    home: &Path,
+) -> Result<(), String> {
+    let artifact = crate::artifact_registry::ArtifactId::OpenCodeConfig;
+    let restored = manifest.operations.iter().any(|op| {
+        op.artifact == artifact
+            && op
+                .settings_leaves
+                .as_ref()
+                .is_some_and(|leaves| leaves.of_write)
+            && op.rollback_status == setup_transaction::RollbackStatus::Restored
+    });
+    if !restored {
+        return Ok(());
+    }
+    let identity = crate::managed_state::artifact_identity(&artifact);
+    let record = crate::managed_state::read_managed_state(workspace_root).and_then(|state| {
+        state
+            .artifacts
+            .into_iter()
+            .find(|record| record.identity == identity)
+    });
+    let Some(record) = record.filter(|record| !record.after_removal) else {
+        return Ok(());
+    };
+    let Ok(installed) = crate::setup_fingerprint::artifact_installed_managed_digest(
+        &artifact,
+        workspace_root,
+        home,
+    ) else {
+        return Ok(());
+    };
+    if installed == crate::setup_fingerprint::ABSENT_DIGEST
+        || installed == record.hash
+        || crate::setup_fingerprint::opencode_record_holds(workspace_root, home, &record.hash)
+    {
+        return Ok(());
+    }
+    if let Some(raw) = crate::managed_state::with_opencode_config_hash(raw, &installed) {
+        let _ = crate::managed_state::restore_managed_state_raw_atomic(workspace_root, &raw);
     }
     Ok(())
 }
@@ -1241,11 +1302,23 @@ fn apply_single_artifact(
         };
         let installed = serde_json::from_str(&content)
             .map_err(|_| "the OpenCode opencode.json is not valid JSON".to_string())?;
-        // A role model the app cannot prove it wrote is the user's: kept as it is.
+        // A role model the app cannot prove it wrote is the user's: kept as it is. A model the app
+        // wrote that no override sets any more goes, or the user's earlier one comes back, decided
+        // here from the record, the file and the backups as the plan decided it.
         let app = crate::commands::AppRoleModels::load(Some(workspace_root), home);
-        let merged = crate::commands::merge_managed_opencode_config(
+        let stale = crate::managed_state::opencode_removal::stale_models(
+            Some(workspace_root),
+            home,
             &installed,
-            &crate::commands::managed_opencode_install_projection(&installed, &rendered, &app),
+            &rendered,
+        );
+        // An object the write leaves empty goes only when the record says the app created it.
+        let merged = crate::commands::opencode_install_merge(
+            &installed,
+            &rendered,
+            &app,
+            &stale,
+            &crate::managed_state::opencode_created_objects(workspace_root),
         );
         crate::safe_filesystem::write_private_regular_file_atomic(
             &dest,

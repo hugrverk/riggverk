@@ -283,7 +283,7 @@ export function OpenCodeModelRows({ dataFolderOk, health, onModelUpdated, onUnsa
     if (!dataFolderOk || !hasOverride || saving) return;
     const ok = await confirm({
       title: "Reset the model override?",
-      message: "This removes the saved model choices, custom provider/model values included, and clears the overrides; existing main model values stay in your config. Unsaved edits here are dropped too.",
+      message: "This removes the saved model choices, custom provider/model values included, and clears the overrides. The next update takes the main models Riggverk can prove it wrote out of your config, or puts your earlier ones back; any other model stays. Unsaved edits here are dropped too.",
       confirmLabel: "Reset",
       destructive: true,
     });
