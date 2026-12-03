@@ -2333,6 +2333,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         skill.state = chosen ? "active" : "shadowed";
         skill.reason = chosen ? "" : "the bundle ships a skill with this name; the bundle's version is used";
       }
+      packLibrary.choices = (packLibrary.choices ?? []).filter(choice => choice.name !== name);
+      if (pack !== null) packLibrary.choices.push({ name, pack, in_use: true });
       if (pack !== null) disabledSkills.delete(name);
       return null;
     }

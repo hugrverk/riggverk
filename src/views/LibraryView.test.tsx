@@ -259,6 +259,10 @@ function installBackend() {
             skill.name === args!.name && skill.bundled_name
               ? { ...skill, state: args!.pack === skill.pack ? ("active" as const) : ("shadowed" as const) }
               : skill),
+          choices: [
+            ...(fixture.packs.choices ?? []).filter(choice => choice.name !== args!.name),
+            ...(args!.pack ? [{ name: args!.name as string, pack: args!.pack as string, in_use: true }] : []),
+          ],
         };
         return Promise.resolve(null);
       case "list_agent_metadata":
@@ -1115,10 +1119,26 @@ describe("Library pack skill named like a bundled one", () => {
     await waitFor(() => expect(callsTo("prefer_pack_skill")).toEqual([{ name: "tdd", pack: "mine" }]));
     await waitFor(() => expect(within(yoursTdd()).getByText("used in place of the bundled skill")).toBeTruthy());
     expect(within(yoursTdd()).queryByRole("button", { name: "Use mine…" })).toBeNull();
+    // The bundled row says what stands in for it and offers the way back too.
+    const bundledTdd = screen.getAllByRole("listitem").find(item => item.querySelector("b")?.textContent === "tdd" && item !== yoursTdd())!;
+    expect(within(bundledTdd).getByText("replaced by your tdd from mine")).toBeTruthy();
+    expect(within(bundledTdd).getByText("Replaced")).toBeTruthy();
+    expect(within(bundledTdd).getByRole("button", { name: "Use bundled" })).toBeTruthy();
 
     fireEvent.click(within(yoursTdd()).getByRole("button", { name: "Use bundled" }));
     await waitFor(() => expect(callsTo("prefer_pack_skill")).toEqual([{ name: "tdd", pack: "mine" }, { name: "tdd", pack: null }]));
     await waitFor(() => expect(within(yoursTdd()).getByRole("button", { name: "Use mine…" })).toBeTruthy());
+  });
+
+  it("shows a choice whose pack is gone on the bundled row and clears it there", async () => {
+    fixture.packs = { ...fixture.packs, choices: [{ name: "diagnose", pack: "gone", in_use: false }] };
+    await renderLibrary({ topic: "skills" });
+    const row = rowOf("diagnose");
+    expect(within(row).getByText("chosen from gone, which has no such skill now · the bundled skill is used")).toBeTruthy();
+    expect(within(row).queryByText("Replaced")).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Clear choice" }));
+    await waitFor(() => expect(callsTo("prefer_pack_skill")).toEqual([{ name: "diagnose", pack: null }]));
+    await waitFor(() => expect(within(rowOf("diagnose")).queryByRole("button", { name: "Clear choice" })).toBeNull());
   });
 
   it("offers neither verb on a pack skill whose name the bundle does not ship", async () => {

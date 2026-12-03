@@ -3039,4 +3039,125 @@ mod tests {
         // The pack and the choice are the user's and stay.
         assert_eq!(state_of(&env, "mine", CHOSEN), PackSkillState::Active);
     }
+
+    fn stored_choices(env: &Env) -> serde_json::Value {
+        let stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(choice_file(env)).expect("choice file"))
+                .expect("JSON");
+        stored["prefer"].clone()
+    }
+
+    fn listed_choices() -> Vec<(String, String, bool)> {
+        crate::commands::list_pack_skills()
+            .expect("pack library")
+            .choices
+            .into_iter()
+            .map(|choice| (choice.name, choice.pack, choice.in_use))
+            .collect()
+    }
+
+    #[test]
+    fn every_stored_choice_is_listed_with_whether_it_is_in_use() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-listed");
+        assert_eq!(listed_choices(), []);
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        assert_eq!(listed_choices(), [(CHOSEN.into(), "mine".into(), true)]);
+        // Never applied, so nothing is recorded for the pack; then its folder goes. The bundled
+        // skill is used, and the choice is still there to see and to clear.
+        fs::remove_dir_all(env.packs().join("mine")).expect("remove the pack");
+        assert_eq!(env.sources().replaced_by(CHOSEN), None);
+        assert_eq!(listed_choices(), [(CHOSEN.into(), "mine".into(), false)]);
+        prefer_pack_skill(CHOSEN.into(), None).expect("clear");
+        assert_eq!(listed_choices(), []);
+        env.pack_skill("mine", None, CHOSEN, "someone else's tdd", &[]);
+        assert_eq!(state_of(&env, "mine", CHOSEN), PackSkillState::Shadowed);
+    }
+
+    #[test]
+    fn forgetting_a_pack_with_nothing_recorded_still_drops_its_choice() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-forget-unrecorded");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        fs::remove_dir_all(env.packs().join("mine")).expect("remove the pack");
+        assert!(crate::commands::forget_pack("mine".to_string()).is_err());
+        assert_eq!(stored_choices(&env), serde_json::json!({}));
+        // A new folder with the old name is a pack like any other.
+        env.pack_skill("mine", None, CHOSEN, "someone else's tdd", &[]);
+        assert_eq!(state_of(&env, "mine", CHOSEN), PackSkillState::Shadowed);
+    }
+
+    #[test]
+    fn forgetting_a_forgotten_pack_again_drops_a_choice_left_behind() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-forget-again");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        fs::remove_dir_all(env.packs().join("mine")).expect("remove the pack");
+        crate::commands::forget_pack("mine".to_string()).expect("forget");
+        // As after a forget that recorded the pack and then could not write the choice file.
+        fs::write(
+            choice_file(&env),
+            r#"{"schema_version":1,"prefer":{"tdd":"mine"}}"#,
+        )
+        .expect("choice left behind");
+        assert!(crate::commands::forget_pack("mine".to_string()).is_err());
+        assert_eq!(stored_choices(&env), serde_json::json!({}));
+    }
+
+    #[test]
+    fn a_chosen_pack_that_is_away_keeps_its_copy_while_the_record_cannot_be_used() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-record-unusable");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        let packs_copy = installed_tdd(&env);
+        assert_ne!(packs_copy, bundled_tdd());
+        fs::remove_dir_all(env.packs().join("mine")).expect("remove the pack");
+        fs::write(record_path(&env), "not json").expect("garbage record");
+
+        let sources = env.sources();
+        assert!(sources.record_problem().is_some());
+        assert!(sources.held_names().contains(CHOSEN));
+        assert!(
+            sources
+                .catalog()
+                .expect("catalog")
+                .iter()
+                .all(|skill| skill.skill.name != CHOSEN),
+            "the bundled skill does not take the name back"
+        );
+        assert_eq!(env.pending(), vec![], "nothing writes over the pack's copy");
+        assert_eq!(installed_tdd(&env), packs_copy);
+    }
+
+    #[test]
+    fn an_uninstall_with_an_unusable_choice_file_removes_the_packs_installed_copy() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-unusable-uninstall");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        let result = env.apply();
+        assert!(result.success, "update: {}", result.message);
+        fs::write(choice_file(&env), "not json").expect("garbage");
+        let view = preview_uninstall().expect("uninstall preview");
+        let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+        assert!(result.success, "uninstall: {}", result.message);
+        assert!(!env
+            .path(&file_of(SkillRoot::Claude, CHOSEN, "SKILL.md"))
+            .exists());
+        assert_eq!(
+            fs::read_to_string(choice_file(&env)).expect("file"),
+            "not json"
+        );
+    }
+
+    #[test]
+    fn a_broken_skill_of_a_bundled_name_is_refused_for_what_is_wrong_with_it() {
+        let env = bundle_installed_beside_a_pack_tdd("choice-broken");
+        fs::write(
+            env.packs().join("mine/skills/tdd/SKILL.md"),
+            "no frontmatter here\n",
+        )
+        .expect("break the skill");
+        let error = prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect_err("refused");
+        assert!(error.starts_with("the skill cannot be used"), "{error}");
+        assert!(!choice_file(&env).exists());
+    }
 }

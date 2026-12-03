@@ -359,6 +359,31 @@ function withChoice(row: LibraryRow, skill: SkillSummary, input: SkillRowInput):
   };
 }
 
+/**
+ * A bundled skill row whose name the user gave to a pack skill. The row is always listed, so every stored choice
+ * shows here and can be cleared here: also one whose pack is gone, which changes nothing until a pack of that name
+ * comes back.
+ */
+function withPackChoice(row: LibraryRow, name: string, input: SkillRowInput): LibraryRow {
+  const choice = input.packLibrary?.choices?.find(entry => entry.name === name);
+  if (!choice) return row;
+  const can = input.canPreferPackSkill === true;
+  if (choice.in_use) {
+    return {
+      ...row,
+      note: `replaced by your ${name} from ${choice.pack}`,
+      state: row.state ?? { state: "off", label: "Replaced" },
+      verbs: can ? [...row.verbs, { label: "Use bundled", action: { type: "unprefer", name } }] : row.verbs,
+      haystack: `${row.haystack} replaced`,
+    };
+  }
+  return {
+    ...row,
+    note: `chosen from ${choice.pack}, which has no such skill now · the bundled skill is used`,
+    verbs: can ? [...row.verbs, { label: "Clear choice", action: { type: "unprefer", name } }] : row.verbs,
+  };
+}
+
 /** A disabled name the catalog no longer holds: it stays disabled if it comes back, and Enable forgets it. */
 function unknownDisabledRow(name: string, input: SkillRowInput): LibraryRow {
   return {
@@ -377,13 +402,13 @@ function skillRow(skill: SkillSummary, input: SkillRowInput, indent = false): Li
   const common = { key: targetKey(target), name: skill.name, indent };
   if (skill.packState === undefined) {
     if (input.canCopySkill) verbs.push({ label: "Edit as my copy", action: { type: "copy", skill: skill.name } });
-    return withChoice({
+    return withPackChoice(withChoice({
       ...common,
       desc: skill.description,
       tag: { kind: "riggverk", label: "riggverk" },
       verbs,
       haystack: haystack(skill.name, skill.description, skill.category, "skill", "riggverk"),
-    }, skill, input);
+    }, skill, input), skill.name, input);
   }
   const personal = isPersonalSkill(skill.id, skill);
   const imported = isImportedSkill(skill.id, skill);

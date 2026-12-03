@@ -1134,6 +1134,11 @@ export interface PackLibrary {
   packs: PackEntry[];
   skills: PackSkillEntry[];
   ignored: { name: string; reason: string }[];
+  /**
+   * Every stored choice of a pack skill over the bundled skill of its name. `in_use` is false when the choice changes
+   * nothing now (the pack has no such skill and none of it is installed): it is listed so it can be cleared.
+   */
+  choices?: { name: string; pack: string; in_use: boolean }[];
   /** What "Undo import" would take back; null or absent when there is nothing to undo. */
   undo_import?: UndoImport | null;
 }

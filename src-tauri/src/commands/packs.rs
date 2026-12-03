@@ -74,6 +74,16 @@ pub struct IgnoredPackEntry {
     pub(crate) reason: String,
 }
 
+/// A stored choice of a pack skill over the bundled skill of its name.
+#[derive(Serialize)]
+pub struct PackChoice {
+    pub(crate) name: String,
+    pub(crate) pack: String,
+    /// The pack's skill stands in for the bundled one now (active, or held while the pack cannot
+    /// be read). False when the choice changes nothing: the bundled skill is used.
+    pub(crate) in_use: bool,
+}
+
 #[derive(Serialize)]
 pub struct PackLibrary {
     /// Why `pack-skills.json` cannot be used; set, installed pack skills are kept as they are.
@@ -83,6 +93,8 @@ pub struct PackLibrary {
     pub(crate) packs: Vec<PackSummary>,
     pub(crate) skills: Vec<PackSkillSummary>,
     pub(crate) ignored: Vec<IgnoredPackEntry>,
+    /// Every stored choice, so that one whose pack is gone can still be seen and cleared.
+    pub(crate) choices: Vec<PackChoice>,
     /// What "Undo import" would take back; `None` when there is nothing to undo.
     pub(crate) undo_import: Option<super::skill_import::UndoImport>,
 }
@@ -218,6 +230,15 @@ fn library(
             .map(|(name, reason)| IgnoredPackEntry {
                 name: name.clone(),
                 reason: reason.clone(),
+            })
+            .collect(),
+        choices: sources
+            .choices()
+            .iter()
+            .map(|(name, pack)| PackChoice {
+                name: name.clone(),
+                pack: pack.clone(),
+                in_use: sources.replaced_by(name) == Some(pack.as_str()),
             })
             .collect(),
         undo_import,
