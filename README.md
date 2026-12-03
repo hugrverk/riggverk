@@ -125,7 +125,7 @@ Rules files are merge-managed. Install writes the shared base (`templates/global
 
 Targets: Codex `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`), OpenCode `$XDG_CONFIG_HOME/opencode/AGENTS.md` (default `~/.config/opencode/AGENTS.md`), Claude Code `~/.claude/CLAUDE.md`, and for the light tier GitHub Copilot `~/.copilot/copilot-instructions.md`, Pi `~/.pi/agent/AGENTS.md`, Kilo Code `$XDG_CONFIG_HOME/kilo/AGENTS.md` (default `~/.config/kilo/AGENTS.md`) and Google Antigravity `~/.gemini/AGENTS.md` (at most 24,000 bytes, which the app never passes; `~/.gemini/GEMINI.md` is not touched). Grok Build has no rules file of its own: it reads Claude Code's `~/.claude/CLAUDE.md`, so its page shows the rules as `shared` while Claude Code's rules are installed and `none` otherwise. Cursor User Rules stay a manual copy of `templates/cursor/user-rules.md`.
 
-An edited block or a pre-existing file without markers is a conflict: Install leaves it alone. Resolve it with a diff, **Convert** (current base becomes the managed block, your changed sections move below it; previewed and backed up), or **Leave as is**. Harness pages expose these as `d` diff, `v` convert, `m` leave as is, and `:rules`. Details and the full plan table are in `docs/WORKSPACE_CONTRACT.md`.
+An edited block or a pre-existing file without markers is a conflict: Install leaves it alone. Resolve it with a diff, **Merge in updates…** (current base becomes the managed block, your changed sections move below it; previewed and backed up), or **Keep mine** (Riggverk never writes the file). Harness pages expose these as `d` diff, `v` merge in updates, `m` keep mine, and `:rules`. Details and the full plan table are in `docs/WORKSPACE_CONTRACT.md`.
 
 ## MCP
 

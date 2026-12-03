@@ -46,7 +46,7 @@ Everything before or after the block is yours and is kept byte-for-byte. Put you
 | Pi: `AGENTS.override.md` next to the file | conflict `masked_by_override`; left as is |
 | Pi: no `AGENTS.md`, but `CLAUDE.md` in the same folder | conflict `peer_context_file`; nothing created |
 
-Resolving a conflict on the harness page: `d` shows the diff, `v` (**Convert**) writes the current base as the block and moves the sections you changed (or added) below the END marker, previewed and backed up, and `m` (**Leave as is**) records that you manage the file; the app then reports "base updates available, you manage this file" and does not write it until you convert. `:rules` does the same from the command line. A rollback of a block update restores only the previous block, so text you added afterwards stays.
+Resolving a conflict on the harness page: `d` shows the diff, `v` (**Merge in updates…**) writes the current base as the block and moves the sections you changed (or added) below the END marker, previewed and backed up, and `m` (**Keep mine**) records that you manage the file; the app then reports "base updates available, you manage this file" and does not write it until you merge the updates in. `:rules` does the same from the command line. A rollback of a block update restores only the previous block, so text you added afterwards stays.
 
 Codex reads `AGENTS.override.md` instead of `AGENTS.md` when it is non-empty, which silently drops the base. The Codex Runtime cell warns about it.
 
