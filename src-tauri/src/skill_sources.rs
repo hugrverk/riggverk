@@ -1442,18 +1442,18 @@ pub(crate) fn installed_skill_names(workspace_root: &Path) -> HashSet<String> {
         .unwrap_or_default()
 }
 
-/// Whether `name` was removed on purpose from `pack`: the pack is present and read, holds skills,
-/// none of them is `name` and none is broken in a way that could hide it.
+/// Whether `name` no longer comes from `pack`: the pack is present and read, holds skills, none
+/// of them is a skill of that name it provides (one the bundle shadows is not: the installed copy
+/// is the bundle's) and none is broken in a way that could hide it.
 fn retired_from_present_pack(packs: &[PackReport], pack: &str, name: &str) -> bool {
     let Some(report) = packs.iter().find(|report| report.name == pack) else {
         return false;
     };
     report.refused.is_none()
         && !report.skills.is_empty()
-        && !report
-            .skills
-            .iter()
-            .any(|skill| skill.name == name || skill.folder == name)
+        && !report.skills.iter().any(|skill| {
+            (skill.name == name || skill.folder == name) && skill.state != PackSkillState::Shadowed
+        })
         && !report
             .skills
             .iter()

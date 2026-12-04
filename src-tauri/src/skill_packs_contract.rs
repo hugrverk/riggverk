@@ -2861,6 +2861,11 @@ mod tests {
         assert!(again.success, "update again: {}", again.message);
         assert_eq!(installed_tdd(&env), packs_tdd(&env, "mine"));
 
+        assert_eq!(
+            env.recorded_packs()["packs"]["mine"],
+            serde_json::json!([CHOSEN])
+        );
+
         // Back to the bundled skill: the pack's is shadowed again and the copy follows.
         prefer_pack_skill(CHOSEN.into(), None).expect("use bundled");
         assert_eq!(state_of(&env, "mine", CHOSEN), PackSkillState::Shadowed);
@@ -2868,6 +2873,22 @@ mod tests {
         let back = env.apply();
         assert!(back.success, "back: {}", back.message);
         assert_eq!(installed_tdd(&env), bundled_tdd());
+        assert_eq!(env.pending(), vec![]);
+        // The installed copy is the bundle's now: the pack no longer holds it.
+        assert!(
+            env.recorded_packs()["packs"].get("mine").is_none(),
+            "{}",
+            env.recorded_packs()
+        );
+
+        // A choice made again and never applied changes nothing while the pack is away: the
+        // bundled copy is not held for the pack, and the choice is listed to be cleared.
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).expect("choose");
+        fs::rename(env.packs().join("mine"), env.base.join("mine-aside")).expect("move aside");
+        let sources = env.sources();
+        assert!(!sources.held_names().contains(CHOSEN));
+        assert_eq!(sources.replaced_by(CHOSEN), None);
+        assert_eq!(listed_choices(), [(CHOSEN.into(), "mine".into(), false)]);
         assert_eq!(env.pending(), vec![]);
     }
 
