@@ -91,7 +91,7 @@ To list them all on a smaller model, add `"skillListingBudgetFraction": 0.03` to
 
 ## Environment overrides
 
-The app honors these in normal use, so check them when paths surprise you: `RIGGVERK_WORKSPACE_PATH`, `RIGGVERK_BACKUP_DIR`, `CODEX_HOME` (Codex config, rules, agents, and, when customised, skills), `CODEX_SKILLS_PATH`, `CLAUDE_SKILLS_PATH` (inside your home folder), `OPENCODE_SKILLS_PATH` and `CURSOR_SKILLS_PATH` (only where older copies are cleaned up), `PLAYWRIGHT_MCP_CONFIG_PATH`, `XDG_CONFIG_HOME` (Linux app support). `COPILOT_HOME` and `PI_CODING_AGENT_DIR` move those harnesses' own folders (rules file included); the app does not follow them and says so on the page when one is set. `XDG_CONFIG_HOME` also moves Kilo's rules file, and the app follows it.
+The app honors these in normal use, so check them when paths surprise you: `RIGGVERK_WORKSPACE_PATH`, `RIGGVERK_BACKUP_DIR`, `CODEX_HOME` (Codex config, rules, agents, and, when customised, skills), `CODEX_SKILLS_PATH`, `CLAUDE_SKILLS_PATH` (inside your home folder), `OPENCODE_SKILLS_PATH` and `CURSOR_SKILLS_PATH` (only where older copies are cleaned up), `PLAYWRIGHT_MCP_CONFIG_PATH` (only where a config file of 2026.12.1 or earlier is cleaned up), `XDG_CONFIG_HOME` (Linux app support). `COPILOT_HOME` and `PI_CODING_AGENT_DIR` move those harnesses' own folders (rules file included); the app does not follow them and says so on the page when one is set. `XDG_CONFIG_HOME` also moves Kilo's rules file, and the app follows it.
 
 ## After upgrading from an earlier release
 

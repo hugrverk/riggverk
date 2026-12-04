@@ -155,12 +155,10 @@ mod tests {
             .expect("digest")
         }
 
-        /// Makes the next apply of the surface do something (the Playwright sidecar is created
-        /// again), so the managed state is written without touching tui.json.
-        fn remove_playwright_sidecar(&self) {
-            let sidecar =
-                crate::commands::cursor_profile::default_playwright_mcp_config_path(&self.home);
-            fs::remove_file(sidecar).expect("remove sidecar");
+        /// Makes the next apply recreate opencode.json without changing tui.json.
+        fn remove_opencode_config(&self) {
+            fs::remove_file(self.home.join(".config/opencode/opencode.json"))
+                .expect("remove opencode.json");
         }
     }
 
@@ -324,7 +322,7 @@ mod tests {
         );
         assert_eq!(kind, OperationKind::Conflict);
         assert!(summary.contains("tui.json: theme changed"), "{summary}");
-        env.remove_playwright_sidecar();
+        env.remove_opencode_config();
         env.apply();
         assert_eq!(env.read_tui(), text);
     }
@@ -354,7 +352,7 @@ mod tests {
             let shown = serde_json::to_string(&plan).unwrap();
             assert!(shown.contains(reason), "{reason}: {shown}");
             assert!(!shown.contains("SECRET-MARKER"), "{shown}");
-            env.remove_playwright_sidecar();
+            env.remove_opencode_config();
             env.apply();
             assert_eq!(env.read_tui(), text, "never rewritten");
         }
@@ -401,7 +399,7 @@ mod tests {
         // Identical to the shipped file: synced, and the next apply records the managed keys.
         env.set_record(crate::stable_digest::bytes(template_text().as_bytes()));
         assert_eq!(env.planned().kind, OperationKind::NoChange);
-        env.remove_playwright_sidecar();
+        env.remove_opencode_config();
         env.apply();
         assert_eq!(env.record(), Some(source_digest(&env)));
 
@@ -432,7 +430,7 @@ mod tests {
         env.write_tui(&added_text);
         env.set_record(shipped_record.clone());
         assert_eq!(env.planned().kind, OperationKind::NoChange);
-        env.remove_playwright_sidecar();
+        env.remove_opencode_config();
         env.apply();
         assert_eq!(env.read_tui(), added_text);
         assert_eq!(env.record(), Some(source_digest(&env)));
@@ -444,7 +442,7 @@ mod tests {
         env.write_tui(&changed_text);
         env.set_record(shipped_record);
         assert_eq!(env.planned().kind, OperationKind::Conflict);
-        env.remove_playwright_sidecar();
+        env.remove_opencode_config();
         env.apply();
         assert_eq!(env.read_tui(), changed_text);
     }
@@ -553,7 +551,7 @@ mod tests {
             "[\"DUMMY-MARKER-31a\"]\n",
         ] {
             env.write_tui(text);
-            env.remove_playwright_sidecar();
+            env.remove_opencode_config();
             env.apply();
             assert_eq!(record_text(&env), recorded, "{text}");
             assert_eq!(env.read_tui(), text);
@@ -564,7 +562,7 @@ mod tests {
             fs::write(&target, "{\"theme\": \"dark\"}\n").unwrap();
             fs::remove_file(env.tui()).unwrap();
             std::os::unix::fs::symlink(&target, env.tui()).unwrap();
-            env.remove_playwright_sidecar();
+            env.remove_opencode_config();
             env.apply();
             assert_eq!(record_text(&env), recorded);
             assert_eq!(

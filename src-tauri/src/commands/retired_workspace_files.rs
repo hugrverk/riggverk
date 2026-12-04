@@ -191,6 +191,9 @@ pub(crate) const RETIRED_FROM_BUNDLE: &[&str] = &[
     "skills/wordpress-woocommerce/SKILL.md",
     "templates/cursor/rules/nextjs-supabase.mdc",
     "templates/cursor/rules/wordpress-woocommerce.mdc",
+    // Dropped after 2026.12.1: the Playwright entries pass every setting on the command line and
+    // no config file is installed (`earlier_playwright_config`).
+    "templates/playwright-mcp.config.json",
 ];
 
 /// The marker followed by the frozen list: every path the `WorkspaceBundle` surface installs and

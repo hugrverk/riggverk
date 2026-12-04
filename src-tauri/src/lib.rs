@@ -17,6 +17,8 @@ mod cursor_profile_ops;
 mod cursor_profile_paths;
 mod decision_style;
 mod disabled_skills;
+mod earlier_playwright_config;
+mod earlier_playwright_config_contract;
 mod env_overrides;
 mod executable_resolver;
 mod file_conflicts;
