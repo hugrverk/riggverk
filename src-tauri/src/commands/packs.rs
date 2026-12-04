@@ -253,11 +253,16 @@ pub fn list_pack_skills() -> Result<PackLibrary, String> {
     let sources = SkillSources::for_workspace(&workspace_root)?;
     let folder =
         crate::skill_loads::display_path(&crate::skill_sources::packs_dir(&workspace_root), &home);
-    Ok(library(
-        &sources,
-        folder,
-        super::skill_import::library_imports(&workspace_root),
-    ))
+    let (mut provenance, undo) = super::skill_import::library_imports(&workspace_root);
+    // An import read from an agent's own skills folder left the user's original there.
+    let origins = crate::setup_transaction::ImportOrigins::of(&sources, &home);
+    for (name, entry) in provenance.iter_mut() {
+        entry.original_kept = crate::skill_roots::SkillRoot::ALL.iter().any(|root| {
+            root.path(&home)
+                .is_ok_and(|path| origins.covers_folder(&path.join(name)))
+        });
+    }
+    Ok(library(&sources, folder, (provenance, undo)))
 }
 
 /// The `SKILL.md` of a pack skill, by the id [`list_pack_skills`] gave. A skill that is not

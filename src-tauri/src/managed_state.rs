@@ -163,6 +163,33 @@ fn normalize_identities(mut state: ManagedState) -> ManagedState {
 }
 
 /// Atomic write with backup of the previous state file when present.
+/// Drops the records of skill files in a folder an import was read from (see
+/// [`crate::setup_transaction::ImportOrigins`]): the file there is the user's original, so a record
+/// of it (an earlier version adopted copies equal to the source) grants nothing and would only make
+/// the original read as installed by the app. Released origins keep theirs: a plan ignores those
+/// already. Best effort: a state that cannot be read or written is left as it is.
+pub(crate) fn drop_import_origin_records(
+    workspace_root: &Path,
+    home: &Path,
+    sources: &crate::skill_sources::SkillSources,
+) {
+    let origins = crate::setup_transaction::ImportOrigins::of(sources, home);
+    let Some(mut state) = read_managed_state(workspace_root) else {
+        return;
+    };
+    let before = state.artifacts.len();
+    state.artifacts.retain(|record| {
+        crate::managed_bootstrap::artifact_from_identity(&record.identity)
+            .map(|artifact| !origins.covers(&artifact, home))
+            .unwrap_or(true)
+    });
+    if state.artifacts.len() != before {
+        if let Err(error) = write_managed_state_atomic(workspace_root, &state) {
+            eprintln!("riggverk: kept the records of imported originals: {error}");
+        }
+    }
+}
+
 pub fn write_managed_state_atomic(
     workspace_root: &Path,
     state: &ManagedState,

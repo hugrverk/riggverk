@@ -2157,6 +2157,11 @@ fn run_planned_artifacts(
         }
     }
 
+    // A record an earlier version wrote for the user's original (it adopted copies equal to the
+    // source) grants nothing; it goes, so nothing reads the original as installed by the app.
+    // Best effort: a record left behind changes no plan.
+    crate::managed_state::drop_import_origin_records(&ws_root, &home, &roots.sources);
+
     // Which installed skills came from a pack, so that a pack that later goes missing does not
     // retire them. Without that record a missing pack would read as a retirement, so an apply that
     // cannot save it is undone (the rollback puts the previous record back).

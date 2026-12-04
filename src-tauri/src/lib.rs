@@ -23,6 +23,7 @@ mod env_overrides;
 mod executable_resolver;
 mod file_conflicts;
 mod harness_versions;
+mod import_origin_contract;
 mod installation_status;
 mod jsonc;
 mod kept_files;

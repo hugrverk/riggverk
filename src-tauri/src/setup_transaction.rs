@@ -2854,9 +2854,20 @@ pub fn plan_artifacts_for_uninstall(
     // Two skill roots can be one folder (an environment variable names another root); the file is
     // removed once.
     let mut skill_destinations: HashSet<PathBuf> = HashSet::new();
+    let origins = ImportOrigins::of(&sources, home);
     for artifact in artifacts {
         let identity = crate::managed_state::artifact_identity(&artifact);
         seen.insert(identity.clone());
+        // The folder an import was read from is the user's, whatever its bytes.
+        if origins.leaves(&artifact, home) {
+            if artifact
+                .resolve_dest(home, workspace_root)
+                .is_ok_and(|dest| dest.exists())
+            {
+                preserved.push(artifact);
+            }
+            continue;
+        }
         if artifact.is_skill_file()
             && artifact
                 .resolve_dest(home, workspace_root)
@@ -2978,7 +2989,9 @@ pub fn plan_artifacts_for_uninstall(
         // The current source is the bundle every install copies from, never the workspace copy.
         let source =
             crate::setup_fingerprint::artifact_source_digest(&artifact, &sources, home).ok();
-        let managed_hash = managed_hash_for(&identity, &records);
+        // A record in a released origin folder proves nothing (see `ImportOrigins::released`).
+        let managed_hash =
+            managed_hash_for(&identity, &records).filter(|_| !origins.released(&artifact, home));
         let owned = managed_hash.as_deref() == Some(installed.as_str())
             || source.as_deref() == Some(installed.as_str())
             || crate::shipped_digests::is_shipped_version(&artifact, &sources, &installed);
@@ -3031,7 +3044,13 @@ pub fn plan_artifacts_for_uninstall(
         {
             continue;
         }
-        let managed_hash = managed_hash_for(&identity, &records);
+        if origins.leaves(&artifact, home) {
+            preserved.push(artifact);
+            continue;
+        }
+        // A record in a released origin folder proves nothing (see `ImportOrigins::released`).
+        let managed_hash =
+            managed_hash_for(&identity, &records).filter(|_| !origins.released(&artifact, home));
         let (kind, previous_state) = if artifact == ArtifactId::OpenCodePlaywrightMcp {
             // An uninstall takes entries out but rewrites none, so every mention counts: the file
             // goes only when the installed configs name it nowhere.
@@ -3217,6 +3236,134 @@ fn log_skipped_bootstrap(skipped: &[String]) {
     }
 }
 
+/// The folders imports were read from, resolved for one home: a skill file in one is the user's.
+/// The app never writes, adopts or removes it, also where an earlier version recorded it, and also
+/// once the folder is gone (it then gets no copy). See [`SkillSources::import_origins`].
+pub(crate) struct ImportOrigins {
+    /// Each origin folder's comparison key with the name the skill was imported as. A copy is the
+    /// user's original only under that name: an import renamed on the way in (it collided with a
+    /// bundled skill) does not hide another skill that has the folder's name.
+    folders: HashSet<(PathBuf, String)>,
+    /// Older origins of a name the user imported again from another folder: no longer the
+    /// user's by rule, but a record the app wrote there (an earlier version adopted the original)
+    /// proves nothing, so a file there is a conflict unless its bytes are the source's.
+    released: HashSet<(PathBuf, String)>,
+    /// The import record cannot be used, with the bundled skill names: which folders are the
+    /// user's is not known, and every skill but a bundled one may be an import's.
+    unknown: Option<HashSet<String>>,
+}
+
+impl ImportOrigins {
+    pub(crate) fn of<R: SourceRoot + ?Sized>(sources: &R, home: &Path) -> Self {
+        match sources.origins() {
+            Ok(origins) => {
+                let keyed = |released: bool| -> HashSet<(PathBuf, String)> {
+                    origins
+                        .iter()
+                        .filter(|(_, _, is_released)| *is_released == released)
+                        .filter_map(|(shown, name, _)| {
+                            origin_folder_key(&expand_shown(shown, home))
+                                .map(|key| (key, name.clone()))
+                        })
+                        .collect()
+                };
+                Self {
+                    folders: keyed(false),
+                    released: keyed(true),
+                    unknown: None,
+                }
+            }
+            Err(_) => Self {
+                folders: HashSet::new(),
+                released: HashSet::new(),
+                unknown: Some(
+                    sources
+                        .catalog()
+                        .map(|skills| {
+                            skills
+                                .iter()
+                                .filter(|skill| skill.pack.is_none())
+                                .map(|skill| skill.skill.name.clone())
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                ),
+            },
+        }
+    }
+
+    /// Whether `folder`, a skill's own folder named after the skill, is one an import of that
+    /// name was read from.
+    pub(crate) fn covers_folder(&self, folder: &Path) -> bool {
+        let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        origin_folder_key(folder).is_some_and(|key| self.folders.contains(&(key, name.to_string())))
+    }
+
+    /// Whether `artifact` is a skill file in an origin folder the user released by importing its
+    /// name again from elsewhere: a record of it proves nothing.
+    pub(crate) fn released(&self, artifact: &ArtifactId, home: &Path) -> bool {
+        let Some(file) = artifact.as_skill_file() else {
+            return false;
+        };
+        let Ok(root) = file.root.path(home) else {
+            return false;
+        };
+        let folder = root.join(file.skill.as_str());
+        origin_folder_key(&folder).is_some_and(|key| {
+            self.released
+                .contains(&(key, file.skill.as_str().to_string()))
+        })
+    }
+
+    /// Whether `artifact` is a skill file in a folder an import was read from.
+    pub(crate) fn covers(&self, artifact: &ArtifactId, home: &Path) -> bool {
+        let Some(file) = artifact.as_skill_file() else {
+            return false;
+        };
+        let Ok(root) = file.root.path(home) else {
+            return false;
+        };
+        self.covers_folder(&root.join(file.skill.as_str()))
+    }
+
+    /// Whether a removal must leave `artifact`: it is in an origin folder, or the import record
+    /// cannot be used and it is a skill file the bundle does not ship (it may be an import's).
+    pub(crate) fn leaves(&self, artifact: &ArtifactId, home: &Path) -> bool {
+        self.covers(artifact, home)
+            || self.unknown.as_ref().is_some_and(|bundled| {
+                artifact
+                    .as_skill_file()
+                    .is_some_and(|file| !bundled.contains(file.skill.as_str()))
+            })
+    }
+}
+
+/// A path the import record shows (`~/...` or absolute), for `home`.
+fn expand_shown(shown: &str, home: &Path) -> PathBuf {
+    match shown
+        .strip_prefix("~/")
+        .or_else(|| shown.strip_prefix("~\\"))
+    {
+        Some(rest) => home.join(rest),
+        None if shown == "~" => home.to_path_buf(),
+        None => PathBuf::from(shown),
+    }
+}
+
+/// How two folders are compared: the parent resolved where it exists (a home behind a link,
+/// `/var` and `/private/var`), then the platform's comparison. The folder itself may be gone.
+fn origin_folder_key(folder: &Path) -> Option<PathBuf> {
+    let name = folder.file_name()?;
+    let parent = folder.parent()?;
+    let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+    Some(crate::platform_paths::path_comparison_key(
+        &parent.join(name),
+        crate::platform_paths::Platform::current(),
+    ))
+}
+
 /// Plans `surfaces`. The skills surface is planned for the roots the enabled harnesses read
 /// ([`SkillScope::current`]); it fails when the settings cannot be read, so no removal is ever
 /// planned from a guess.
@@ -3296,21 +3443,29 @@ pub fn plan_artifacts_for_surfaces_with(
 
     let artifacts = expand_surfaces_to_artifacts_with(surfaces, workspace_root, scope, sources)?;
     let kept = crate::kept_files::KeptFiles::load(workspace_root);
+    let origins = ImportOrigins::of(sources, home);
     let mut planned = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut users_skills = HashSet::new();
     for artifact in artifacts {
         seen.insert(crate::managed_state::artifact_identity(&artifact));
+        // The folder an import was read from is the user's: no operation at all, so nothing is
+        // written there and nothing adopted.
+        if origins.covers(&artifact, home) {
+            continue;
+        }
         let surface = artifact.surface();
         let identity = crate::managed_state::artifact_identity(&artifact);
         // After the removal of the app's values, the next write of an OpenCode file is planned as
         // for a file without a record: the user may have changed anything meanwhile.
-        let managed_hash = managed_hash_for_artifact(&artifact, &identity, &records).filter(|_| {
-            !(is_opencode_file(&artifact)
-                && records
-                    .iter()
-                    .any(|record| record.identity == identity && record.after_removal))
-        });
+        let managed_hash = managed_hash_for_artifact(&artifact, &identity, &records)
+            .filter(|_| !origins.released(&artifact, home))
+            .filter(|_| {
+                !(is_opencode_file(&artifact)
+                    && records
+                        .iter()
+                        .any(|record| record.identity == identity && record.after_removal))
+            });
         let rules = plan_rules_artifact(
             &artifact,
             workspace_root,
@@ -3481,6 +3636,10 @@ pub fn plan_artifacts_for_surfaces_with(
         if artifact.is_skill_file() && scope.is_empty() {
             continue;
         }
+        // A copy in the folder an import was read from is the user's original.
+        if origins.leaves(&artifact, home) {
+            continue;
+        }
         let identity = crate::managed_state::artifact_identity(&artifact);
         if seen.contains(&identity)
             || artifact
@@ -3500,7 +3659,9 @@ pub fn plan_artifacts_for_surfaces_with(
             continue;
         }
         seen.insert(identity.clone());
-        let managed_hash = managed_hash_for(&identity, &records);
+        // A record in a released origin folder proves nothing (see `ImportOrigins::released`).
+        let managed_hash =
+            managed_hash_for(&identity, &records).filter(|_| !origins.released(&artifact, home));
         let (kind, previous_state) = if artifact == ArtifactId::OpenCodePlaywrightMcp {
             match earlier_playwright_config(
                 workspace_root,

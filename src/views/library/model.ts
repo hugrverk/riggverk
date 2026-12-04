@@ -426,7 +426,9 @@ function skillRow(skill: SkillSummary, input: SkillRowInput, indent = false): Li
     if (undo && undo.action !== "remove" && undo.name === skill.name) verbs.push({ label: "Undo import", action: { type: "undo-import" } });
   }
   // Where an imported skill came from leads its line; the sheet adds the date.
-  const origin = skill.provenance ? `from ${skill.provenance.source}` : undefined;
+  const origin = skill.provenance
+    ? `from ${skill.provenance.source}${skill.provenance.original_kept ? " (your original stays there as it is)" : ""}`
+    : undefined;
   const base = {
     ...common,
     tag,

@@ -150,6 +150,10 @@ pub struct ImportProvenance {
     /// Unix seconds.
     pub(crate) imported_at: u64,
     pub(crate) digest: String,
+    /// The source is an agent's own skills folder: the user's original stays there, and the app
+    /// copies the skill only to the other folders. Set by the Library listing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) original_kept: bool,
 }
 
 /// What [`undo_last_import`] would undo.
@@ -211,7 +215,22 @@ struct RecordDocument {
     skills: BTreeMap<String, ImportRecord>,
     #[serde(default)]
     events: Vec<ImportEvent>,
+    /// Where removed or replaced imports were read from, kept when their events age out of
+    /// `events`: such a folder stays the user's (see [`import_origins`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    origins: Vec<RecordedOrigin>,
 }
+
+/// The folder an import was read from, under the name it was imported as.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct RecordedOrigin {
+    name: String,
+    source: String,
+    kind: SourceKind,
+}
+
+/// Most origins the record keeps beside the events.
+const MAX_ORIGINS: usize = 1024;
 
 /// One staged candidate, as the preview left it for the commit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1744,7 +1763,11 @@ fn read_record(root: &Path) -> Result<RecordDocument, String> {
         && document
             .events
             .iter()
-            .all(|event| valid_spec_skill_name(&event.name));
+            .all(|event| valid_spec_skill_name(&event.name))
+        && document
+            .origins
+            .iter()
+            .all(|origin| valid_spec_skill_name(&origin.name));
     if !names_ok {
         return Err(
             "the import record names a skill that is no skill name; it is left as it is"
@@ -1756,7 +1779,22 @@ fn read_record(root: &Path) -> Result<RecordDocument, String> {
 
 fn write_record(root: &Path, document: &mut RecordDocument) -> Result<(), String> {
     let excess = document.events.len().saturating_sub(MAX_EVENTS);
-    document.events.drain(..excess);
+    // An event that ages out takes its origin along: keep that apart, or the folder it was read
+    // from would stop being the user's.
+    for event in document.events.drain(..excess).collect::<Vec<_>>() {
+        if let Some(previous) = event.previous {
+            let origin = RecordedOrigin {
+                name: event.name,
+                source: previous.source,
+                kind: previous.kind,
+            };
+            if !document.origins.contains(&origin) {
+                document.origins.push(origin);
+            }
+        }
+    }
+    let excess = document.origins.len().saturating_sub(MAX_ORIGINS);
+    document.origins.drain(..excess);
     document.schema_version = RECORD_SCHEMA;
     let mut bytes = serde_json::to_vec_pretty(document)
         .map_err(|_| "cannot write the import record".to_string())?;
@@ -1904,6 +1942,54 @@ fn undoable(document: &RecordDocument) -> Option<usize> {
     stack.pop()
 }
 
+/// The folders imports were read from, each with the name it was imported as and whether it is
+/// released, as the record shows them (`~/...` or absolute): a skill's own folder, or the folder
+/// of a loose `SKILL.md`. For each name the latest source counts: the import in place, else the
+/// last one removed or replaced (its event keeps it and, once the event ages out, `origins`), so a
+/// folder stays an origin after Remove import. An older source of the same name in another folder
+/// is released: the user imported that name again from elsewhere. Err with a fixed phrase when the
+/// record cannot be used: the caller then cannot tell which folders are the user's.
+pub(crate) fn import_origins(root: &Path) -> Result<Vec<(String, String, bool)>, String> {
+    let document = read_record(root)?;
+    let folder = |source: &str, kind: SourceKind| match kind {
+        SourceKind::File => match source.rfind(['/', '\\']) {
+            Some(at) => source[..at].to_string(),
+            None => source.to_string(),
+        },
+        SourceKind::Folder | SourceKind::Collection => source.to_string(),
+    };
+    // Oldest first: the kept origins, then the events in order, then the imports in place.
+    let in_order: Vec<(String, String)> = document
+        .origins
+        .iter()
+        .map(|origin| (folder(&origin.source, origin.kind), origin.name.clone()))
+        .chain(document.events.iter().filter_map(|event| {
+            let previous = event.previous.as_ref()?;
+            Some((folder(&previous.source, previous.kind), event.name.clone()))
+        }))
+        .chain(
+            document
+                .skills
+                .iter()
+                .map(|(name, record)| (folder(&record.source, record.kind), name.clone())),
+        )
+        .collect();
+    let latest: BTreeMap<&str, &str> = in_order
+        .iter()
+        .map(|(folder, name)| (name.as_str(), folder.as_str()))
+        .collect();
+    let mut origins: Vec<(String, String, bool)> = in_order
+        .iter()
+        .map(|(folder, name)| {
+            let released = latest.get(name.as_str()) != Some(&folder.as_str());
+            (folder.clone(), name.clone(), released)
+        })
+        .collect();
+    origins.sort();
+    origins.dedup();
+    Ok(origins)
+}
+
 /// The Library's view of the record: where each imported skill came from, and what Undo would
 /// take back. Empty when there is no record or it cannot be read.
 pub(super) fn library_imports(
@@ -1923,6 +2009,7 @@ pub(super) fn library_imports(
                     kind: record.kind,
                     imported_at: record.imported_at,
                     digest: record.tree_digest.clone(),
+                    original_kept: false,
                 },
             )
         })
@@ -2661,6 +2748,57 @@ mod rename_tests {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_origin_outlives_its_event_when_the_events_age_out() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("aw-import-origins-{nanos}"));
+        fs::create_dir_all(record_path(&root).parent().expect("folder")).expect("folder");
+        let removed = ImportRecord {
+            source: "~/.claude/skills/foo".to_string(),
+            kind: SourceKind::Folder,
+            imported_at: 1,
+            tree_digest: "sha256:0".to_string(),
+            files: BTreeMap::new(),
+            renamed_from: None,
+        };
+        let mut document = RecordDocument {
+            schema_version: RECORD_SCHEMA,
+            ..RecordDocument::default()
+        };
+        document.events.push(ImportEvent {
+            action: EventAction::Remove,
+            name: "foo".to_string(),
+            at: 1,
+            backup: None,
+            previous: Some(removed),
+            routing: Vec::new(),
+            routing_set: false,
+        });
+        for at in 0..MAX_EVENTS {
+            document.events.push(ImportEvent {
+                action: EventAction::Import,
+                name: "other".to_string(),
+                at: 2 + at as u64,
+                backup: None,
+                previous: None,
+                routing: Vec::new(),
+                routing_set: false,
+            });
+        }
+        write_record(&root, &mut document).expect("write");
+        let stored = read_record(&root).expect("read");
+        assert_eq!(stored.events.len(), MAX_EVENTS);
+        assert!(stored.events.iter().all(|event| event.name == "other"));
+        assert_eq!(
+            import_origins(&root).expect("origins"),
+            [("~/.claude/skills/foo".to_string(), "foo".to_string(), false)]
+        );
+        let _ = fs::remove_dir_all(root);
+    }
     use std::cell::RefCell;
 
     type DirHook = Box<dyn FnMut(&str)>;

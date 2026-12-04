@@ -94,6 +94,11 @@ pub trait SourceRoot {
     fn disabled(&self) -> Result<&BTreeSet<String>, &str> {
         Ok(&NO_DISABLED)
     }
+    /// The folders imports were read from (see [`SkillSources::import_origins`]); none without a
+    /// data folder.
+    fn origins(&self) -> Result<&[(String, String, bool)], &str> {
+        Ok(&[])
+    }
     /// How much agents comment code (see [`crate::comment_policy`]): the section the rules block
     /// gets. An error is the fixed phrase of a `comment-policy.json` that cannot be used; whatever
     /// renders rules then fails closed. Harness default without a data folder.
@@ -267,6 +272,10 @@ pub struct SkillSources {
     /// Every stored choice, also one that changes nothing now (its pack is away and nothing of
     /// it is installed). Empty while the choice file cannot be used.
     choices: BTreeMap<String, String>,
+    /// The folders imports were read from, with the name each was imported as and whether it is
+    /// released, as the import record shows them (see [`crate::commands::import_origins`]); Err while the record cannot
+    /// be used.
+    import_origins: Result<Vec<(String, String, bool)>, String>,
     /// `comment-policy.json` (see [`crate::comment_policy`]).
     comment_policy: Result<CommentPolicy, String>,
     /// `answer-style.json` (see [`crate::answer_style`]).
@@ -297,6 +306,9 @@ impl SourceRoot for SkillSources {
     }
     fn disabled(&self) -> Result<&BTreeSet<String>, &str> {
         self.disabled.as_ref().map_err(String::as_str)
+    }
+    fn origins(&self) -> Result<&[(String, String, bool)], &str> {
+        self.import_origins()
     }
     fn comment_policy(&self) -> Result<CommentPolicy, &str> {
         self.comment_policy
@@ -360,6 +372,7 @@ impl SkillSources {
             disabled: Ok(BTreeSet::new()),
             replaced: BTreeMap::new(),
             choices: BTreeMap::new(),
+            import_origins: Ok(Vec::new()),
             comment_policy: Ok(CommentPolicy::HarnessDefault),
             answer_style: Ok(AnswerStyle::HarnessDefault),
             decision_style: Ok(DecisionStyle::HarnessDefault),
@@ -455,11 +468,14 @@ impl SkillSources {
         let catalog = build(&replaced);
         let by_name = index_by_name(&catalog);
         let (mut held, record_problem) = compute_held(workspace_root, &packs, &catalog);
-        // An unusable choice file fails closed through the disabled list, which every reader that
-        // installs skills or composes rules already checks.
-        let disabled = match &preferred {
-            Ok(_) => crate::disabled_skills::load(workspace_root),
-            Err(problem) => Err(problem.clone()),
+        // A folder an import was read from stays the user's; without a usable import record the
+        // app cannot tell which, so the skills surface fails closed like an unusable choice file,
+        // through the disabled list, which every reader that installs skills or composes rules
+        // already checks.
+        let import_origins = crate::commands::import_origins(workspace_root);
+        let disabled = match (&preferred, &import_origins) {
+            (Err(problem), _) | (_, Err(problem)) => Err(problem.clone()),
+            _ => crate::disabled_skills::load(workspace_root),
         };
         // A disabled skill is wanted nowhere, so its copies are retired even while its pack cannot
         // be read.
@@ -484,6 +500,7 @@ impl SkillSources {
             disabled,
             replaced,
             choices,
+            import_origins,
             comment_policy,
             answer_style,
             decision_style,
@@ -549,6 +566,12 @@ impl SkillSources {
     /// lacks is held (see [`HeldSkill`]), since the app cannot tell which pack it came from.
     pub fn record_problem(&self) -> Option<&str> {
         self.record_problem.as_deref()
+    }
+
+    /// The folders imports were read from (`~/...` or absolute), or why the import record cannot be
+    /// used. See [`crate::setup_transaction::ImportOrigins`].
+    pub fn import_origins(&self) -> Result<&[(String, String, bool)], &str> {
+        self.import_origins.as_deref().map_err(String::as_str)
     }
 
     /// Every stored choice of a pack skill over a bundled one, by skill name. A choice that is in
