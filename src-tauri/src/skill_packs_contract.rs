@@ -3002,8 +3002,17 @@ mod tests {
         assert_eq!(installed_tdd(&env), bundled_tdd());
         // Uninstall is not blocked by it and still finds the app's copy.
         let view = preview_uninstall().expect("uninstall preview");
-        let text = serde_json::to_string(&view).expect("json");
-        assert!(text.contains("skills/tdd"), "{text}");
+        // Labels name the skill with `/` on every platform; paths use the platform's separator.
+        assert!(
+            view.removable
+                .iter()
+                .any(|item| item.label.starts_with("Skill tdd/")),
+            "{:?}",
+            view.removable
+                .iter()
+                .map(|item| &item.label)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
