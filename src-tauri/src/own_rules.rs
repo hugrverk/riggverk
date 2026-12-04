@@ -253,7 +253,54 @@ fn read_own_text(artifact: &ArtifactId, path: &Path) -> Result<String, &'static 
         return Err("is larger than 256 KB");
     }
     let text = String::from_utf8(bytes).map_err(|_| "is not UTF-8 text")?;
-    own_text(artifact, &text)
+    let own = own_text(artifact, &text)?;
+    hidden_characters(&own)?;
+    Ok(own)
+}
+
+/// Refuses a control character (but tab) or an invisible format character in the user's own text:
+/// a diff shows nothing for it, so the review that copies it into every other agent would too. A
+/// zero-width joiner, which emoji sequences use, is allowed.
+fn hidden_characters(text: &str) -> Result<(), &'static str> {
+    let hidden = |c: char| {
+        (c.is_control() && c != '\t' && c != '\n')
+            || (c != '\u{200D}' && crate::pack_routing::is_invisible_format(c))
+    };
+    if text.chars().any(hidden) {
+        return Err(
+            "holds a control or invisible character a diff would not show; remove it there",
+        );
+    }
+    Ok(())
+}
+
+/// The first line (1-based) of `text` with an `@` that Claude Code reads as a file import: one at the
+/// start of a word, outside code fences and code spans.
+fn claude_import_line(text: &str) -> Option<usize> {
+    let mut fence: Option<crate::rules_block::Fence> = None;
+    for (index, line) in text.lines().enumerate() {
+        if let Some(open) = &fence {
+            if open.closed_by(line) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(opened) = crate::rules_block::Fence::opened_by(line) {
+            fence = Some(opened);
+            continue;
+        }
+        let mut in_code = false;
+        let mut previous = ' ';
+        for c in line.chars() {
+            if c == '`' {
+                in_code = !in_code;
+            } else if c == '@' && !in_code && previous.is_whitespace() {
+                return Some(index + 1);
+            }
+            previous = c;
+        }
+    }
+    None
 }
 
 #[cfg(unix)]
@@ -355,6 +402,16 @@ pub(crate) fn compose_for(
         return Ok(composed);
     }
     let text = own.text.as_ref().map_err(String::clone)?;
+    // In another agent's file `@path` is text; in Claude Code's (Grok reads it too) it imports the
+    // file into every session, which a diff of the copied text would not show.
+    if artifact == Some(&ArtifactId::ClaudeRules) {
+        if let Some(line) = claude_import_line(text) {
+            return Err(format!(
+                "line {line} of the own rules in {} holds an @ that Claude Code reads as a file import; put it in backticks there",
+                own.shown
+            ));
+        }
+    }
     with_section(&composed, own, text)
 }
 
@@ -407,6 +464,51 @@ mod tests {
         let open = "```\nunclosed";
         let refused = with_section("# Base\n", &own(open), open).expect_err("refused");
         assert!(refused.contains("close every code fence"), "{refused}");
+    }
+
+    #[test]
+    fn an_at_that_claude_code_would_import_is_refused_for_claudes_file_only() {
+        let mut codex = own("x");
+        codex.source = HarnessId::Codex;
+        codex.shown = "~/.codex/AGENTS.md".to_string();
+        for (text, line) in [
+            ("- Notes go in @notes/today.md.", Some(1)),
+            ("Intro.\n@~/.config/foo", Some(2)),
+            ("- Mail me at a@b.se.", None),
+            ("- Use `@decorators` sparingly.", None),
+            ("```\n@inside a fence\n```", None),
+        ] {
+            assert_eq!(claude_import_line(text), line, "{text}");
+            codex.text = Ok(text.to_string());
+            let claude = compose_for(
+                Some(&ArtifactId::ClaudeRules),
+                "# Base\n".into(),
+                Some(&codex),
+            );
+            assert_eq!(claude.is_err(), line.is_some(), "{text}: {claude:?}");
+            assert!(compose_for(
+                Some(&ArtifactId::OpenCodeRules),
+                "# Base\n".into(),
+                Some(&codex)
+            )
+            .is_ok());
+        }
+    }
+
+    #[test]
+    fn a_character_a_diff_would_not_show_is_refused() {
+        for text in [
+            "a\u{202E}b",
+            "a\u{E0041}b",
+            "a\u{0007}b",
+            "a\rb",
+            "a\u{200B}b",
+        ] {
+            assert!(hidden_characters(text).is_err(), "{text:?}");
+        }
+        for text in ["tab\there", "emoji \u{1F468}\u{200D}\u{1F4BB}", "åäö"] {
+            assert!(hidden_characters(text).is_ok(), "{text:?}");
+        }
     }
 
     #[test]
