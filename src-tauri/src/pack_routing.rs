@@ -93,7 +93,8 @@ fn excluded(reason: impl std::fmt::Display) -> PackRouting {
     PackRouting::Excluded(format!("routing.md is not used: {reason}"))
 }
 
-/// Reads and validates `<pack_dir>/routing.md` against the active skills of that pack.
+/// Reads and validates `<pack_dir>/routing.md` against the skills of that pack that may be routed
+/// to (active ones, and shadowed ones, whose lines [`crate::skill_sources::routed_lines`] leaves out).
 pub(crate) fn read(pack_dir: &Path, own_skills: &BTreeSet<&str>) -> PackRouting {
     let path = pack_dir.join(ROUTING_FILE);
     let meta = match fs::symlink_metadata(&path) {

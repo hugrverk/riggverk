@@ -544,7 +544,7 @@ function packRows(input: LibraryModelInput): LibraryRow[] {
     const routing = pack.routing ?? [];
     const leftOut = pack.routing_left_out ?? 0;
     if (routing.length > 0 || leftOut > 0) {
-      const leftOutText = leftOut > 0 ? `${leftOut} routing ${leftOut === 1 ? "line" : "lines"} left out: they name a disabled skill` : undefined;
+      const leftOutText = leftOut > 0 ? `${leftOut} routing ${leftOut === 1 ? "line" : "lines"} left out: they name a disabled skill or one the bundle shadows` : undefined;
       rows.push({
         key: `pack:${pack.name}:routing`,
         name: "routing.md",
