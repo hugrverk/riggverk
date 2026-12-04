@@ -776,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bundled_name_is_imported_only_under_another_name_and_another_packs_name_is_refused() {
+    fn a_bundled_name_is_kept_or_renamed_and_another_packs_name_is_refused() {
         let env = Env::new("names");
         let bundled = env.source(
             "tdd",
@@ -787,10 +787,11 @@ mod tests {
         );
         let shown = preview(&[&bundled]);
         assert_eq!(shown["candidates"][0]["collision"], "bundled");
-        assert!(
-            commit(&shown, &["0"]).is_err(),
-            "not under the bundled name"
-        );
+        // Kept, it lands behind the bundled skill until the user picks Use mine.
+        commit(&shown, &["0"]).expect("kept under the bundled name");
+        assert!(env.imported().join("tdd/SKILL.md").is_file());
+        assert!(env.record()["skills"]["tdd"]["renamed_from"].is_null());
+        crate::commands::remove_imported_skill("tdd".into()).expect("remove");
 
         let shown = preview(&[&bundled]);
         let renames = BTreeMap::from([("0".to_string(), "my-tdd".to_string())]);
