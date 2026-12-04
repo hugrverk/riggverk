@@ -10,8 +10,8 @@ import {
   importNameProblem,
   orderedFlags,
   provenanceText,
+  isBundledName,
   renamedSkillMd,
-  suggestedImportName,
 } from "./skillImport";
 
 function skill(id: string, name: string, group: string, packState?: SkillSummary["packState"]): SkillSummary {
@@ -40,16 +40,16 @@ describe("importNameProblem", () => {
     expect(importNameProblem("", candidate(), SKILLS)).toBe("Give the skill a name.");
   });
 
-  it("refuses a bundled name, another pack's name, and another import's name, but not the import it updates", () => {
-    expect(importNameProblem("tdd", candidate(), SKILLS)).toBe("A bundled skill is named tdd. Choose another name.");
+  it("allows a bundled name, and refuses another pack's name and another import's name, but not the import it updates", () => {
+    expect(importNameProblem("tdd", candidate(), SKILLS)).toBe("");
     expect(importNameProblem("shared", candidate(), SKILLS)).toBe("pack:team already has a skill named shared.");
     expect(importNameProblem("pdf-tools", candidate(), SKILLS)).toMatch(/^An imported skill is already named pdf-tools/);
     expect(importNameProblem("pdf-tools", candidate({ name: "pdf-tools" }), SKILLS)).toBe("");
   });
 
-  it("suggests <name>-imported for a bundled collision", () => {
-    expect(suggestedImportName("tdd")).toBe("tdd-imported");
-    expect(suggestedImportName("a".repeat(64)).length).toBeLessThanOrEqual(64);
+  it("tells a bundled skill's name, which an import stays behind until Use mine", () => {
+    expect(isBundledName("tdd", SKILLS)).toBe(true);
+    expect(isBundledName("pdf-tools", SKILLS)).toBe(false);
   });
 });
 

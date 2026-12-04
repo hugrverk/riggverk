@@ -69,26 +69,26 @@ describe("ImportSkillDialog", () => {
     expect(onCommit).toHaveBeenCalledWith("t1", ["0"], {}, {});
   });
 
-  it("imports a bundled name only under a valid other name, which it sends as a rename", async () => {
-    const { onCommit, onDone, previewPath } = renderDialog({ token: "t2", candidates: [candidate({ name: "tdd", collision: "bundled", flags: [] })], problems: [], folder: "" });
-    await previewPath("~/Downloads/tdd");
+  it("keeps a bundled name by default with no routing line, and sends another name as a rename", async () => {
+    const tdd = candidate({ name: "tdd", collision: "bundled", flags: [], description: "Use when reviewing code. More." });
+    const { onCommit, onDone, previewPath } = renderDialog({ token: "t2", candidates: [tdd], problems: [], folder: "" });
+    await previewPath("~/.claude/skills/tdd");
     const rename = screen.getByLabelText("Import as");
-    expect(rename).toHaveValue("tdd-imported");
-    fireEvent.change(rename, { target: { value: "tdd" } });
-    expect(screen.getByText("A bundled skill is named tdd. Choose another name.")).toBeInTheDocument();
-    const importButton = screen.getByRole("button", { name: "Import" });
-    expect(importButton).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(importButton);
-    expect(onCommit).not.toHaveBeenCalled();
+    expect(rename).toHaveValue("tdd");
+    expect(screen.getByText(/^Keeps the name tdd: the bundled tdd stays in use until you pick Use mine… on its row\./)).toBeInTheDocument();
+    expect(screen.getByText("A Use when line can be added after you pick Use mine… on its row.")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Add a routing line" })).not.toBeInTheDocument();
     fireEvent.change(rename, { target: { value: "my-tdd" } });
     // The dialog shows the SKILL.md that will be written: the name line changed, nothing else.
     const diff = screen.getByRole("group", { name: "SKILL.md of tdd as it will be written" });
     expect(diff.textContent).toContain("name: git-context");
     expect(diff.textContent).toContain("name: my-tdd");
     expect(screen.getByLabelText("SKILL.md of tdd").textContent).toBe(HOSTILE.replace("name: git-context", "name: my-tdd"));
+    expect(screen.getByRole("checkbox", { name: "Add a routing line" })).toBeInTheDocument();
+    fireEvent.change(rename, { target: { value: "tdd" } });
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(onCommit).toHaveBeenCalledWith("t2", ["0"], { "0": "my-tdd" }, {});
+    expect(onCommit).toHaveBeenCalledWith("t2", ["0"], { "0": "tdd" }, {});
   });
 
   it("sends selected routing edits and previews the renamed skill", async () => {

@@ -2743,7 +2743,9 @@ function mockCommitImport(token: string, selection: string[], renames: Record<st
     const candidate = staged.find(c => c.key === key);
     if (!candidate || candidate.problems.length > 0) throw new Error("a picked skill is not in the preview");
     const name = renames[key] ?? candidate.name;
-    if (skills.some(skill => skill.name === name)) throw new Error(`a bundled skill is named ${name}; import it under another name`);
+    // Like the backend: a bundled name is kept, and the import stays behind the bundled skill until "Use mine…".
+    const bundledName = skills.some(skill => skill.name === name);
+    if (bundledName && routing[key] != null) throw new Error(`${name} stays behind the bundled ${name} until you pick Use mine… on its row; give it a Use when line after that`);
     const other = packLibrary.skills.find(skill => skill.name === name && skill.pack !== "imported");
     if (other) throw new Error(`pack:${other.pack} already has a skill named ${name}; remove or rename it there first`);
     ensureImportedPack();
@@ -2753,7 +2755,10 @@ function mockCommitImport(token: string, selection: string[], renames: Record<st
     const text = name === candidate.name ? candidate.skill_md : candidate.skill_md.replace(/^name: .*$/m, `name: ${name}`);
     IMPORTED_TEXT.set(name, text);
     putImported({
-      id, name, description: candidate.description, pack: "imported", state: "active", reason: "", path: `skills/${name}/SKILL.md`,
+      id, name, description: candidate.description, pack: "imported", path: `skills/${name}/SKILL.md`,
+      ...(bundledName
+        ? { state: "shadowed" as const, reason: "the bundle ships a skill with this name; the bundle's version is used", bundled_name: true }
+        : { state: "active" as const, reason: "" }),
       privileged: candidate.flags.filter(flag => flag.kind === "key" || flag.kind === "shell").map(flag => {
         const [value, note] = flag.detail.split(" · ");
         return { key: flag.kind === "shell" ? "!" : flag.label, value: value ?? "", note: note ?? "" };

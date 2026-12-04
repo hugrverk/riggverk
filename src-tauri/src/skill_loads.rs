@@ -263,6 +263,40 @@ impl OwnershipProof {
         )
     }
 
+    /// Whether `skill_dir` is a copy the app installed: a direct subfolder of a skills folder in
+    /// `folders`, not a folder an import was read from, whose `SKILL.md` the proofs call the app's.
+    /// An edited copy is the user's.
+    pub(crate) fn installed_by_app(&self, folders: &FolderPaths, skill_dir: &Path) -> bool {
+        let Ok(dir) = fs::canonicalize(skill_dir) else {
+            return false;
+        };
+        let (Some(parent), Some(name)) = (dir.parent(), dir.file_name().and_then(|n| n.to_str()))
+        else {
+            return false;
+        };
+        if self
+            .origins
+            .as_ref()
+            .is_some_and(|origins| origins.covers_folder(&dir))
+        {
+            return false;
+        }
+        let skill_md = dir.join("SKILL.md");
+        if !fs::symlink_metadata(&skill_md).is_ok_and(|meta| meta.is_file()) {
+            return false;
+        }
+        let Ok(digest) = crate::stable_digest::file(&skill_md) else {
+            return false;
+        };
+        ReadFolder::ALL.iter().any(|&folder| {
+            folders
+                .get(folder)
+                .and_then(|root| fs::canonicalize(root).ok())
+                .is_some_and(|root| root == parent)
+                && self.classify(folder, name, &digest).0 == Owner::Aw
+        })
+    }
+
     /// Owner of the copy in `skill_dir_name` below `folder`, and whether it is the bundled version.
     fn classify(&self, folder: ReadFolder, skill_dir_name: &str, digest: &str) -> (Owner, bool) {
         let Some(skill) = SkillName::new(skill_dir_name) else {
