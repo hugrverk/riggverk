@@ -1074,7 +1074,7 @@ export interface PackEntry {
   routing?: string[];
   /** Why its `routing.md` is not used, as a whole (a fixed phrase); null when it is used or there is none. */
   routing_problem?: string | null;
-  /** Valid lines of its `routing.md` left out of the rules block because they name a disabled skill. */
+  /** Valid lines of its `routing.md` left out of the rules block because they name a disabled skill or one a bundled skill shadows. */
   routing_left_out?: number;
 }
 

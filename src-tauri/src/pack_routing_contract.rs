@@ -627,13 +627,19 @@ mod tests {
     }
 
     #[test]
-    fn a_shadowed_skill_cannot_be_routed_to() {
+    fn a_line_for_a_shadowed_skill_is_left_out_and_the_rest_stays() {
         let env = Env::new("shadowed");
-        // `diagnose` is a bundled skill: the pack's copy is shadowed, so not the pack's to route.
+        // `diagnose` is a bundled skill: the pack's copy is shadowed, so its line is left out,
+        // and the file stays valid for the pack's other lines.
         env.pack("mine", &["my-canvas", "diagnose"]);
-        env.routing("mine", "- Bugs: `diagnose`.\n");
-        assert!(env.routing_of("mine").problem().is_some());
-        assert_eq!(env.sources().pack_routing(), "");
+        env.routing("mine", "- Bugs: `diagnose`.\n- Canvas: `my-canvas`.\n");
+        assert!(env.routing_of("mine").problem().is_none());
+        let library = list_pack_skills().expect("packs");
+        let pack = library.packs.iter().find(|p| p.name == "mine").expect("pack");
+        assert_eq!(pack.routing, vec!["- Canvas: `my-canvas`.".to_string()]);
+        assert_eq!(pack.routing_left_out, 1);
+        assert!(!env.sources().pack_routing().contains("diagnose"));
+        assert!(env.sources().pack_routing().contains("my-canvas"));
     }
 
     // ── Held and forgotten packs ──

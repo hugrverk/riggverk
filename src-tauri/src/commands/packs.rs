@@ -64,7 +64,7 @@ pub struct PackSummary {
     /// none.
     pub(crate) routing_problem: Option<String>,
     /// Valid lines of its `routing.md` left out of the rules block because they name a disabled
-    /// skill.
+    /// skill or one of its skills a bundled skill shadows.
     pub(crate) routing_left_out: usize,
 }
 

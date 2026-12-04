@@ -741,6 +741,41 @@ mod tests {
     }
 
     #[test]
+    fn going_back_to_the_bundled_skill_leaves_its_routing_line_out_and_keeps_the_others() {
+        let env = Env::new("bundled-routing-back");
+        let original = env.own_tdd();
+        env.import(&original);
+        let dir = env.home.join("Downloads/foo");
+        fs::create_dir_all(&dir).expect("dir");
+        fs::write(dir.join("SKILL.md"), FOO).expect("SKILL.md");
+        env.import(&dir);
+        crate::commands::set_imported_skill_routing("foo".into(), Some("testing imports".into()))
+            .expect("foo routing");
+        crate::commands::prefer_pack_skill("tdd".into(), Some("imported".into()))
+            .expect("use mine");
+        crate::commands::set_imported_skill_routing("tdd".into(), Some("writing tests first".into()))
+            .expect("tdd routing");
+        crate::commands::prefer_pack_skill("tdd".into(), None).expect("use bundled");
+
+        let library = serde_json::to_value(crate::commands::list_pack_skills().expect("packs"))
+            .expect("JSON");
+        let imported = library["packs"]
+            .as_array()
+            .expect("packs")
+            .iter()
+            .find(|pack| pack["name"] == "imported")
+            .expect("imported pack")
+            .clone();
+        assert!(imported["routing_problem"].is_null(), "{imported}");
+        assert_eq!(
+            imported["routing"],
+            serde_json::json!(["- testing imports: `foo`."]),
+            "{imported}"
+        );
+        assert_eq!(imported["routing_left_out"], 1, "{imported}");
+    }
+
+    #[test]
     fn a_kept_bundled_name_is_updated_in_place_without_a_rename() {
         let env = Env::new("bundled-update");
         let original = env.own_tdd();

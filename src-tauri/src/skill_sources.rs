@@ -652,19 +652,28 @@ fn render_routing(
 }
 
 /// The routing lines of `pack` that go into the rules block, and how many are left out because
-/// they name a disabled skill. While `disabled-skills.json` cannot be read nothing is left out:
-/// the rules sources are unavailable then.
+/// they name a disabled skill or a skill of the pack a bundled one shadows. While
+/// `disabled-skills.json` cannot be read no line is left out for a disabled skill: the rules
+/// sources are unavailable then.
 pub fn routed_lines(
     pack: &PackReport,
     disabled: &Result<BTreeSet<String>, String>,
 ) -> (Vec<String>, usize) {
     let lines = pack.routing.lines();
-    let Ok(disabled) = disabled else {
-        return (lines.to_vec(), 0);
-    };
+    // A skill of the pack that a bundled one shadows is not installed: its lines are left out.
+    let shadowed: BTreeSet<String> = pack
+        .skills
+        .iter()
+        .filter(|skill| skill.state == PackSkillState::Shadowed)
+        .map(|skill| skill.name.clone())
+        .collect();
+    let disabled = disabled.as_ref().ok();
     let kept: Vec<String> = lines
         .iter()
-        .filter(|line| !crate::pack_routing::names_any(line, disabled))
+        .filter(|line| {
+            !crate::pack_routing::names_any(line, &shadowed)
+                && !disabled.is_some_and(|disabled| crate::pack_routing::names_any(line, disabled))
+        })
         .cloned()
         .collect();
     let left_out = lines.len() - kept.len();
@@ -826,11 +835,18 @@ fn scan_packs(
                     ));
                 }
                 skills.sort_by(|a, b| a.name.cmp(&b.name));
-                // Only the pack's own active skills may be routed to: a held skill is not in the
-                // catalog, so it is not active either.
+                // Only the pack's own skills may be routed to: active ones, and shadowed ones,
+                // whose lines are left out (see [`routed_lines`]), so going back to the bundled
+                // skill after "Use mine" does not make the whole file invalid. A held skill is
+                // not in the catalog, so it is neither.
                 let own: BTreeSet<&str> = skills
                     .iter()
-                    .filter(|skill| skill.state == PackSkillState::Active)
+                    .filter(|skill| {
+                        matches!(
+                            skill.state,
+                            PackSkillState::Active | PackSkillState::Shadowed
+                        )
+                    })
                     .map(|skill| skill.name.as_str())
                     .collect();
                 let routing = crate::pack_routing::read(&dir.join(&pack), &own);
