@@ -398,7 +398,7 @@ pub fn read_doc(id: String) -> Result<DocumentContent, String> {
             let bundle = bundled_library_root()?;
             let doc = read_curated_doc(&bundle, &id)?;
             if doc.id == CURSOR_USER_RULES_DOC {
-                with_pack_routing(doc, &bundle)
+                with_pack_routing(doc, &bundle, true)
             } else {
                 Ok(doc)
             }
@@ -416,10 +416,13 @@ const CURSOR_USER_RULES_DOC: &str = "templates/cursor/user-rules.md";
 /// is. A `disabled-skills.json`, `comment-policy.json`, `answer-style.json` or `decision-style.json`
 /// that cannot be read is an error with its fixed phrase, as for the rules Install writes: the text
 /// would route to skills the user turned off or leave out a choice they made, and the Cursor User
-/// Rules are copied by hand from it.
+/// Rules are copied by hand from it. With `own_rules` (the Cursor User Rules, which no source agent
+/// is) the user's own rules from the chosen agent go last, as in every rules file Install writes
+/// but the source's; a source that cannot be read is an error with its phrase.
 fn with_pack_routing(
     mut doc: DocumentContent,
     bundle_root: &Path,
+    own_rules: bool,
 ) -> Result<DocumentContent, String> {
     if let Ok(data_folder) = workspace_root() {
         let sources =
@@ -429,7 +432,7 @@ fn with_pack_routing(
         let comments = sources.comment_policy().map_err(str::to_string)?;
         let answers = sources.answer_style().map_err(str::to_string)?;
         let decisions = sources.decision_style().map_err(str::to_string)?;
-        doc.content = crate::pack_routing::compose(
+        let composed = crate::pack_routing::compose(
             &doc.content,
             disabled,
             sources.pack_routing(),
@@ -437,6 +440,12 @@ fn with_pack_routing(
             answers,
             decisions,
         );
+        doc.content = if own_rules {
+            let own = sources.own_rules().map_err(str::to_string)?;
+            crate::own_rules::compose_for(None, composed, own)?
+        } else {
+            composed
+        };
     }
     Ok(doc)
 }
@@ -1951,7 +1960,7 @@ mod tests {
 #[tauri::command]
 pub fn read_agent_template() -> Result<DocumentContent, String> {
     let bundle = bundled_library_root()?;
-    read_agent_template_at_root(&bundle).and_then(|doc| with_pack_routing(doc, &bundle))
+    read_agent_template_at_root(&bundle).and_then(|doc| with_pack_routing(doc, &bundle, false))
 }
 
 /// The bundled rules base, read from `bundle_root`.

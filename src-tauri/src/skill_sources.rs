@@ -117,6 +117,12 @@ pub trait SourceRoot {
     fn decision_style(&self) -> Result<DecisionStyle, &str> {
         Ok(DecisionStyle::HarnessDefault)
     }
+    /// The user's own rules from one agent's rules file (see [`crate::own_rules`]): the section
+    /// every other rules file gets. An error is the fixed phrase of an `own-rules.json` that cannot
+    /// be used; whatever renders rules then fails closed. None without a data folder.
+    fn own_rules(&self) -> Result<Option<&crate::own_rules::OwnRules>, &str> {
+        Ok(None)
+    }
 }
 
 static NO_DISABLED: BTreeSet<String> = BTreeSet::new();
@@ -282,6 +288,9 @@ pub struct SkillSources {
     answer_style: Result<AnswerStyle, String>,
     /// `decision-style.json` (see [`crate::decision_style`]).
     decision_style: Result<DecisionStyle, String>,
+    /// `own-rules.json` and the user's own text in the chosen source file, read once (see
+    /// [`crate::own_rules`]).
+    own_rules: Result<Option<crate::own_rules::OwnRules>, String>,
 }
 
 impl SourceRoot for SkillSources {
@@ -323,6 +332,12 @@ impl SourceRoot for SkillSources {
         self.decision_style
             .as_ref()
             .copied()
+            .map_err(String::as_str)
+    }
+    fn own_rules(&self) -> Result<Option<&crate::own_rules::OwnRules>, &str> {
+        self.own_rules
+            .as_ref()
+            .map(Option::as_ref)
             .map_err(String::as_str)
     }
 }
@@ -376,6 +391,7 @@ impl SkillSources {
             comment_policy: Ok(CommentPolicy::HarnessDefault),
             answer_style: Ok(AnswerStyle::HarnessDefault),
             decision_style: Ok(DecisionStyle::HarnessDefault),
+            own_rules: Ok(None),
         }
     }
 
@@ -504,6 +520,8 @@ impl SkillSources {
         let comment_policy = crate::comment_policy::load(workspace_root);
         let answer_style = crate::answer_style::load(workspace_root);
         let decision_style = crate::decision_style::load(workspace_root);
+        let home = crate::agent_targets::home_dir().ok();
+        let own_rules = crate::own_rules::load(workspace_root, home.as_deref());
         Self {
             bundled,
             workspace_root: workspace_root.to_path_buf(),
@@ -521,6 +539,7 @@ impl SkillSources {
             comment_policy,
             answer_style,
             decision_style,
+            own_rules,
         }
     }
 

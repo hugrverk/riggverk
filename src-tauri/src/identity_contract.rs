@@ -156,6 +156,7 @@ mod tests {
             crate::decision_style::DECISION_STYLE_FILE,
             "decision-style.json"
         );
+        assert_eq!(crate::own_rules::OWN_RULES_FILE, "own-rules.json");
         assert_eq!(
             crate::config_preferences::CONFIG_PREFERENCES_FILE,
             "config-preferences.json"

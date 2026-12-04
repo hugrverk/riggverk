@@ -510,14 +510,19 @@ pub fn rules_source_text<R: SourceRoot + ?Sized>(
     let comments = sources.comment_policy().map_err(str::to_string)?;
     let answers = sources.answer_style().map_err(str::to_string)?;
     let decisions = sources.decision_style().map_err(str::to_string)?;
-    Ok(compose(
-        &text,
-        disabled,
-        sources.pack_routing(),
-        comments,
-        answers,
-        decisions,
-    ))
+    let own = sources.own_rules().map_err(str::to_string)?;
+    crate::own_rules::compose_for(
+        Some(artifact),
+        compose(
+            &text,
+            disabled,
+            sources.pack_routing(),
+            comments,
+            answers,
+            decisions,
+        ),
+        own,
+    )
 }
 
 /// Whether the installed rules file at `installed` carries the source of `artifact` (the bundled
