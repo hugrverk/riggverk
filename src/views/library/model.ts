@@ -71,6 +71,7 @@ export type RowAction =
   | { type: "unprefer"; name: string }
   | { type: "routing"; name: string }
   | { type: "remove-import"; name: string }
+  | { type: "reimport"; source: string }
   | { type: "undo-import" }
   /** Disables (asks first) or enables a skill for every harness. */
   | { type: "disable"; name: string }
@@ -153,7 +154,7 @@ export interface LibraryModelInput {
   canPreferPackSkill?: boolean;
   /** A rules conflict offers "Open <harness> page ›". */
   canOpenHarness: boolean;
-  /** The Packs group offers "Import skill…", and imported skills "Remove import" and "Undo import". */
+  /** The Packs group offers "Import skill…", and imported skills "Re-import…", "Remove import" and "Undo import". */
   canImportSkill: boolean;
   /** The comment policy; null while it could not be read (the group is then left out). */
   commentPolicy?: CommentPolicyChoice | null;
@@ -421,6 +422,8 @@ function skillRow(skill: SkillSummary, input: SkillRowInput, indent = false): Li
     // Read-only: changed as a personal copy, taken out with a backup, or the last import taken back.
     if (input.canCopySkill) verbs.push({ label: "Edit as my copy", action: { type: "copy", skill: skill.id } });
     verbs.push({ label: "Routing…", action: { type: "routing", name: skill.name } });
+    // The preview of the recorded source again: unchanged, or the diff against the import in place.
+    if (skill.provenance?.source) verbs.push({ label: "Re-import…", action: { type: "reimport", source: skill.provenance.source } });
     verbs.push({ label: "Remove import", action: { type: "remove-import", name: skill.name } });
     const undo = input.packLibrary?.undo_import;
     if (undo && undo.action !== "remove" && undo.name === skill.name) verbs.push({ label: "Undo import", action: { type: "undo-import" } });

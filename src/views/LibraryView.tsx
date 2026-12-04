@@ -555,6 +555,9 @@ export function LibraryView(props: LibraryViewProps) {
       case "routing":
         openRouting(action.name);
         break;
+      case "reimport":
+        openImport({ paths: [action.source], seq: ++dropSeq.current });
+        break;
       case "remove-import": {
         const name = action.name;
         runImportVerb(props.onRemoveImport && (() => props.onRemoveImport!(name)));
