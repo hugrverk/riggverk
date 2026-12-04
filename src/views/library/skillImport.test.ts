@@ -10,6 +10,7 @@ import {
   importNameProblem,
   orderedFlags,
   provenanceText,
+  importInUse,
   isBundledName,
   renamedSkillMd,
 } from "./skillImport";
@@ -50,6 +51,12 @@ describe("importNameProblem", () => {
   it("tells a bundled skill's name, which an import stays behind until Use mine", () => {
     expect(isBundledName("tdd", SKILLS)).toBe(true);
     expect(isBundledName("pdf-tools", SKILLS)).toBe(false);
+  });
+
+  it("tells an import that is in use in place of the bundled skill", () => {
+    expect(importInUse("tdd", SKILLS)).toBe(false);
+    expect(importInUse("tdd", [...SKILLS, skill("pack:imported/tdd", "tdd", "pack:imported", "active")])).toBe(true);
+    expect(importInUse("tdd", [...SKILLS, skill("pack:imported/tdd", "tdd", "pack:imported", "shadowed")])).toBe(false);
   });
 });
 
@@ -105,6 +112,17 @@ describe("the Library model of imports", () => {
     expect(row?.verbs.map(v => v.label)).toEqual(["Read", "Edit as my copy", "Routing…", "Re-import…", "Remove import", "Undo import"]);
     expect(row?.verbs[1]?.action).toEqual({ type: "copy", skill: "pack:imported/pdf-tools" });
     expect(row?.verbs[3]?.action).toEqual({ type: "reimport", source: "~/Downloads/pdf-tools" });
+  });
+
+  it("lets an import that stays behind a bundled skill be taken out, with no routing or copy", () => {
+    const shadowedLibrary: PackLibrary = {
+      ...library,
+      skills: [{ id: "pack:imported/tdd", name: "tdd", description: "Mine.", pack: "imported", state: "shadowed", reason: "the bundle wins", path: "skills/tdd/SKILL.md", bundled_name: true, privileged: [], provenance: { source: "~/.claude/skills/tdd", kind: "folder", imported_at: 1761984000, digest: "" } }],
+      undo_import: null,
+    };
+    const [group] = topicGroups("packs", input({ packLibrary: shadowedLibrary, skills: packSkillSummaries(shadowedLibrary) }));
+    const row = group?.rows.find(r => r.name === "tdd");
+    expect(row?.verbs.map(v => v.label)).toEqual(["Read", "Re-import…", "Remove import"]);
   });
 
   it("puts Undo remove on the imported pack's row once the last event is a removal", () => {

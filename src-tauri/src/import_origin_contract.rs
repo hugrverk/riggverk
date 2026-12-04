@@ -686,7 +686,10 @@ mod tests {
         let foo = env.original();
         env.update();
         let claude = env.root(SkillRoot::Claude);
-        assert!(claude.join("tdd/SKILL.md").is_file(), "the bundle is installed");
+        assert!(
+            claude.join("tdd/SKILL.md").is_file(),
+            "the bundle is installed"
+        );
 
         // A folder: only the user's own skill is a candidate, and one line counts the rest.
         let preview = preview_json(&[&claude]);
@@ -705,7 +708,9 @@ mod tests {
         assert_eq!(preview["candidates"], serde_json::json!([]), "{preview}");
         assert!(preview["token"].is_null());
         assert!(
-            preview["problems"].to_string().contains("Riggverk installed"),
+            preview["problems"]
+                .to_string()
+                .contains("Riggverk installed"),
             "{preview}"
         );
 
@@ -753,8 +758,11 @@ mod tests {
             .expect("foo routing");
         crate::commands::prefer_pack_skill("tdd".into(), Some("imported".into()))
             .expect("use mine");
-        crate::commands::set_imported_skill_routing("tdd".into(), Some("writing tests first".into()))
-            .expect("tdd routing");
+        crate::commands::set_imported_skill_routing(
+            "tdd".into(),
+            Some("writing tests first".into()),
+        )
+        .expect("tdd routing");
         crate::commands::prefer_pack_skill("tdd".into(), None).expect("use bundled");
 
         let library = serde_json::to_value(crate::commands::list_pack_skills().expect("packs"))
@@ -773,6 +781,31 @@ mod tests {
             "{imported}"
         );
         assert_eq!(imported["routing_left_out"], 1, "{imported}");
+    }
+
+    #[test]
+    fn removing_an_import_under_a_bundled_name_gives_the_folder_back_to_the_bundled_skill() {
+        let env = Env::new("bundled-removed");
+        let original = env.own_tdd();
+        let before = files_below(&original);
+        env.import(&original);
+        env.update();
+        remove_imported_skill("tdd".into()).expect("remove import");
+        // The user's tdd is still there: the bundled tdd meets it as a conflict, never a write.
+        let planned = env.planned_in(&original);
+        assert!(
+            planned.iter().any(|op| op.starts_with("Conflict")),
+            "{planned:?}"
+        );
+        env.update();
+        assert_eq!(files_below(&original), before);
+        // Once the user's folder is gone, Claude gets the bundled tdd again.
+        fs::remove_dir_all(&original).expect("gone");
+        env.update();
+        let installed = fs::read_to_string(original.join("SKILL.md")).expect("bundled tdd");
+        assert_ne!(installed, OWN_TDD);
+        assert_eq!(installed, env.agents_tdd());
+        assert!(!env.pending());
     }
 
     #[test]

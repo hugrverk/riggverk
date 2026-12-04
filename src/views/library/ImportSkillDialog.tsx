@@ -13,6 +13,7 @@ import {
   IMPORT_DESTINATION,
   importNameProblem,
   importStatus,
+  importInUse,
   isBundledName,
   orderedFlags,
   renamedSkillMd,
@@ -121,7 +122,7 @@ export function ImportSkillDialog({ dropped, dragging, skills, packsFolder, rout
   };
   const picked = candidates.filter(candidate => selected.has(candidate.key) && canImport(candidate));
   // Under a bundled skill's name the import stays behind it until "Use mine…", so it takes no "Use when" line yet.
-  const shadowed = (candidate: ImportCandidate) => isBundledName(nameOf(candidate), skills);
+  const shadowed = (candidate: ImportCandidate) => isBundledName(nameOf(candidate), skills) && !importInUse(nameOf(candidate), skills);
   // Until the field is touched, a skill keeps the line it has, or starts from the suggestion in its description.
   const routingOf = (candidate: ImportCandidate): RoutingValue => {
     const own = ownWhen(routingLines, nameOf(candidate));

@@ -473,6 +473,23 @@ impl SkillSources {
         // through the disabled list, which every reader that installs skills or composes rules
         // already checks.
         let import_origins = crate::commands::import_origins(workspace_root);
+        // An origin of a name the bundle ships protects its folder only while that import is in
+        // place: once it is removed, the bundled skill meets the folder again, a conflict while
+        // the user's copy is there and installed once it is gone.
+        let import_origins = import_origins.map(|origins| {
+            let in_place: HashSet<&str> = packs
+                .iter()
+                .filter(|pack| pack.name == IMPORTED_PACK)
+                .flat_map(|pack| pack.skills.iter().map(|skill| skill.name.as_str()))
+                .collect();
+            origins
+                .into_iter()
+                .map(|(folder, name, released)| {
+                    let removed = bundle_names.contains(&name) && !in_place.contains(name.as_str());
+                    (folder, name, released || removed)
+                })
+                .collect()
+        });
         let disabled = match (&preferred, &import_origins) {
             (Err(problem), _) | (_, Err(problem)) => Err(problem.clone()),
             _ => crate::disabled_skills::load(workspace_root),
