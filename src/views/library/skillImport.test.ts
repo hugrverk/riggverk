@@ -109,8 +109,9 @@ describe("the Library model of imports", () => {
     expect(group?.action).toEqual({ label: "Import skill…", id: "import-skill" });
     const row = group?.rows.find(r => r.name === "pdf-tools");
     expect(row?.desc).toBe("from ~/Downloads/pdf-tools · PDFs.");
-    expect(row?.verbs.map(v => v.label)).toEqual(["Read", "Edit as my copy", "Routing…", "Remove import", "Undo import"]);
+    expect(row?.verbs.map(v => v.label)).toEqual(["Read", "Edit as my copy", "Routing…", "Re-import…", "Remove import", "Undo import"]);
     expect(row?.verbs[1]?.action).toEqual({ type: "copy", skill: "pack:imported/pdf-tools" });
+    expect(row?.verbs[3]?.action).toEqual({ type: "reimport", source: "~/Downloads/pdf-tools" });
   });
 
   it("lets an import that stays behind a bundled skill be taken out, with no routing or copy", () => {
@@ -121,7 +122,7 @@ describe("the Library model of imports", () => {
     };
     const [group] = topicGroups("packs", input({ packLibrary: shadowedLibrary, skills: packSkillSummaries(shadowedLibrary) }));
     const row = group?.rows.find(r => r.name === "tdd");
-    expect(row?.verbs.map(v => v.label)).toEqual(["Read", "Remove import"]);
+    expect(row?.verbs.map(v => v.label)).toEqual(["Read", "Re-import…", "Remove import"]);
   });
 
   it("puts Undo remove on the imported pack's row once the last event is a removal", () => {
