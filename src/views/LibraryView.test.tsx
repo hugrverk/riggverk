@@ -1314,7 +1314,7 @@ describe("Library disabled skills", () => {
     fixture.packs.packs[0] = { ...fixture.packs.packs[0]!, routing: ["- Checklists: `my-checklist`."], routing_left_out: 1 };
     await renderLibrary();
     await goToTopic("Packs");
-    expect(within(rowOf("routing.md")).getByText("- Checklists: `my-checklist`. · 1 routing line left out: they name a disabled skill")).toBeTruthy();
+    expect(within(rowOf("routing.md")).getByText("- Checklists: `my-checklist`. · 1 routing line left out: they name a disabled skill or one the bundle shadows")).toBeTruthy();
   });
 });
 

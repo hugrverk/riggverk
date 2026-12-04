@@ -13,9 +13,10 @@ import {
   IMPORT_DESTINATION,
   importNameProblem,
   importStatus,
+  importInUse,
+  isBundledName,
   orderedFlags,
   renamedSkillMd,
-  suggestedImportName,
 } from "./skillImport";
 import { unifiedLineDiff } from "../../lib/lineDiff";
 
@@ -85,7 +86,7 @@ export function ImportSkillDialog({ dropped, dragging, skills, packsFolder, rout
       const importable = shown.candidates.filter(canImport);
       setSelected(new Set(importable.map(candidate => candidate.key)));
       setRouting({});
-      setRenames(Object.fromEntries(importable.filter(c => c.collision === "bundled").map(c => [c.key, suggestedImportName(c.name)])));
+      setRenames({});
     } catch (e) {
       if (request === requestRef.current) setError(errorText(e));
     } finally {
@@ -120,6 +121,8 @@ export function ImportSkillDialog({ dropped, dragging, skills, packsFolder, rout
     return renamedSkillMd(candidate.skill_md, nameOf(candidate)) === null ? "This SKILL.md has no plain name: line to rewrite, so it cannot be imported under another name." : "";
   };
   const picked = candidates.filter(candidate => selected.has(candidate.key) && canImport(candidate));
+  // Under a bundled skill's name the import stays behind it until "Use mine…", so it takes no "Use when" line yet.
+  const shadowed = (candidate: ImportCandidate) => isBundledName(nameOf(candidate), skills) && !importInUse(nameOf(candidate), skills);
   // Until the field is touched, a skill keeps the line it has, or starts from the suggestion in its description.
   const routingOf = (candidate: ImportCandidate): RoutingValue => {
     const own = ownWhen(routingLines, nameOf(candidate));
@@ -128,7 +131,7 @@ export function ImportSkillDialog({ dropped, dragging, skills, packsFolder, rout
   };
   const routingProblem = (candidate: ImportCandidate) => {
     const value = routingOf(candidate);
-    return value.checked ? whenProblem(value.when, nameOf(candidate)) : "";
+    return value.checked && !shadowed(candidate) ? whenProblem(value.when, nameOf(candidate)) : "";
   };
   const blocked = picked.some(candidate => problemOf(candidate) !== "" || routingProblem(candidate) !== "");
   const ready = preview?.token != null && picked.length > 0 && !blocked && busy === null;
@@ -144,6 +147,7 @@ export function ImportSkillDialog({ dropped, dragging, skills, packsFolder, rout
       // A key left out keeps routing as it is; null takes out the line the skill had.
       const edits: ImportRouting = {};
       for (const candidate of picked) {
+        if (shadowed(candidate)) continue;
         const value = routingOf(candidate);
         if (value.checked) edits[candidate.key] = value.when.trim();
         else if (ownWhen(routingLines, nameOf(candidate)) !== null) edits[candidate.key] = null;
@@ -232,6 +236,7 @@ export function ImportSkillDialog({ dropped, dragging, skills, packsFolder, rout
                   checked={selected.has(candidate.key)}
                   name={nameOf(candidate)}
                   nameProblem={problemOf(candidate)}
+                  shadowed={shadowed(candidate)}
                   disabled={busy !== null || preview?.token == null}
                   onToggle={on => toggle(candidate.key, on)}
                   routing={routingOf(candidate)}
@@ -266,6 +271,8 @@ interface CandidateViewProps {
   checked: boolean;
   name: string;
   nameProblem: string;
+  /** Imported under a bundled skill's name: it stays behind the bundled skill until "Use mine…". */
+  shadowed: boolean;
   disabled: boolean;
   onToggle: (on: boolean) => void;
   onRename: (name: string) => void;
@@ -274,7 +281,7 @@ interface CandidateViewProps {
   onRouting: (value: RoutingValue) => void;
 }
 
-function CandidateView({ candidate, open, checked, name, nameProblem, disabled, onToggle, onRename, routing, onRouting }: CandidateViewProps) {
+function CandidateView({ candidate, open, checked, name, nameProblem, shadowed, disabled, onToggle, onRename, routing, onRouting }: CandidateViewProps) {
   const id = useId();
   const importable = canImport(candidate);
   const flags = orderedFlags(candidate.flags);
@@ -329,14 +336,20 @@ function CandidateView({ candidate, open, checked, name, nameProblem, disabled, 
             onChange={event => onRename(event.target.value)}
           />
           <p id={`${id}-rename-note`} className={nameProblem ? "lib-newdoc-error" : "lib-dim"}>
-            {nameProblem || `The bundled ${candidate.name} keeps its name; the name in this SKILL.md is changed to the one above.`}
+            {nameProblem ||
+              (name === candidate.name
+                ? `Keeps the name ${name}: the bundled ${name} stays in use until you pick Use mine… on its row. Give another name to import it beside the bundled one.`
+                : `The bundled ${candidate.name} keeps its name; the name in this SKILL.md is changed to the one above.`)}
           </p>
           {renamed !== null && (
             <DiffView diff={unifiedLineDiff(candidate.skill_md, renamed)} labelled={false} label={`SKILL.md of ${candidate.name} as it will be written`} />
           )}
         </div>
       )}
-      {checked && importable && (
+      {checked && importable && shadowed && (
+        <p className="lib-dim">A Use when line can be added after you pick Use mine… on its row.</p>
+      )}
+      {checked && importable && !shadowed && (
         <RoutingField name={name} suggestion={suggestWhen(candidate.description, name)} value={routing} onChange={onRouting} disabled={disabled} />
       )}
       {candidate.files.length > 0 && (

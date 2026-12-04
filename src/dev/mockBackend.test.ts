@@ -396,7 +396,8 @@ describe("mock backend: the Library edits only personal docs", () => {
       ["git-context", "new", null],
       ["Notes_Helper", "refused", null],
     ]);
-    await expect(invoke("commit_skill_import", { token: preview.token, selection: ["1"], renames: {} })).rejects.toThrow("bundled skill is named tdd");
+    // A bundled name is kept, but stays behind the bundled skill, so it takes no routing line yet.
+    await expect(invoke("commit_skill_import", { token: preview.token, selection: ["1"], renames: {}, routing: { "1": "Writing tests" } })).rejects.toThrow("until you pick Use mine");
     const again = await invoke<SkillImportPreview>("preview_skill_import", { paths: ["~/Downloads/skills-repo"] });
     const result = await invoke<SkillImportResult>("commit_skill_import", { token: again.token, selection: ["0", "1"], renames: { "1": "tdd-imported" }, routing: { "0": "Writing changes" } });
     expect(result).toEqual({ imported: ["changelog-writer", "tdd-imported"], updated: [] });

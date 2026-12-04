@@ -585,4 +585,241 @@ mod tests {
         assert!(result.success, "{}", result.message);
         assert_eq!(files_below(&original), before);
     }
+
+    // ── A name the bundle ships, kept on import ──
+
+    const OWN_TDD: &str =
+        "---\nname: tdd\ndescription: My own tdd. Use when testing a bundled name.\n---\n# Mine\n";
+
+    impl Env {
+        /// The user's own `tdd` in Claude's skills folder; the bundle ships a `tdd` too.
+        fn own_tdd(&self) -> PathBuf {
+            let dir = self.root(SkillRoot::Claude).join("tdd");
+            fs::create_dir_all(&dir).expect("own tdd");
+            fs::write(dir.join("SKILL.md"), OWN_TDD).expect("SKILL.md");
+            dir
+        }
+
+        fn agents_tdd(&self) -> String {
+            fs::read_to_string(self.root(SkillRoot::Agents).join("tdd/SKILL.md"))
+                .unwrap_or_default()
+        }
+
+        fn uninstall(&self) {
+            let view = preview_uninstall().expect("uninstall preview");
+            let result =
+                apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+            assert!(result.success, "{}", result.message);
+        }
+    }
+
+    fn preview_json(paths: &[&Path]) -> serde_json::Value {
+        serde_json::to_value(
+            preview_skill_import(
+                paths
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect(),
+            )
+            .expect("preview"),
+        )
+        .expect("JSON")
+    }
+
+    #[test]
+    fn a_bundled_name_kept_on_import_leaves_claudes_folder_and_waits_for_use_mine() {
+        let env = Env::new("bundled-kept");
+        let original = env.own_tdd();
+        let before = files_below(&original);
+        env.import(&original);
+        let record = fs::read_to_string(env.ws.join("packs/imported/.riggverk-imports.json"))
+            .expect("record");
+        assert!(!record.contains("renamed_from\":\"tdd"), "{record}");
+
+        // Shadowed: Claude keeps the user's tdd, the other agents get the bundled one.
+        assert_eq!(env.planned_in(&original), Vec::<String>::new());
+        env.update();
+        assert_eq!(files_below(&original), before);
+        assert!(!env.agents_tdd().is_empty());
+        assert_ne!(env.agents_tdd(), OWN_TDD);
+        assert!(!env.pending());
+
+        // "Use mine…": the other agents get the user's tdd; Claude's folder is still left alone.
+        crate::commands::prefer_pack_skill("tdd".into(), Some("imported".into()))
+            .expect("use mine");
+        assert_eq!(env.planned_in(&original), Vec::<String>::new());
+        env.update();
+        assert_eq!(env.agents_tdd(), OWN_TDD);
+        assert_eq!(files_below(&original), before);
+
+        // "Use bundled" again, then an uninstall: the original stays.
+        crate::commands::prefer_pack_skill("tdd".into(), None).expect("use bundled");
+        env.update();
+        assert_ne!(env.agents_tdd(), OWN_TDD);
+        env.uninstall();
+        assert_eq!(files_below(&original), before);
+    }
+
+    #[test]
+    fn use_mine_with_an_unusable_import_record_still_leaves_the_original() {
+        let env = Env::new("bundled-unusable");
+        let original = env.own_tdd();
+        let before = files_below(&original);
+        env.import(&original);
+        crate::commands::prefer_pack_skill("tdd".into(), Some("imported".into()))
+            .expect("use mine");
+        env.update();
+        assert_eq!(env.agents_tdd(), OWN_TDD);
+        fs::write(
+            env.ws.join("packs/imported/.riggverk-imports.json"),
+            "not json",
+        )
+        .expect("garbage");
+        // The original equals the source the app would install, but nothing proves it the app's.
+        env.uninstall();
+        assert_eq!(files_below(&original), before);
+    }
+
+    #[test]
+    fn the_apps_own_copies_are_left_out_of_an_import_preview() {
+        let env = Env::new("own-copies");
+        let foo = env.original();
+        env.update();
+        let claude = env.root(SkillRoot::Claude);
+        assert!(
+            claude.join("tdd/SKILL.md").is_file(),
+            "the bundle is installed"
+        );
+
+        // A folder: only the user's own skill is a candidate, and one line counts the rest.
+        let preview = preview_json(&[&claude]);
+        let names: Vec<&str> = preview["candidates"]
+            .as_array()
+            .expect("candidates")
+            .iter()
+            .filter_map(|candidate| candidate["name"].as_str())
+            .collect();
+        assert_eq!(names, vec!["foo"], "{preview}");
+        let problems = preview["problems"].to_string();
+        assert!(problems.contains("Riggverk installed"), "{problems}");
+
+        // A single path to a copy the app installed is not importable.
+        let preview = preview_json(&[&claude.join("tdd")]);
+        assert_eq!(preview["candidates"], serde_json::json!([]), "{preview}");
+        assert!(preview["token"].is_null());
+        assert!(
+            preview["problems"]
+                .to_string()
+                .contains("Riggverk installed"),
+            "{preview}"
+        );
+
+        // An edited copy is the user's.
+        fs::write(claude.join("tdd/SKILL.md"), OWN_TDD).expect("edit");
+        let preview = preview_json(&[&claude.join("tdd")]);
+        assert_eq!(preview["candidates"][0]["problems"], serde_json::json!([]));
+
+        // An origin with the bytes the app installs elsewhere is still the user's.
+        env.import(&foo);
+        env.update();
+        let preview = preview_json(&[&foo]);
+        assert_eq!(preview["candidates"][0]["status"], "unchanged", "{preview}");
+        // The app's copy of that import in another agent's folder is not a source.
+        let preview = preview_json(&[&env.root(SkillRoot::Agents).join("foo")]);
+        assert_eq!(preview["candidates"], serde_json::json!([]), "{preview}");
+    }
+
+    #[test]
+    fn a_use_when_line_for_a_name_that_lands_shadowed_is_refused_before_anything_is_written() {
+        let env = Env::new("bundled-routing");
+        let original = env.own_tdd();
+        let preview = preview_json(&[&original]);
+        let refused = commit_skill_import(
+            preview["token"].as_str().expect("token").to_string(),
+            vec!["0".to_string()],
+            BTreeMap::new(),
+            BTreeMap::from([("0".to_string(), Some("writing tests first".to_string()))]),
+        )
+        .expect_err("refused");
+        assert!(refused.contains("Use mine"), "{refused}");
+        assert!(!env.ws.join("packs/imported/skills/tdd").exists());
+    }
+
+    #[test]
+    fn going_back_to_the_bundled_skill_leaves_its_routing_line_out_and_keeps_the_others() {
+        let env = Env::new("bundled-routing-back");
+        let original = env.own_tdd();
+        env.import(&original);
+        let dir = env.home.join("Downloads/foo");
+        fs::create_dir_all(&dir).expect("dir");
+        fs::write(dir.join("SKILL.md"), FOO).expect("SKILL.md");
+        env.import(&dir);
+        crate::commands::set_imported_skill_routing("foo".into(), Some("testing imports".into()))
+            .expect("foo routing");
+        crate::commands::prefer_pack_skill("tdd".into(), Some("imported".into()))
+            .expect("use mine");
+        crate::commands::set_imported_skill_routing(
+            "tdd".into(),
+            Some("writing tests first".into()),
+        )
+        .expect("tdd routing");
+        crate::commands::prefer_pack_skill("tdd".into(), None).expect("use bundled");
+
+        let library = serde_json::to_value(crate::commands::list_pack_skills().expect("packs"))
+            .expect("JSON");
+        let imported = library["packs"]
+            .as_array()
+            .expect("packs")
+            .iter()
+            .find(|pack| pack["name"] == "imported")
+            .expect("imported pack")
+            .clone();
+        assert!(imported["routing_problem"].is_null(), "{imported}");
+        assert_eq!(
+            imported["routing"],
+            serde_json::json!(["- testing imports: `foo`."]),
+            "{imported}"
+        );
+        assert_eq!(imported["routing_left_out"], 1, "{imported}");
+    }
+
+    #[test]
+    fn removing_an_import_under_a_bundled_name_gives_the_folder_back_to_the_bundled_skill() {
+        let env = Env::new("bundled-removed");
+        let original = env.own_tdd();
+        let before = files_below(&original);
+        env.import(&original);
+        env.update();
+        remove_imported_skill("tdd".into()).expect("remove import");
+        // The user's tdd is still there: the bundled tdd meets it as a conflict, never a write.
+        let planned = env.planned_in(&original);
+        assert!(
+            planned.iter().any(|op| op.starts_with("Conflict")),
+            "{planned:?}"
+        );
+        env.update();
+        assert_eq!(files_below(&original), before);
+        // Once the user's folder is gone, Claude gets the bundled tdd again.
+        fs::remove_dir_all(&original).expect("gone");
+        env.update();
+        let installed = fs::read_to_string(original.join("SKILL.md")).expect("bundled tdd");
+        assert_ne!(installed, OWN_TDD);
+        assert_eq!(installed, env.agents_tdd());
+        assert!(!env.pending());
+    }
+
+    #[test]
+    fn a_kept_bundled_name_is_updated_in_place_without_a_rename() {
+        let env = Env::new("bundled-update");
+        let original = env.own_tdd();
+        env.import(&original);
+        fs::write(original.join("SKILL.md"), format!("{OWN_TDD}\nMore.\n")).expect("edit");
+        let preview = preview_json(&[&original]);
+        assert_eq!(preview["candidates"][0]["status"], "update", "{preview}");
+        env.import(&original);
+        assert_eq!(
+            fs::read_to_string(env.ws.join("packs/imported/skills/tdd/SKILL.md")).expect("tdd"),
+            format!("{OWN_TDD}\nMore.\n")
+        );
+    }
 }

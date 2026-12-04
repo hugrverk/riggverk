@@ -2,7 +2,7 @@ import { bundledToggle } from "../../lib/bundledSkills";
 import { displayPath } from "../../lib/displayPath";
 import { dataFolderUnknownSentence, type DataFolderVerdict } from "../../lib/installationView";
 import { isPersonalDoc } from "../../lib/libraryDirtyGuards";
-import { IMPORTED_PACK, isImportedSkill, isPersonalSkill, packGroup, packNoticeLines, type PackNoticeLine } from "../../lib/packSkills";
+import { IMPORTED_PACK, IMPORTED_SKILL_PREFIX, isImportedSkill, isPersonalSkill, packGroup, packNoticeLines, type PackNoticeLine } from "../../lib/packSkills";
 import { harnessOfRulesSurface } from "../../lib/rulesView";
 import { HARNESS_LABELS } from "../../lib/harnessInstallation";
 import type { UiState } from "../../lib/uiState";
@@ -415,12 +415,14 @@ function skillRow(skill: SkillSummary, input: SkillRowInput, indent = false): Li
   }
   const personal = isPersonalSkill(skill.id, skill);
   const imported = isImportedSkill(skill.id, skill);
+  // An import kept under a bundled name stays behind the bundled skill until "Use mine…": it can still be taken out.
+  const importedShadowed = skill.id.startsWith(IMPORTED_SKILL_PREFIX) && skill.packState === "shadowed";
   const tag = { kind: personal ? ("yours" as const) : ("pack" as const), label: skill.group || "pack" };
   if (personal) verbs[0] = { label: "Edit", action: { type: "open", target } };
-  if (imported && input.canImportSkill) {
+  if ((imported || importedShadowed) && input.canImportSkill) {
     // Read-only: changed as a personal copy, taken out with a backup, or the last import taken back.
-    if (input.canCopySkill) verbs.push({ label: "Edit as my copy", action: { type: "copy", skill: skill.id } });
-    verbs.push({ label: "Routing…", action: { type: "routing", name: skill.name } });
+    if (imported && input.canCopySkill) verbs.push({ label: "Edit as my copy", action: { type: "copy", skill: skill.id } });
+    if (imported) verbs.push({ label: "Routing…", action: { type: "routing", name: skill.name } });
     verbs.push({ label: "Remove import", action: { type: "remove-import", name: skill.name } });
     const undo = input.packLibrary?.undo_import;
     if (undo && undo.action !== "remove" && undo.name === skill.name) verbs.push({ label: "Undo import", action: { type: "undo-import" } });
@@ -544,7 +546,7 @@ function packRows(input: LibraryModelInput): LibraryRow[] {
     const routing = pack.routing ?? [];
     const leftOut = pack.routing_left_out ?? 0;
     if (routing.length > 0 || leftOut > 0) {
-      const leftOutText = leftOut > 0 ? `${leftOut} routing ${leftOut === 1 ? "line" : "lines"} left out: they name a disabled skill` : undefined;
+      const leftOutText = leftOut > 0 ? `${leftOut} routing ${leftOut === 1 ? "line" : "lines"} left out: they name a disabled skill or one the bundle shadows` : undefined;
       rows.push({
         key: `pack:${pack.name}:routing`,
         name: "routing.md",

@@ -119,7 +119,8 @@ pub struct ImportCandidate {
     /// `new`, `update` (an import of this name exists), `unchanged` (it holds the same files) or
     /// `refused`.
     pub(crate) status: String,
-    /// `bundled` when a bundled skill has the name: it can be imported only under another name.
+    /// `bundled` when a bundled skill has the name: kept, the import stays behind the bundled skill
+    /// until the user picks "Use mine…"; under another name it sits beside it.
     pub(crate) collision: Option<String>,
     /// For an update: the files that differ from the import in place.
     pub(crate) changes: Vec<ImportFileChange>,
@@ -1472,6 +1473,14 @@ pub fn preview_skill_import(paths: Vec<String>) -> Result<SkillImportPreview, St
     let sources = sources_for(&root)?;
     let names = taken_names(&sources)?;
     let shown_home = home.canonicalize().unwrap_or_else(|_| home.clone());
+    // A copy the app installed in an agent's skills folder is never an import source: nothing of
+    // the user's is in it, and an import would make that folder theirs.
+    let records = crate::managed_state::read_managed_state(&root)
+        .map(|state| state.artifacts)
+        .unwrap_or_default();
+    let proof = crate::skill_loads::OwnershipProof::new(&sources, &records)?
+        .with_import_origins(crate::setup_transaction::ImportOrigins::of(&sources, &home));
+    let skill_folders = crate::skill_loads::FolderPaths::resolve(&home);
 
     let mut problems = Vec::new();
     let mut found: Vec<Found> = Vec::new();
@@ -1493,7 +1502,30 @@ pub fn preview_skill_import(paths: Vec<String>) -> Result<SkillImportPreview, St
             continue;
         }
         match find_skills(&path, &shown) {
-            Ok(skills) => found.extend(skills),
+            Ok(skills) => {
+                let (installed, own): (Vec<Found>, Vec<Found>) =
+                    skills.into_iter().partition(|item| {
+                        let dir = match item.kind {
+                            SourceKind::File => item.path.parent().unwrap_or(&item.path),
+                            _ => &item.path,
+                        };
+                        proof.installed_by_app(&skill_folders, dir)
+                    });
+                match installed.len() {
+                    0 => {}
+                    1 if own.is_empty() && installed[0].kind != SourceKind::Collection => problems
+                        .push(format!(
+                            "{shown}: Riggverk installed this copy; import from your own copy instead"
+                        )),
+                    1 => problems.push(format!(
+                        "{shown}: 1 skill left out, a copy Riggverk installed"
+                    )),
+                    count => problems.push(format!(
+                        "{shown}: {count} skills left out, copies Riggverk installed"
+                    )),
+                }
+                found.extend(own);
+            }
             Err(problem) => problems.push(problem),
         }
     }
@@ -2258,9 +2290,16 @@ fn commit_staged(
                 "{final_name:?} is not a skill name: 1–64 lowercase letters, digits and single dashes"
             ));
         }
-        if names.bundled.contains(&final_name) {
+        // A bundled name is kept: the import lands shadowed by the bundled skill until the user
+        // picks "Use mine…", and a `Use when` line for it would name a skill that is not active.
+        if names.bundled.contains(&final_name)
+            && routing
+                .get(&candidate.key)
+                .is_some_and(|when| when.is_some())
+        {
             return Err(format!(
-                "a bundled skill is named {final_name}; import it under another name"
+                "{final_name} stays behind the bundled {final_name} until you pick Use mine… on its row; \
+                 give it a Use when line after that"
             ));
         }
         if let Some(problem) = name_problem(&names, &final_name) {
