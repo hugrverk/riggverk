@@ -9,6 +9,7 @@ import type {
   AnswerStyleChoice,
   CommentPolicyChoice,
   DecisionStyleChoice,
+  OwnRulesChoice,
   DocumentContent,
   InstallAgent,
   PackLibrary,
@@ -61,6 +62,7 @@ interface Fixture {
   decisionStyle: DecisionStyleChoice;
   /** When set, set_decision_style refuses with this reason, and the file reads as unusable from then on. */
   refuseDecisionStyle: string | null;
+  ownRules: OwnRulesChoice;
 }
 
 function skill(id: string, description: string, extra: Partial<SkillSummary> = {}): SkillSummary {
@@ -139,6 +141,7 @@ function freshFixture(): Fixture {
     refuseAnswerStyle: null,
     decisionStyle: { level: "harness_default", problem: null },
     refuseDecisionStyle: null,
+    ownRules: { source: null, from: null, lines: 0, problem: null, sources: ["claude", "codex", "opencode"] },
   };
 }
 
@@ -249,6 +252,13 @@ function installBackend() {
         }
         fixture.decisionStyle = { level: args!.level as DecisionStyleChoice["level"], problem: null };
         return Promise.resolve(null);
+      case "get_own_rules":
+        return Promise.resolve(fixture.ownRules);
+      case "set_own_rules": {
+        const source = (args!.source ?? null) as OwnRulesChoice["source"];
+        fixture.ownRules = { ...fixture.ownRules, source, from: source === "claude" ? "~/.claude/CLAUDE.md" : null, lines: source === "claude" ? 3 : 0 };
+        return Promise.resolve(null);
+      }
       case "forget_pack":
         fixture.packs = { ...fixture.packs, packs: fixture.packs.packs.filter(pack => pack.name !== args!.name) };
         return Promise.resolve(1);
@@ -379,6 +389,8 @@ function Harness({ showConfigs = true, onOpenHarnessView, withoutCopy = false, t
       onSetAnswerStyle={lib.setAnswerStyle}
       decisionStyle={lib.decisionStyle}
       onSetDecisionStyle={lib.setDecisionStyle}
+      ownRules={lib.ownRules}
+      onSetOwnRules={lib.setOwnRules}
       agentSources={lib.agentSources}
       activeAgentContent={lib.activeAgentContent}
       onSelectAgent={lib.selectAgent}
@@ -1521,6 +1533,47 @@ describe("Library decisions", () => {
     const results = await screen.findByRole("region", { name: "Search results" });
     expect(within(results).getByText("As questions")).toBeTruthy();
     expect(within(results).queryByText("Plain")).toBeNull();
+  });
+});
+
+describe("Library own rules", () => {
+  function ownGroup() {
+    return within(screen.getByRole("heading", { name: "Your own rules" }).closest("section")!);
+  }
+
+  function ownRow(name: string): HTMLElement {
+    const row = ownGroup().getAllByRole("listitem").find(item => item.querySelector("b")?.textContent === name);
+    if (!row) throw new Error(`no own rules row named ${name}`);
+    return row;
+  }
+
+  it("is off by default, offers each source agent, and Use copies from it until Off", async () => {
+    await renderLibrary();
+    await screen.findByRole("heading", { name: "Your own rules" });
+    const headings = screen.getAllByRole("heading").map(heading => heading.textContent);
+    expect(headings.indexOf("Your own rules")).toBe(headings.indexOf("Decisions") + 1);
+    expect(ownGroup().getByText("in every agent · the next Update changes the rules")).toBeTruthy();
+    expect(within(ownRow("Off")).getByText("In use")).toBeTruthy();
+    for (const name of ["From Claude Code", "From Codex", "From OpenCode"]) {
+      expect(within(ownRow(name)).getByRole("button", { name: "Use" })).toBeTruthy();
+    }
+    fireEvent.click(within(ownRow("From Claude Code")).getByRole("button", { name: "Use" }));
+    await waitFor(() => expect(callsTo("set_own_rules")).toEqual([{ source: "claude" }]));
+    await waitFor(() => expect(within(ownRow("From Claude Code")).getByText("In use")).toBeTruthy());
+    expect(within(ownRow("From Claude Code")).getByText(/^~\/\.claude\/CLAUDE\.md · 3 lines · /)).toBeTruthy();
+    fireEvent.click(within(ownRow("Off")).getByRole("button", { name: "Use" }));
+    await waitFor(() => expect(callsTo("set_own_rules")).toEqual([{ source: "claude" }, { source: null }]));
+    await waitFor(() => expect(within(ownRow("Off")).getByText("In use")).toBeTruthy());
+  });
+
+  it("says why a source cannot be used, and keeps the choice it holds", async () => {
+    fixture.ownRules = { source: "claude", from: "~/.claude/CLAUDE.md", lines: 0, problem: "~/.claude/CLAUDE.md is a link; links are not followed", sources: ["claude", "codex"] };
+    await renderLibrary();
+    await screen.findByRole("heading", { name: "Your own rules" });
+    expect(within(ownRow("From Claude Code")).getByText("Cannot be read")).toBeTruthy();
+    const problem = await screen.findByRole("group", { name: "Own rules problem" });
+    expect(problem.textContent).toContain("unavailable: ~/.claude/CLAUDE.md is a link; links are not followed");
+    expect(within(ownRow("Off")).getByRole("button", { name: "Use" })).toBeTruthy();
   });
 });
 
