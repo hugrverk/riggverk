@@ -121,7 +121,7 @@ function freshFixture(): Fixture {
       ],
       skills: [
         { id: "pack:mine/my-checklist", name: "my-checklist", description: "A checklist of mine.", pack: "mine", state: "active", reason: "", path: "my-checklist/SKILL.md" },
-        { id: "pack:mine/tdd", name: "tdd", description: "Named like a bundled skill.", pack: "mine", state: "shadowed", reason: "the bundle wins", path: "tdd/SKILL.md" },
+        { id: "pack:mine/tdd", name: "tdd", description: "Named like a bundled skill.", pack: "mine", state: "shadowed", reason: "the bundle wins", path: "tdd/SKILL.md", bundled_name: true },
         { id: "pack:personal/my-notes", name: "my-notes", description: "Notes of my own.", pack: "personal", state: "active", reason: "", path: "skills/my-notes/SKILL.md" },
       ],
       ignored: [],
@@ -252,6 +252,19 @@ function installBackend() {
       case "forget_pack":
         fixture.packs = { ...fixture.packs, packs: fixture.packs.packs.filter(pack => pack.name !== args!.name) };
         return Promise.resolve(1);
+      case "prefer_pack_skill":
+        fixture.packs = {
+          ...fixture.packs,
+          skills: fixture.packs.skills.map(skill =>
+            skill.name === args!.name && skill.bundled_name
+              ? { ...skill, state: args!.pack === skill.pack ? ("active" as const) : ("shadowed" as const) }
+              : skill),
+          choices: [
+            ...(fixture.packs.choices ?? []).filter(choice => choice.name !== args!.name),
+            ...(args!.pack ? [{ name: args!.name as string, pack: args!.pack as string, in_use: true }] : []),
+          ],
+        };
+        return Promise.resolve(null);
       case "list_agent_metadata":
         return Promise.resolve({ agents: AGENTS, warnings: [] });
       case "read_agent_source":
@@ -356,6 +369,7 @@ function Harness({ showConfigs = true, onOpenHarnessView, withoutCopy = false, t
       packLibrary={lib.packLibrary}
       packError={lib.packError}
       onForgetPack={lib.forgetPack}
+      onPreferPackSkill={lib.preferPackSkill}
       skillChoices={lib.skillChoices}
       onSetSkillsEnabled={lib.setSkillsEnabled}
       commentPolicy={lib.commentPolicy}
@@ -521,7 +535,7 @@ describe("Library topics", () => {
     expect(within(mine).getByText("A checklist of mine.")).toBeTruthy();
     const shadowed = within(screen.getByRole("heading", { name: "Yours" }).closest("section")!).getAllByRole("listitem")[1]!;
     expect(within(shadowed).getByText("shadowed · bundle wins")).toBeTruthy();
-    expect(within(shadowed).getByText(/bundle wins\. Rename it in the pack/)).toBeTruthy();
+    expect(within(shadowed).getByText(/bundle wins\. Use mine installs yours in its place/)).toBeTruthy();
     const bundled = within(screen.getByRole("heading", { name: "Bundled" }).closest("section")!);
     expect(bundled.getAllByRole("button", { name: "Read" })).toHaveLength(BUNDLED_SKILLS.length);
   });
@@ -1080,6 +1094,57 @@ describe("Library packs", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Forget pack" }));
     await waitFor(() => expect(callsTo("forget_pack")).toEqual([{ name: "old-pack" }]));
     await waitFor(() => expect(screen.queryAllByRole("listitem").some(item => item.querySelector("b")?.textContent === "old-pack")).toBe(false));
+  });
+});
+
+describe("Library pack skill named like a bundled one", () => {
+  const yoursTdd = (): HTMLElement => {
+    const section = within(screen.getByRole("heading", { name: "Yours" }).closest("section")!);
+    const row = section.getAllByRole("listitem").find(item => item.querySelector("b")?.textContent === "tdd");
+    if (!row) throw new Error("no pack row named tdd");
+    return row;
+  };
+
+  it("asks before it uses the pack's skill in place of the bundled one, and goes back without asking", async () => {
+    await renderLibrary({ topic: "skills" });
+    fireEvent.click(within(yoursTdd()).getByRole("button", { name: "Use mine…" }));
+    let dialog = await screen.findByRole("dialog", { name: "Use your tdd from mine?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(callsTo("prefer_pack_skill")).toEqual([]);
+
+    fireEvent.click(within(yoursTdd()).getByRole("button", { name: "Use mine…" }));
+    dialog = await screen.findByRole("dialog", { name: "Use your tdd from mine?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use mine" }));
+    await waitFor(() => expect(callsTo("prefer_pack_skill")).toEqual([{ name: "tdd", pack: "mine" }]));
+    await waitFor(() => expect(within(yoursTdd()).getByText("used in place of the bundled skill")).toBeTruthy());
+    expect(within(yoursTdd()).queryByRole("button", { name: "Use mine…" })).toBeNull();
+    // The bundled row says what stands in for it and offers the way back too.
+    const bundledTdd = screen.getAllByRole("listitem").find(item => item.querySelector("b")?.textContent === "tdd" && item !== yoursTdd())!;
+    expect(within(bundledTdd).getByText("replaced by your tdd from mine")).toBeTruthy();
+    expect(within(bundledTdd).getByText("Replaced")).toBeTruthy();
+    expect(within(bundledTdd).getByRole("button", { name: "Use bundled" })).toBeTruthy();
+
+    fireEvent.click(within(yoursTdd()).getByRole("button", { name: "Use bundled" }));
+    await waitFor(() => expect(callsTo("prefer_pack_skill")).toEqual([{ name: "tdd", pack: "mine" }, { name: "tdd", pack: null }]));
+    await waitFor(() => expect(within(yoursTdd()).getByRole("button", { name: "Use mine…" })).toBeTruthy());
+  });
+
+  it("shows a choice whose pack is gone on the bundled row and clears it there", async () => {
+    fixture.packs = { ...fixture.packs, choices: [{ name: "diagnose", pack: "gone", in_use: false }] };
+    await renderLibrary({ topic: "skills" });
+    const row = rowOf("diagnose");
+    expect(within(row).getByText("chosen from gone, which has no such skill now · the bundled skill is used")).toBeTruthy();
+    expect(within(row).queryByText("Replaced")).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Clear choice" }));
+    await waitFor(() => expect(callsTo("prefer_pack_skill")).toEqual([{ name: "diagnose", pack: null }]));
+    await waitFor(() => expect(within(rowOf("diagnose")).queryByRole("button", { name: "Clear choice" })).toBeNull());
+  });
+
+  it("offers neither verb on a pack skill whose name the bundle does not ship", async () => {
+    await renderLibrary({ topic: "skills" });
+    expect(within(rowOf("my-checklist")).queryByRole("button", { name: "Use mine…" })).toBeNull();
+    expect(within(rowOf("my-checklist")).queryByRole("button", { name: "Use bundled" })).toBeNull();
   });
 });
 

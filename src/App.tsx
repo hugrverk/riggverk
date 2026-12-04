@@ -103,6 +103,7 @@ function AppShell() {
     packLibrary,
     packError,
     forgetPack,
+    preferPackSkill,
     skillChoices,
     setSkillsEnabled,
     commentPolicy,
@@ -925,6 +926,7 @@ function AppShell() {
             packLibrary={packLibrary}
             packError={packError}
             onForgetPack={forgetPack}
+            onPreferPackSkill={preferPackSkill}
             skillChoices={skillChoices}
             onSetSkillsEnabled={setSkillsEnabled}
             commentPolicy={commentPolicy}

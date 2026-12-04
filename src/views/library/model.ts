@@ -64,6 +64,10 @@ export type RowAction =
   /** "Edit as my copy": `skill` is a bundled skill's name or an imported skill's id. */
   | { type: "copy"; skill: string }
   | { type: "forget"; pack: string }
+  /** "Use mine": installs the pack's skill in place of the bundled one of its name (asks first). */
+  | { type: "prefer"; name: string; pack: string }
+  /** "Use bundled": the bundled skill of the name is installed again. */
+  | { type: "unprefer"; name: string }
   | { type: "routing"; name: string }
   | { type: "remove-import"; name: string }
   | { type: "undo-import" }
@@ -142,6 +146,8 @@ export interface LibraryModelInput {
   canCopySkill: boolean;
   /** A pack that cannot be read offers "Forget pack". */
   canForgetPack: boolean;
+  /** A pack skill named like a bundled one offers "Use mine…", and "Use bundled" once it is used. */
+  canPreferPackSkill?: boolean;
   /** A rules conflict offers "Open <harness> page ›". */
   canOpenHarness: boolean;
   /** The Packs group offers "Import skill…", and imported skills "Remove import" and "Undo import". */
@@ -160,7 +166,8 @@ export interface LibraryModelInput {
   canSetDecisionStyle?: boolean;
 }
 
-const SHADOWED_TEXT = "A bundled skill has this name, so the bundle wins. Rename it in the pack to use it.";
+const SHADOWED_TEXT = "A bundled skill has this name, so the bundle wins. Use mine installs yours in its place; or rename it in the pack.";
+const REPLACES_BUNDLED = "used in place of the bundled skill";
 export const PACK_FOLDER_UNREADABLE = "The pack folder cannot be read.";
 
 function haystack(...parts: Array<string | undefined>): string {
@@ -317,7 +324,7 @@ function docRow(doc: DocSummary): LibraryRow {
   };
 }
 
-type SkillRowInput = Pick<LibraryModelInput, "canCopySkill" | "canImportSkill" | "packLibrary" | "skillChoices" | "canToggleSkills">;
+type SkillRowInput = Pick<LibraryModelInput, "canCopySkill" | "canImportSkill" | "packLibrary" | "skillChoices" | "canToggleSkills" | "canPreferPackSkill">;
 
 /** Disable and Enable apply while the choices are listed and `disabled-skills.json` can be used. */
 function canToggle(input: Pick<LibraryModelInput, "skillChoices" | "canToggleSkills">): boolean {
@@ -352,6 +359,31 @@ function withChoice(row: LibraryRow, skill: SkillSummary, input: SkillRowInput):
   };
 }
 
+/**
+ * A bundled skill row whose name the user gave to a pack skill. The row is always listed, so every stored choice
+ * shows here and can be cleared here: also one whose pack is gone, which changes nothing until a pack of that name
+ * comes back.
+ */
+function withPackChoice(row: LibraryRow, name: string, input: SkillRowInput): LibraryRow {
+  const choice = input.packLibrary?.choices?.find(entry => entry.name === name);
+  if (!choice) return row;
+  const can = input.canPreferPackSkill === true;
+  if (choice.in_use) {
+    return {
+      ...row,
+      note: `replaced by your ${name} from ${choice.pack}`,
+      state: row.state ?? { state: "off", label: "Replaced" },
+      verbs: can ? [...row.verbs, { label: "Use bundled", action: { type: "unprefer", name } }] : row.verbs,
+      haystack: `${row.haystack} replaced`,
+    };
+  }
+  return {
+    ...row,
+    note: `chosen from ${choice.pack}, which has no such skill now · the bundled skill is used`,
+    verbs: can ? [...row.verbs, { label: "Clear choice", action: { type: "unprefer", name } }] : row.verbs,
+  };
+}
+
 /** A disabled name the catalog no longer holds: it stays disabled if it comes back, and Enable forgets it. */
 function unknownDisabledRow(name: string, input: SkillRowInput): LibraryRow {
   return {
@@ -370,13 +402,13 @@ function skillRow(skill: SkillSummary, input: SkillRowInput, indent = false): Li
   const common = { key: targetKey(target), name: skill.name, indent };
   if (skill.packState === undefined) {
     if (input.canCopySkill) verbs.push({ label: "Edit as my copy", action: { type: "copy", skill: skill.name } });
-    return withChoice({
+    return withPackChoice(withChoice({
       ...common,
       desc: skill.description,
       tag: { kind: "riggverk", label: "riggverk" },
       verbs,
       haystack: haystack(skill.name, skill.description, skill.category, "skill", "riggverk"),
-    }, skill, input);
+    }, skill, input), skill.name, input);
   }
   const personal = isPersonalSkill(skill.id, skill);
   const imported = isImportedSkill(skill.id, skill);
@@ -398,12 +430,21 @@ function skillRow(skill: SkillSummary, input: SkillRowInput, indent = false): Li
     verbs,
     haystack: haystack(skill.name, skill.description, skill.group, "skill", personal ? "yours" : "pack", skill.provenance?.source),
   };
+  const canPrefer = input.canPreferPackSkill === true && skill.bundledName === true && skill.packName !== undefined;
   if (skill.packState === "active") {
-    return withChoice({ ...base, desc: [origin, skill.description].filter(Boolean).join(" · "), state: { state: "ok", label: "Active" } }, skill, input);
+    const replaces = skill.bundledName === true;
+    return withChoice({
+      ...base,
+      verbs: replaces && canPrefer ? [...verbs, { label: "Use bundled", action: { type: "unprefer", name: skill.name } }] : verbs,
+      desc: [origin, skill.description].filter(Boolean).join(" · "),
+      ...(replaces ? { note: REPLACES_BUNDLED } : {}),
+      state: { state: "ok", label: "Active" },
+    }, skill, input);
   }
   if (skill.packState === "shadowed") {
     return {
       ...base,
+      verbs: canPrefer ? [...verbs, { label: "Use mine…", action: { type: "prefer", name: skill.name, pack: skill.packName! } }] : verbs,
       desc: SHADOWED_TEXT,
       note: "shadowed · bundle wins",
       state: { state: "off", label: "Shadowed" },

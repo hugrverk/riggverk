@@ -903,6 +903,29 @@ export function useLibraryController({
   }, [confirm, reloadChangedPacks, setError]);
 
   /**
+   * Uses the skill `name` of `pack` in place of the bundled skill of that name (asking first), or the bundled skill
+   * again (`pack` null). Only the choice is saved: the next Update shows and makes the change. Resolves true once saved.
+   */
+  const preferPackSkill = useCallback(async (name: string, pack: string | null): Promise<boolean> => {
+    if (pack !== null) {
+      const ok = await confirm({
+        title: `Use your ${name} from ${pack}?`,
+        message: `The next Update installs ${name} from the pack ${pack} in place of the bundled ${name}, in every agent, with a backup; z restores it. The bundled ${name} is not installed while this choice stands, and a disabled ${name} is enabled. Use bundled goes back.`,
+        confirmLabel: "Use mine",
+      });
+      if (!ok) return false;
+    }
+    try {
+      await invoke("prefer_pack_skill", { name, pack });
+      await reloadChangedPacks();
+      return true;
+    } catch (e) {
+      setError(`${pack !== null ? "Use mine" : "Use bundled"}: ${e}`);
+      return false;
+    }
+  }, [confirm, reloadChangedPacks, setError]);
+
+  /**
    * Disables (asking first: the next Update removes the installed copies) or enables skills for every harness, then
    * lists the skills again, and reads the base template again when it is loaded: its routing lines that name the skills
    * leave or come back. Resolves true once the choice is saved.
@@ -1200,6 +1223,7 @@ export function useLibraryController({
     packLibrary,
     packError,
     forgetPack,
+    preferPackSkill,
     skillChoices,
     setSkillsEnabled,
     commentPolicy,

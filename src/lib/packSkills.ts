@@ -47,6 +47,8 @@ function toSummary(skill: PackSkillEntry): SkillSummary {
     related: [],
     packState: skill.state,
     packReason: skill.reason,
+    packName: skill.pack,
+    bundledName: skill.bundled_name === true,
     privileged: skill.privileged ?? [],
     ...(skill.provenance ? { provenance: skill.provenance } : {}),
   };
