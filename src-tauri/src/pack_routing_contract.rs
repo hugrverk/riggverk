@@ -635,7 +635,11 @@ mod tests {
         env.routing("mine", "- Bugs: `diagnose`.\n- Canvas: `my-canvas`.\n");
         assert!(env.routing_of("mine").problem().is_none());
         let library = list_pack_skills().expect("packs");
-        let pack = library.packs.iter().find(|p| p.name == "mine").expect("pack");
+        let pack = library
+            .packs
+            .iter()
+            .find(|p| p.name == "mine")
+            .expect("pack");
         assert_eq!(pack.routing, vec!["- Canvas: `my-canvas`.".to_string()]);
         assert_eq!(pack.routing_left_out, 1);
         assert!(!env.sources().pack_routing().contains("diagnose"));

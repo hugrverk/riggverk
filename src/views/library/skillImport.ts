@@ -18,6 +18,11 @@ export function isBundledName(name: string, skills: readonly SkillSummary[]): bo
   return skills.some(skill => skill.packState === undefined && skill.name === name);
 }
 
+/** Whether the import named `name` is in use in place of the bundled skill of that name ("Use mine…"). */
+export function importInUse(name: string, skills: readonly SkillSummary[]): boolean {
+  return skills.some(skill => skill.group === `pack:${IMPORTED_PACK}` && skill.name === name && skill.packState === "active");
+}
+
 /**
  * Why `name` cannot be the name `candidate` is imported under, or "". The backend's checks, so a refusal shows before
  * Import: the spec's name rule, no other pack's name, and no other import's (the candidate's own name is the import it
