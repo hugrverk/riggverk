@@ -126,6 +126,11 @@ export interface LibraryViewProps {
   packError?: string | null;
   /** Resolves true once the pack is forgotten; its row is then gone and focus moves to the next one. */
   onForgetPack?: (name: string) => void | boolean | Promise<boolean | void>;
+  /**
+   * Uses a pack's skill in place of the bundled skill of its name (`pack` set; asks first), or the bundled one again
+   * (`pack` null). Without it no pack row offers "Use mine…" or "Use bundled".
+   */
+  onPreferPackSkill?: (name: string, pack: string | null) => void | boolean | Promise<boolean | void>;
   /** The disabled skills and which skills name which. */
   skillChoices?: SkillChoices | null;
   /**
@@ -243,6 +248,7 @@ export function LibraryView(props: LibraryViewProps) {
     canToggleSkills: props.onSetSkillsEnabled !== undefined,
     canCopySkill: props.onCopySkill !== undefined,
     canForgetPack: props.onForgetPack !== undefined,
+    canPreferPackSkill: props.onPreferPackSkill !== undefined,
     canOpenHarness: props.onOpenHarnessView !== undefined,
     canImportSkill: props.onPreviewImport !== undefined && props.onCommitImport !== undefined,
     commentPolicy: props.commentPolicy ?? null,
@@ -549,6 +555,12 @@ export function LibraryView(props: LibraryViewProps) {
       }
       case "undo-import":
         runImportVerb(props.onUndoImport);
+        break;
+      case "prefer":
+        void props.onPreferPackSkill?.(action.name, action.pack);
+        break;
+      case "unprefer":
+        void props.onPreferPackSkill?.(action.name, null);
         break;
       case "forget": {
         const rows = Array.from(rootRef.current?.querySelectorAll<HTMLElement>("[data-row-key]") ?? []);

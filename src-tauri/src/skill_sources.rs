@@ -9,6 +9,9 @@
 //!
 //! - **Bundle wins.** A pack skill whose name the bundle ships is *shadowed*: listed, never
 //!   installed. Two pack skills of one name are both an *error* (that skill only; the plan goes on).
+//!   The one exception is the user's own choice for one name and one pack (see
+//!   [`crate::preferred_pack_skills`]): that pack's skill is then in the catalog and the bundled
+//!   skill of the name is not. It is decided here, once, so every reader of the catalog agrees.
 //! - **Targets** are optional in a pack skill: without them it is for every harness.
 //! - **Limits** are the bundle's (no symlinks, 64 files and 2 MiB per skill, four levels). On Unix
 //!   a pack is refused as a whole when its folder, `skills/` or anything below `skills/` is group-
@@ -199,6 +202,9 @@ pub struct PackSkillReport {
     pub relative_path: String,
     /// What the installer reads; `None` for a skill that did not parse.
     discovered: Option<DiscoveredSkill>,
+    /// The bundle ships a skill of this name too. An active one replaces it by the user's choice;
+    /// a shadowed one could.
+    pub bundled_name: bool,
 }
 
 impl PackSkillReport {
@@ -255,6 +261,12 @@ pub struct SkillSources {
     routing_section: String,
     /// `disabled-skills.json` (see [`crate::disabled_skills`]).
     disabled: Result<BTreeSet<String>, String>,
+    /// Bundled skill names that are out of the catalog by the user's choice, each with the pack
+    /// whose skill stands in: active, or held while that pack cannot be read.
+    replaced: BTreeMap<String, String>,
+    /// Every stored choice, also one that changes nothing now (its pack is away and nothing of
+    /// it is installed). Empty while the choice file cannot be used.
+    choices: BTreeMap<String, String>,
     /// `comment-policy.json` (see [`crate::comment_policy`]).
     comment_policy: Result<CommentPolicy, String>,
     /// `answer-style.json` (see [`crate::answer_style`]).
@@ -346,6 +358,8 @@ impl SkillSources {
             record_problem: None,
             routing_section: String::new(),
             disabled: Ok(BTreeSet::new()),
+            replaced: BTreeMap::new(),
+            choices: BTreeMap::new(),
             comment_policy: Ok(CommentPolicy::HarnessDefault),
             answer_style: Ok(AnswerStyle::HarnessDefault),
             decision_style: Ok(DecisionStyle::HarnessDefault),
@@ -370,39 +384,90 @@ impl SkillSources {
             .as_ref()
             .map(|skills| skills.iter().map(|skill| skill.name.clone()).collect())
             .unwrap_or_default();
-        let (packs, ignored) = scan_packs(workspace_root, &bundle_names);
-        let mut catalog = bundle_catalog
-            .map(|skills| {
-                skills
-                    .into_iter()
-                    .map(|skill| CatalogSkill { skill, pack: None })
-                    .collect::<Vec<_>>()
+        // The user's choices of a pack skill over a bundled one. A file that cannot be used counts
+        // as no choice here and fails the skills surface closed below.
+        let preferred = crate::preferred_pack_skills::load(workspace_root);
+        let no_choice = BTreeMap::new();
+        let chosen = preferred.as_ref().unwrap_or(&no_choice);
+        let (packs, ignored) = scan_packs(workspace_root, &bundle_names, chosen);
+        // A chosen name whose pack skill is active.
+        let active_choice = |name: &str| {
+            chosen.get(name).filter(|pack| {
+                packs.iter().any(|report| {
+                    report.name == **pack
+                        && report.skills.iter().any(|skill| {
+                            skill.name == name && skill.state == PackSkillState::Active
+                        })
+                })
             })
-            .map_err(|error| error.message().to_string());
-        if let Ok(skills) = catalog.as_mut() {
-            for pack in &packs {
-                for skill in &pack.skills {
-                    if skill.state != PackSkillState::Active {
-                        continue;
-                    }
-                    if let Some(discovered) = &skill.discovered {
-                        skills.push(CatalogSkill {
-                            skill: discovered.clone(),
-                            pack: Some(pack.name.clone()),
-                        });
+        };
+        // The catalog with the bundled skill of every name in `out` left out.
+        let build = |out: &BTreeMap<String, String>| {
+            let mut catalog = bundle_catalog
+                .clone()
+                .map(|skills| {
+                    skills
+                        .into_iter()
+                        .filter(|skill| !out.contains_key(&skill.name))
+                        .map(|skill| CatalogSkill { skill, pack: None })
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|error| error.message().to_string());
+            if let Ok(skills) = catalog.as_mut() {
+                for pack in &packs {
+                    for skill in &pack.skills {
+                        if skill.state != PackSkillState::Active {
+                            continue;
+                        }
+                        if let Some(discovered) = &skill.discovered {
+                            skills.push(CatalogSkill {
+                                skill: discovered.clone(),
+                                pack: Some(pack.name.clone()),
+                            });
+                        }
                     }
                 }
             }
-        }
+            catalog
+        };
+        // First with every chosen name out: a chosen pack skill that is installed and cannot be
+        // read now (its pack is gone, refused or broken) is then held, as any pack skill is. Only a
+        // name that is neither active nor held goes back to the bundle: a pack that is away must
+        // not have its copies written over and then flip back.
+        let every_choice: BTreeMap<String, String> = chosen
+            .iter()
+            .filter(|(name, _)| bundle_names.contains(*name))
+            .map(|(name, pack)| (name.clone(), pack.clone()))
+            .collect();
+        let (held_with_choices, unusable_record) =
+            compute_held(workspace_root, &packs, &build(&every_choice));
+        // While the record cannot be used, a held skill names no pack: the installed copy of a
+        // chosen name may be the pack's, so it is held and not written over.
+        let replaced: BTreeMap<String, String> = every_choice
+            .into_iter()
+            .filter(|(name, pack)| {
+                active_choice(name).is_some()
+                    || held_with_choices.iter().any(|held| {
+                        held.name == *name && (held.pack == *pack || unusable_record.is_some())
+                    })
+            })
+            .collect();
+        let catalog = build(&replaced);
         let by_name = index_by_name(&catalog);
         let (mut held, record_problem) = compute_held(workspace_root, &packs, &catalog);
-        let disabled = crate::disabled_skills::load(workspace_root);
+        // An unusable choice file fails closed through the disabled list, which every reader that
+        // installs skills or composes rules already checks.
+        let disabled = match &preferred {
+            Ok(_) => crate::disabled_skills::load(workspace_root),
+            Err(problem) => Err(problem.clone()),
+        };
         // A disabled skill is wanted nowhere, so its copies are retired even while its pack cannot
         // be read.
         if let Ok(disabled) = &disabled {
             held.retain(|held| !disabled.contains(&held.name));
         }
         let routing_section = render_routing(&packs, &catalog, &disabled);
+        let choices = chosen.clone();
         let comment_policy = crate::comment_policy::load(workspace_root);
         let answer_style = crate::answer_style::load(workspace_root);
         let decision_style = crate::decision_style::load(workspace_root);
@@ -417,10 +482,17 @@ impl SkillSources {
             record_problem,
             routing_section,
             disabled,
+            replaced,
+            choices,
             comment_policy,
             answer_style,
             decision_style,
         }
+    }
+
+    /// The pack whose skill stands in for the bundled skill `name` by the user's choice.
+    pub fn replaced_by(&self, name: &str) -> Option<&str> {
+        self.replaced.get(name).map(String::as_str)
     }
 
     /// The same sources with no skill disabled, whatever `disabled-skills.json` says: for
@@ -477,6 +549,12 @@ impl SkillSources {
     /// lacks is held (see [`HeldSkill`]), since the app cannot tell which pack it came from.
     pub fn record_problem(&self) -> Option<&str> {
         self.record_problem.as_deref()
+    }
+
+    /// Every stored choice of a pack skill over a bundled one, by skill name. A choice that is in
+    /// use is also in [`Self::replaced_by`]; the others are listed so the user can clear them.
+    pub fn choices(&self) -> &BTreeMap<String, String> {
+        &self.choices
     }
 
     pub fn held(&self) -> &[HeldSkill] {
@@ -623,6 +701,7 @@ struct Candidate {
 fn scan_packs(
     workspace_root: &Path,
     bundle_names: &HashSet<String>,
+    chosen: &BTreeMap<String, String>,
 ) -> (Vec<PackReport>, Vec<(String, String)>) {
     let dir = packs_dir(workspace_root);
     let mut ignored = Vec::new();
@@ -685,13 +764,14 @@ fn scan_packs(
         pending.push((name, outcome));
     }
 
-    // Bundle wins; among the rest, a name two pack skills share is an error for both.
+    // Bundle wins, except where the user chose this pack for the name; among the rest, a name two
+    // pack skills share is an error for both.
     let mut claims: HashMap<String, Vec<String>> = HashMap::new();
     for (pack, outcome) in &pending {
         if let Ok(candidates) = outcome {
             for candidate in candidates {
                 if let Ok(skill) = &candidate.outcome {
-                    if !bundle_names.contains(&skill.name) {
+                    if !shadowed_by_bundle(&skill.name, pack, bundle_names, chosen) {
                         claims
                             .entry(skill.name.clone())
                             .or_default()
@@ -714,7 +794,13 @@ fn scan_packs(
             Ok(candidates) => {
                 let mut skills = Vec::new();
                 for candidate in candidates {
-                    skills.push(report_candidate(&pack, candidate, bundle_names, &claims));
+                    skills.push(report_candidate(
+                        &pack,
+                        candidate,
+                        bundle_names,
+                        chosen,
+                        &claims,
+                    ));
                 }
                 skills.sort_by(|a, b| a.name.cmp(&b.name));
                 // Only the pack's own active skills may be routed to: a held skill is not in the
@@ -737,19 +823,33 @@ fn scan_packs(
     (reports, ignored)
 }
 
+/// Whether the bundle's skill `name` shadows the one `pack` ships: always, unless the user chose
+/// this pack for the name.
+fn shadowed_by_bundle(
+    name: &str,
+    pack: &str,
+    bundle_names: &HashSet<String>,
+    chosen: &BTreeMap<String, String>,
+) -> bool {
+    bundle_names.contains(name) && chosen.get(name).map(String::as_str) != Some(pack)
+}
+
 fn report_candidate(
     pack: &str,
     candidate: Candidate,
     bundle_names: &HashSet<String>,
+    chosen: &BTreeMap<String, String>,
     claims: &HashMap<String, Vec<String>>,
 ) -> PackSkillReport {
     let skill = match candidate.outcome {
         Err(reason) => {
+            // The name the skill declares, so a recorded skill is found even when it broke.
+            let name = candidate
+                .declared_name
+                .unwrap_or_else(|| candidate.label.clone());
             return PackSkillReport {
-                // The name the skill declares, so a recorded skill is found even when it broke.
-                name: candidate
-                    .declared_name
-                    .unwrap_or_else(|| candidate.label.clone()),
+                bundled_name: bundle_names.contains(&name),
+                name,
                 folder: candidate.label,
                 description: String::new(),
                 state: PackSkillState::Error,
@@ -760,7 +860,7 @@ fn report_candidate(
         }
         Ok(skill) => skill,
     };
-    let (state, reason) = if bundle_names.contains(&skill.name) {
+    let (state, reason) = if shadowed_by_bundle(&skill.name, pack, bundle_names, chosen) {
         (
             PackSkillState::Shadowed,
             "the bundle ships a skill with this name; the bundle's version is used".to_string(),
@@ -798,6 +898,7 @@ fn report_candidate(
         state,
         reason,
         relative_path: skill.relative_path.clone(),
+        bundled_name: bundle_names.contains(&skill.name),
         discovered: Some(skill),
     }
 }
@@ -1341,18 +1442,18 @@ pub(crate) fn installed_skill_names(workspace_root: &Path) -> HashSet<String> {
         .unwrap_or_default()
 }
 
-/// Whether `name` was removed on purpose from `pack`: the pack is present and read, holds skills,
-/// none of them is `name` and none is broken in a way that could hide it.
+/// Whether `name` no longer comes from `pack`: the pack is present and read, holds skills, none
+/// of them is a skill of that name it provides (one the bundle shadows is not: the installed copy
+/// is the bundle's) and none is broken in a way that could hide it.
 fn retired_from_present_pack(packs: &[PackReport], pack: &str, name: &str) -> bool {
     let Some(report) = packs.iter().find(|report| report.name == pack) else {
         return false;
     };
     report.refused.is_none()
         && !report.skills.is_empty()
-        && !report
-            .skills
-            .iter()
-            .any(|skill| skill.name == name || skill.folder == name)
+        && !report.skills.iter().any(|skill| {
+            (skill.name == name || skill.folder == name) && skill.state != PackSkillState::Shadowed
+        })
         && !report
             .skills
             .iter()
@@ -1413,10 +1514,15 @@ pub fn forget_pack(workspace_root: &Path, pack: &str) -> Result<usize, String> {
     if let Some(problem) = recorded.problem {
         return Err(problem);
     }
+    // A pack that provides nothing keeps no claim on a bundled name, also when there is nothing
+    // to forget (a choice that was never installed, or one a forget before this left behind): a
+    // later folder of its name inherits none.
     let Some(names) = recorded.packs.get(pack) else {
+        crate::preferred_pack_skills::drop_pack(workspace_root, pack)?;
         return Err(format!("no installed skills are recorded for pack {pack}"));
     };
     if recorded.forgotten.contains(pack) {
+        crate::preferred_pack_skills::drop_pack(workspace_root, pack)?;
         return Err(format!("pack {pack} is already forgotten"));
     }
     let count = names.len();
@@ -1429,6 +1535,7 @@ pub fn forget_pack(workspace_root: &Path, pack: &str) -> Result<usize, String> {
             forgotten,
         },
     )?;
+    crate::preferred_pack_skills::drop_pack(workspace_root, pack)?;
     Ok(count)
 }
 

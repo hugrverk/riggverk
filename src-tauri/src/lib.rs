@@ -39,6 +39,7 @@ mod pack_routing;
 mod path_safety;
 mod path_utils;
 mod platform_paths;
+mod preferred_pack_skills;
 mod rules_block;
 mod rules_convert;
 mod rules_diff;
@@ -140,8 +141,9 @@ use commands::{
     set_rules_user_managed, set_skills_enabled, update_opencode_model_selection, update_settings,
 };
 use commands::{
-    commit_skill_import, copy_skill_to_pack, forget_pack, list_pack_skills, preview_skill_import,
-    remove_imported_skill, save_pack_skill, set_imported_skill_routing, undo_last_import,
+    commit_skill_import, copy_skill_to_pack, forget_pack, list_pack_skills, prefer_pack_skill,
+    preview_skill_import, remove_imported_skill, save_pack_skill, set_imported_skill_routing,
+    undo_last_import,
 };
 use tauri::Manager;
 
@@ -252,6 +254,7 @@ pub fn run() {
             get_security_posture,
             list_pack_skills,
             forget_pack,
+            prefer_pack_skill,
             copy_skill_to_pack,
             preview_skill_import,
             commit_skill_import,

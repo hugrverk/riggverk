@@ -13,6 +13,8 @@ export interface SkillSummary {
   category: string; risk: string; targets: string[]; related: string[];
   /** Set on a skill from a pack: its state and why it is not active. */
   packState?: PackSkillState; packReason?: string;
+  /** Set on a skill from a pack: the pack, and whether the bundle ships a skill of the same name. */
+  packName?: string; bundledName?: boolean;
   /** Set on a skill from a pack: the frontmatter keys the harness acts on by itself. */
   privileged?: PrivilegedSkillKey[];
   /** Set on a skill of the imported pack: where it was imported from. */
@@ -1055,6 +1057,8 @@ export interface PackSkillEntry {
   privileged?: PrivilegedSkillKey[];
   /** For a skill of the imported pack: where it was imported from. */
   provenance?: ImportProvenance;
+  /** The bundle ships a skill of this name: a shadowed one can be used in its place, an active one is. */
+  bundled_name?: boolean;
 }
 
 export interface PackEntry {
@@ -1130,6 +1134,11 @@ export interface PackLibrary {
   packs: PackEntry[];
   skills: PackSkillEntry[];
   ignored: { name: string; reason: string }[];
+  /**
+   * Every stored choice of a pack skill over the bundled skill of its name. `in_use` is false when the choice changes
+   * nothing now (the pack has no such skill and none of it is installed): it is listed so it can be cleared.
+   */
+  choices?: { name: string; pack: string; in_use: boolean }[];
   /** What "Undo import" would take back; null or absent when there is nothing to undo. */
   undo_import?: UndoImport | null;
 }
