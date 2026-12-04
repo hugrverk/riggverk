@@ -1189,6 +1189,8 @@ export type ImportSourceKind = "folder" | "file" | "collection";
 
 /** Where an imported skill came from (`imported_at` in Unix seconds). */
 export interface ImportProvenance {
+  /** The source is an agent's own skills folder: the original stays there, and only the other folders get a copy. */
+  original_kept?: boolean;
   source: string;
   kind: ImportSourceKind;
   imported_at: number;

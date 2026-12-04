@@ -180,7 +180,8 @@ pub fn get_effective_skill_loads() -> Result<crate::skill_loads::EffectiveSkillL
         .map(|state| state.artifacts)
         .unwrap_or_default();
     let proof = crate::skill_loads::OwnershipProof::new(&sources, &records)?
-        .with_kept(crate::kept_files::KeptFiles::load(&workspace_root));
+        .with_kept(crate::kept_files::KeptFiles::load(&workspace_root))
+        .with_import_origins(crate::setup_transaction::ImportOrigins::of(&sources, &home));
     Ok(crate::skill_loads::effective_skill_loads(
         &home,
         &settings.enabled_harness_ids,

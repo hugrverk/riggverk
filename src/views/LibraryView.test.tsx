@@ -1141,6 +1141,21 @@ describe("Library pack skill named like a bundled one", () => {
     await waitFor(() => expect(within(rowOf("diagnose")).queryByRole("button", { name: "Clear choice" })).toBeNull());
   });
 
+  it("says on an import from an agent's own folder that the original stays there", async () => {
+    fixture.packs.skills.push({
+      id: "pack:imported/foo",
+      name: "foo",
+      description: "Mine.",
+      pack: "imported",
+      state: "active",
+      reason: "",
+      path: "foo/SKILL.md",
+      provenance: { source: "~/.claude/skills/foo", kind: "folder", imported_at: 1, digest: "sha256:0", original_kept: true },
+    });
+    await renderLibrary({ topic: "skills" });
+    expect(rowOf("foo").textContent).toContain("from ~/.claude/skills/foo (your original stays there as it is)");
+  });
+
   it("offers neither verb on a pack skill whose name the bundle does not ship", async () => {
     await renderLibrary({ topic: "skills" });
     expect(within(rowOf("my-checklist")).queryByRole("button", { name: "Use mine…" })).toBeNull();

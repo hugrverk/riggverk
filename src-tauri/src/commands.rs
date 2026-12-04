@@ -87,6 +87,7 @@ pub use setup::{
     apply_setup, apply_uninstall, get_installation_status, preview_setup, preview_uninstall,
     rollback_setup_transaction,
 };
+pub(crate) use skill_import::import_origins;
 #[cfg(test)]
 pub(crate) use skill_import::renamed_skill_md;
 pub use skill_import::{
