@@ -29,6 +29,8 @@ export interface SkillToggle {
   disableable: readonly string[];
   enableable: readonly string[];
   set: (names: string[], enabled: boolean) => unknown;
+  /** Turns every bundled skill off or on (`--bundled`); absent where that is not offered. */
+  setBundled?: (enabled: boolean) => unknown;
 }
 
 /** The names of a `:disable a b` line. */
@@ -193,21 +195,29 @@ export function useLibraryKeys({
       return {
         name: verb,
         summary: enabled
-          ? "enable disabled skills again (the next Update installs them)"
-          : "disable skills for every harness (asks first; the next Update removes them)",
+          ? "enable disabled skills again, or --bundled for every bundled skill (the next Update installs them)"
+          : "disable skills for every harness, or --bundled for every bundled skill (asks first; the next Update removes them)",
         group: "Library",
-        args: [{ name: "names", kind: "rest", description: "skill names" }],
+        args: [
+          { name: "bundled", kind: "flag", description: "every bundled skill" },
+          { name: "names", kind: "rest", description: "skill names" },
+        ],
         complete: ({ args }) => allowed().filter(name => !args.includes(name)).map(value => ({ value })),
         enabled: () => (toggle.current ? true : "skills cannot be enabled or disabled now"),
         validate: parsed => {
           const names = namesOf(parsed.named.names);
-          if (names.length === 0) return `${verb}: name a skill`;
+          if (parsed.flags.bundled) {
+            if (names.length > 0) return `${verb}: name skills or use --bundled, not both`;
+            return toggle.current?.setBundled ? null : `${verb}: bundled skills cannot be ${verb}d now`;
+          }
+          if (names.length === 0) return `${verb}: name a skill or use --bundled`;
           const refused = names.find(name => !allowed().includes(name));
           if (refused === undefined) return null;
           return enabled ? `${verb}: ${refused} is not disabled` : `${verb}: ${refused} is not a bundled or active pack skill that is enabled`;
         },
         run: parsed => {
-          void toggle.current?.set(namesOf(parsed.named.names), enabled);
+          if (parsed.flags.bundled) void toggle.current?.setBundled?.(enabled);
+          else void toggle.current?.set(namesOf(parsed.named.names), enabled);
         },
       };
     }),

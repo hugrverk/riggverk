@@ -372,6 +372,7 @@ function Harness({ showConfigs = true, onOpenHarnessView, withoutCopy = false, t
       onPreferPackSkill={lib.preferPackSkill}
       skillChoices={lib.skillChoices}
       onSetSkillsEnabled={lib.setSkillsEnabled}
+      onSetBundledEnabled={lib.setBundledEnabled}
       commentPolicy={lib.commentPolicy}
       onSetCommentPolicy={lib.setCommentPolicy}
       answerStyle={lib.answerStyle}
@@ -1234,6 +1235,35 @@ describe("Library disabled skills", () => {
     await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([{ names: ["tdd"], enabled: true }]));
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(within(bundledRow("tdd")).getByRole("button", { name: "Disable" })).toBeTruthy());
+  });
+
+  it("Disable all asks once, leaves a name a pack skill stands in for, and Enable all goes back without asking", async () => {
+    fixture.packs = { ...fixture.packs, choices: [{ name: "tdd", pack: "mine", in_use: true }] };
+    await renderLibrary({ topic: "skills" });
+    const all = await waitFor(() => bundledSection().getByRole("button", { name: "Disable all" }));
+    expect(bundledSection().queryByRole("button", { name: "Enable all" })).toBeNull();
+    fireEvent.click(all);
+    const dialog = await screen.findByRole("dialog", { name: "Disable the bundled skill?" });
+    expect(dialog.textContent).toContain("The skills of your packs stay. Enable all brings them back.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disable all" }));
+    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([{ names: ["diagnose"], enabled: false }]));
+    const enable = await waitFor(() => bundledSection().getByRole("button", { name: "Enable all" }));
+    expect(bundledSection().queryByRole("button", { name: "Disable all" })).toBeNull();
+    fireEvent.click(enable);
+    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([
+      { names: ["diagnose"], enabled: false },
+      { names: ["diagnose"], enabled: true },
+    ]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("`:disable --bundled` turns every bundled skill off after one question", async () => {
+    await renderLibrary({ topic: "skills" });
+    await waitFor(() => expect(bundledSection().getByRole("button", { name: "Disable all" })).toBeTruthy());
+    run("disable --bundled");
+    const dialog = await screen.findByRole("dialog", { name: "Disable all 2 bundled skills?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disable all" }));
+    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([{ names: ["diagnose", "tdd"], enabled: false }]));
   });
 
   it("`:disable a b` disables both", async () => {

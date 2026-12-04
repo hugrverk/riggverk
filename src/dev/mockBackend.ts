@@ -1041,7 +1041,8 @@ function plannedOperation(surface: SetupSurfaceId): PlannedOperation {
   const activePack = packLibrary.skills.filter(skill => skill.state === "active" && !skill.privileged?.length);
   const packSkills = activePack.filter(skill => !disabledSkills.has(skill.name));
   const removedPack = activePack.filter(skill => disabledSkills.has(skill.name));
-  const inFolders = skills.length + packSkills.length;
+  // A bundled skill the Library disabled is not written (a fresh install writes only the ones that are on).
+  const inFolders = skills.filter(skill => !disabledSkills.has(skill.name)).length + packSkills.length;
   const readersOf = (folder: SkillReadFolder) => settings.enabled_harness_ids.filter(harness => SKILL_READ_FOLDERS[harness].includes(folder));
   const packWritesOn = (line: number, folder: SkillReadFolder): PackWrite[] => {
     const packs = [...new Set(packSkills.map(skill => skill.pack))];

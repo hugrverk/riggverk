@@ -81,11 +81,11 @@ export function GroupView({ group, scope, onVerb, onGroupAction }: GroupViewProp
       <div className="lib-group-head">
         <h3 id={labelId}>{group.label}</h3>
         {group.hint && <span>{group.hint}</span>}
-        {group.action && (
-          <button type="button" className="lib-verb" onClick={() => onGroupAction(group.action!.id)}>
-            {group.action.label}
+        {[...(group.action ? [group.action] : []), ...(group.actions ?? [])].map(action => (
+          <button key={action.id} type="button" className="lib-verb" onClick={() => onGroupAction(action.id)}>
+            {action.label}
           </button>
-        )}
+        ))}
       </div>
       <div className="lib-group">
         {group.notes && group.notes.length > 0 && (

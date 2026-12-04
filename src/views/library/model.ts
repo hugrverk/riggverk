@@ -1,3 +1,4 @@
+import { bundledToggle } from "../../lib/bundledSkills";
 import { displayPath } from "../../lib/displayPath";
 import { dataFolderUnknownSentence, type DataFolderVerdict } from "../../lib/installationView";
 import { isPersonalDoc } from "../../lib/libraryDirtyGuards";
@@ -106,7 +107,7 @@ export interface LibraryRow {
   haystack: string;
 }
 
-export type GroupActionId = "new-doc" | "import-skill";
+export type GroupActionId = "new-doc" | "import-skill" | "disable-bundled" | "enable-bundled";
 
 export interface LibraryGroup {
   key: string;
@@ -115,6 +116,8 @@ export interface LibraryGroup {
   hint?: string;
   /** A button in the group header. */
   action?: { label: string; id: GroupActionId };
+  /** More actions after `action`, in order. */
+  actions?: { label: string; id: GroupActionId }[];
   rows: LibraryRow[];
   /** Shown instead of the rows while there are none (never in search results). */
   empty?: string;
@@ -598,6 +601,13 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
       const bundled = input.skills.filter(skill => skill.packState === undefined);
       const disabled = input.skillChoices?.disabled ?? [];
       const bundledDisabled = bundled.filter(skill => disabled.some(entry => entry.name === skill.name)).length;
+      const all = bundledToggle(bundled.map(skill => skill.name), disabled.map(entry => entry.name), input.packLibrary);
+      const bundledActions = canToggle(input)
+        ? [
+            ...(all.enabled.length > 0 ? [{ label: "Disable all", id: "disable-bundled" as const }] : []),
+            ...(all.disabled.length > 0 ? [{ label: "Enable all", id: "enable-bundled" as const }] : []),
+          ]
+        : [];
       const unknown = disabled.filter(entry => entry.source === "unknown");
       const problem = input.skillChoices?.problem;
       const groups: LibraryGroup[] = [
@@ -613,6 +623,7 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
           label: "Bundled",
           hint: bundledDisabled > 0 ? `${bundled.length} · ${bundledDisabled} disabled · read-only` : `${bundled.length} · read-only`,
           rows: bundled.map(skill => skillRow(skill, input)),
+          ...(bundledActions.length > 0 ? { actions: bundledActions } : {}),
           empty: "No skills found.",
           notes: problem ? [{ key: "disabled-skills", label: "disabled skills", text: `unavailable: ${problem}` }] : undefined,
           notesLabel: problem ? "Disabled skills problem" : undefined,

@@ -206,6 +206,8 @@ Library → Skills → **Disable** on a bundled skill or an active pack skill (o
 
 The next **Update all** removes the copies Riggverk installed, with a backup, and leaves every routing line that names the skill out of the rules: the base's "Skill routing" bullets and a pack's `routing.md` lines alike (the Packs view says how many lines it left out). `z` restores the copies, but the skill stays disabled. A copy you edited stays as it is and the review says so; delete it yourself to stop loading it. **Enable** (or `:enable <names…>`) turns it on again, and the next Update installs it.
 
+**Disable all** beside the Bundled heading (or `:disable --bundled`) turns every bundled skill off with one question, and **Enable all** (or `:enable --bundled`) turns them on again. A name you gave to a skill of your own pack with **Use mine…** is left out: disabling goes by name, so it would turn your skill off too. Your pack skills, the rules and the agents are not affected. Before the first install the Overview offers the same choice: **All**, **None**, or **Choose…** to pick them one by one here.
+
 A shadowed, broken or missing pack skill cannot be disabled; a shadowed skill's name is the bundled one's, so disabling that name turns the bundled skill off and the pack skill stays shadowed (use **Use mine…** to install it instead). A disabled name that leaves the catalog stays listed as disabled, and stays disabled if it comes back. Uninstall removes the app's copies of every skill, disabled ones included, and keeps the choice. If `disabled-skills.json` cannot be read, skills and rules updates are unavailable until you fix or remove it.
 
 ### Which folders

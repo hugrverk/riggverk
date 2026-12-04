@@ -456,6 +456,48 @@ mod tests {
     }
 
     #[test]
+    fn a_first_install_with_every_bundled_skill_off_writes_none_and_asks_for_nothing_after() {
+        let env = Env::new("none-first");
+        let every: Vec<String> = env
+            .sources()
+            .catalog()
+            .expect("catalog")
+            .into_iter()
+            .map(|entry| entry.skill.name)
+            .collect();
+        crate::disabled_skills::set(&env.ws, &every, false).expect("none of them");
+        let status = || {
+            crate::commands::setup::get_installation_status(vec![surface_name(
+                SetupSurfaceId::Skills,
+            )])
+            .expect("status")
+            .surfaces
+            .into_iter()
+            .find(|surface| surface.surface == SetupSurfaceId::Skills)
+            .expect("skills status")
+        };
+        // Nothing to write: the surface is current and empty, so the Overview neither asks for an
+        // Update nor counts it as something installed.
+        assert!(env.plan().is_empty(), "{:?}", env.plan());
+        let before = status();
+        assert_eq!(
+            before.state,
+            crate::installation_status::InstallationState::Current,
+            "{}",
+            before.detail
+        );
+        assert_eq!(before.detail, "nothing to install");
+        assert!(
+            before.empty,
+            "the Overview reads this as nothing installed, not as installed"
+        );
+        let plan = env.preview();
+        assert!(!plan.has_pending_changes, "{:?}", plan.operations);
+        assert!(plan.operations.is_empty());
+        assert!(files_below(&env.root(SkillRoot::Claude)).is_empty());
+    }
+
+    #[test]
     fn an_unusable_file_makes_skills_unavailable_and_plans_nothing() {
         let env = Env::new("unusable");
         env.apply();
