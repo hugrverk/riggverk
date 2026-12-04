@@ -1,6 +1,38 @@
 {
   "releases": [
     {
+      "version": "2026.12.2",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Choose the agent whose own rules every agent gets",
+            "Copy the user's own rules into every other agent",
+            "Re-import an imported skill from its source",
+            "Import a skill under a bundled name",
+            "Turn every bundled skill off or on, also before the first install",
+            "Let the user choose a pack skill over a bundled one",
+            "Make a cleared model override take effect",
+            "Take the app's values out of OpenCode's config"
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Leave the folder an import was read from to the user",
+            "Pass no Playwright config file and retire the earlier one",
+            "Safety notes after a check, left-alone note, default agent warning"
+          ]
+        },
+        {
+          "title": "Other",
+          "items": [
+            "Correct four statements that contradicted the app"
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.12.1",
       "sections": [
         {
