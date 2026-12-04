@@ -3228,19 +3228,32 @@ fn attach_opencode_details(
     sources: Option<&crate::skill_sources::SkillSources>,
 ) {
     let surface = SetupSurfaceId::OpenCodeConfig;
-    if !plan.operations.iter().any(|op| {
-        matches!(op.surface, SetupSurfaceId::OpenCodeConfig) && op.kind == OperationKind::Update
-    }) {
+    let named = |op: &PlannedOperation| {
+        matches!(op.surface, SetupSurfaceId::OpenCodeConfig)
+            && matches!(op.kind, OperationKind::Update | OperationKind::Remove)
+    };
+    if !plan.operations.iter().any(named) {
         return;
+    }
+    // Planned with Cursor's MCP file when this plan has an operation for it, as the apply plans
+    // it: whether the Playwright config file of earlier versions goes depends on whether Cursor's
+    // entry, which may name it, is written too.
+    let mut surfaces = vec![surface];
+    if plan
+        .operations
+        .iter()
+        .any(|op| matches!(op.surface, SetupSurfaceId::CursorMcp))
+    {
+        surfaces.push(SetupSurfaceId::CursorMcp);
     }
     let (Some(sources), Ok(scope)) = (
         sources,
-        setup_transaction::scope_for_surfaces(&[surface], home),
+        setup_transaction::scope_for_surfaces(&surfaces, home),
     ) else {
         return;
     };
-    let Ok(planned) = setup_transaction::plan_artifacts_for_surfaces_with(
-        &[surface],
+    let Ok(mut planned) = setup_transaction::plan_artifacts_for_surfaces_with(
+        &surfaces,
         workspace_root,
         home,
         &scope,
@@ -3248,6 +3261,7 @@ fn attach_opencode_details(
     ) else {
         return;
     };
+    planned.retain(|p| p.surface == surface);
     let details: Vec<String> = planned
         .iter()
         .flat_map(|p| {
@@ -3273,9 +3287,7 @@ fn attach_opencode_details(
             }
         })
         .collect();
-    for op in plan.operations.iter_mut().filter(|op| {
-        matches!(op.surface, SetupSurfaceId::OpenCodeConfig) && op.kind == OperationKind::Update
-    }) {
+    for op in plan.operations.iter_mut().filter(|op| named(op)) {
         op.details = details.clone();
         op.details
             .extend(opencode_config_left_line(&planned, workspace_root, home));

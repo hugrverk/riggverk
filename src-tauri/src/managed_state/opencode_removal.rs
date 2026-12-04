@@ -210,9 +210,37 @@ fn older_playwright_is_apps(
     };
     record_gate_holds(workspace_root, home, record)
         || rendered_playwright_entry(workspace_root, home).is_some_and(|rendered| {
-            crate::claude_settings::value_digest(&rendered)
-                == crate::claude_settings::value_digest(entry)
+            let digest = crate::claude_settings::value_digest(entry);
+            crate::claude_settings::value_digest(&rendered) == digest
+                || ArtifactId::OpenCodePlaywrightMcp
+                    .resolve_dest(home, workspace_root)
+                    .ok()
+                    .and_then(|file| with_the_earlier_config_pair(&rendered, &file))
+                    .is_some_and(|earlier| crate::claude_settings::value_digest(&earlier) == digest)
         })
+}
+
+/// `rendered` as 2026.12.1 and earlier wrote the entry: with `--config <file>` after the package,
+/// where `<file>` is the Playwright config file those versions installed. `None` when the entry
+/// has no package word to place the pair after.
+fn with_the_earlier_config_pair(
+    rendered: &serde_json::Value,
+    file: &Path,
+) -> Option<serde_json::Value> {
+    let mut earlier = rendered.clone();
+    let command = earlier.get_mut("command")?.as_array_mut()?;
+    let package = command.iter().position(|word| {
+        word.as_str()
+            .is_some_and(|word| word.starts_with("@playwright/mcp@"))
+    })?;
+    command.splice(
+        package + 1..package + 1,
+        [
+            serde_json::Value::from("--config"),
+            serde_json::Value::from(file.to_string_lossy().into_owned()),
+        ],
+    );
+    Some(earlier)
 }
 
 /// Whether the planner's gate holds for `record`, the record of `opencode.json`: its `hash` is the
@@ -866,6 +894,54 @@ mod tests {
             outcomes(&[("share", PathOutcome::LeftUnknown)])
         );
         assert_eq!(text(&removal.config), r#"{"share":"disabled"}"#);
+    }
+
+    #[test]
+    fn the_earlier_entry_has_the_config_pair_right_after_the_package() {
+        let entry = |words: &[&str]| {
+            json!({
+                "type": "local",
+                "command": words,
+                "environment": {"PLAYWRIGHT_BROWSERS_PATH": "/b"},
+                "enabled": true,
+            })
+        };
+        let rendered = entry(&[
+            "/bin/sh",
+            "-c",
+            "script",
+            "/prefix",
+            "/output",
+            "@playwright/mcp@0.0.83",
+            "--browser",
+            "chrome",
+            "--isolated",
+            "--no-webmcp",
+        ]);
+        // The words of the entry in `templates/opencode.json` of 2026.12.1, in its order.
+        let as_2026_12_1_wrote_it = entry(&[
+            "/bin/sh",
+            "-c",
+            "script",
+            "/prefix",
+            "/output",
+            "@playwright/mcp@0.0.83",
+            "--config",
+            "/somewhere/.config/playwright-mcp/config.json",
+            "--browser",
+            "chrome",
+            "--isolated",
+            "--no-webmcp",
+        ]);
+        let earlier = with_the_earlier_config_pair(
+            &rendered,
+            Path::new("/somewhere/.config/playwright-mcp/config.json"),
+        )
+        .expect("an entry with a package word");
+        assert_eq!(earlier.to_string(), as_2026_12_1_wrote_it.to_string());
+        assert!(
+            with_the_earlier_config_pair(&json!({"command": ["npx"]}), Path::new("/f")).is_none()
+        );
     }
 
     #[test]

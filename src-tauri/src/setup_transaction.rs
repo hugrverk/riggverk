@@ -2438,7 +2438,7 @@ fn opencode_plan_when_off(
     use crate::managed_state::opencode_removal::{plan_removal, RemovalPlan};
     if !matches!(
         artifact,
-        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui | ArtifactId::OpenCodePlaywrightMcp
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui
     ) {
         return None;
     }
@@ -2465,11 +2465,7 @@ fn opencode_plan_when_off(
     };
     let identity = crate::managed_state::artifact_identity(artifact);
     let record = records.iter().find(|record| record.identity == identity);
-    let (true, Some(record), false) = (
-        harness,
-        record,
-        *artifact == ArtifactId::OpenCodePlaywrightMcp,
-    ) else {
+    let (true, Some(record)) = (harness, record) else {
         return Some(no_change());
     };
     Some(match plan_removal(artifact, workspace_root, home, record) {
@@ -2508,7 +2504,7 @@ fn opencode_plan_when_off(
 pub(crate) fn opencode_planned_while_off(artifact: &ArtifactId) -> bool {
     matches!(
         artifact,
-        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui | ArtifactId::OpenCodePlaywrightMcp
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui
     ) && mcp_entry_wanted(artifact).is_some_and(|(wanted, _)| !wanted)
 }
 
@@ -2645,6 +2641,73 @@ fn managed_hash_for_artifact(
             })
             .map(|record| record.hash.clone())
     })
+}
+
+/// What a plan does with the Playwright config file earlier versions installed.
+enum EarlierPlaywrightConfig {
+    /// The app's bytes and no config names the file: removed, with a backup.
+    Remove(PreviousState),
+    /// Left where it is: the user's (changed bytes, a link), or a config still names it.
+    Left,
+    Absent,
+}
+
+/// Decides the Playwright config file of earlier versions: removed only while its bytes are what
+/// the app wrote (the record's hash or a shipped version) and no config the app knows names it.
+/// A file that is not provably the app's is the user's and is no conflict. `rewritten` lists the
+/// artifacts whose file this plan writes with this version's entry (see
+/// [`crate::earlier_playwright_config::still_named`]).
+fn earlier_playwright_config<R: SourceRoot + ?Sized>(
+    workspace_root: &Path,
+    sources: &R,
+    home: &Path,
+    managed_hash: Option<&str>,
+    rewritten: &[ArtifactId],
+) -> EarlierPlaywrightConfig {
+    let artifact = ArtifactId::OpenCodePlaywrightMcp;
+    let (kind, previous_state) =
+        detect_stale_artifact_state(&artifact, workspace_root, sources, home, managed_hash);
+    match kind {
+        OperationKind::Remove => {
+            let named = artifact
+                .resolve_dest(home, workspace_root)
+                .map_or(true, |dest| {
+                    crate::earlier_playwright_config::still_named(
+                        home,
+                        workspace_root,
+                        &dest,
+                        rewritten,
+                    )
+                });
+            if named {
+                EarlierPlaywrightConfig::Left
+            } else {
+                EarlierPlaywrightConfig::Remove(previous_state)
+            }
+        }
+        OperationKind::Conflict => EarlierPlaywrightConfig::Left,
+        _ => EarlierPlaywrightConfig::Absent,
+    }
+}
+
+/// The artifacts among `planned` whose file an install writes with this version's Playwright
+/// entry: `opencode.json` and Cursor's `mcp.json`, written (not a conflict, not left) while their
+/// target is on. A removal of the app's values while a target is off is not one: an entry the user
+/// changed stays there.
+fn playwright_entries_rewritten(planned: &[PlannedArtifact]) -> Vec<ArtifactId> {
+    planned
+        .iter()
+        .filter(|operation| {
+            matches!(
+                operation.artifact,
+                ArtifactId::OpenCodeConfig | ArtifactId::CursorMcp
+            ) && matches!(
+                operation.kind,
+                OperationKind::Create | OperationKind::Update
+            ) && mcp_entry_wanted(&operation.artifact).is_some_and(|(wanted, _)| wanted)
+        })
+        .map(|operation| operation.artifact.clone())
+        .collect()
 }
 
 fn detect_stale_artifact_state<R: SourceRoot + ?Sized>(
@@ -2969,13 +3032,31 @@ pub fn plan_artifacts_for_uninstall(
             continue;
         }
         let managed_hash = managed_hash_for(&identity, &records);
-        let (kind, previous_state) = detect_stale_artifact_state(
-            &artifact,
-            workspace_root,
-            &sources,
-            home,
-            managed_hash.as_deref(),
-        );
+        let (kind, previous_state) = if artifact == ArtifactId::OpenCodePlaywrightMcp {
+            // An uninstall takes entries out but rewrites none, so every mention counts: the file
+            // goes only when the installed configs name it nowhere.
+            match earlier_playwright_config(
+                workspace_root,
+                &sources,
+                home,
+                managed_hash.as_deref(),
+                &[],
+            ) {
+                EarlierPlaywrightConfig::Remove(previous_state) => {
+                    (OperationKind::Remove, previous_state)
+                }
+                EarlierPlaywrightConfig::Left => (OperationKind::Conflict, PreviousState::Conflict),
+                EarlierPlaywrightConfig::Absent => (OperationKind::NoChange, PreviousState::Absent),
+            }
+        } else {
+            detect_stale_artifact_state(
+                &artifact,
+                workspace_root,
+                &sources,
+                home,
+                managed_hash.as_deref(),
+            )
+        };
         match kind {
             OperationKind::Remove => {
                 let surface = artifact.surface();
@@ -3420,13 +3501,29 @@ pub fn plan_artifacts_for_surfaces_with(
         }
         seen.insert(identity.clone());
         let managed_hash = managed_hash_for(&identity, &records);
-        let (kind, previous_state) = detect_stale_artifact_state(
-            &artifact,
-            workspace_root,
-            sources,
-            home,
-            managed_hash.as_deref(),
-        );
+        let (kind, previous_state) = if artifact == ArtifactId::OpenCodePlaywrightMcp {
+            match earlier_playwright_config(
+                workspace_root,
+                sources,
+                home,
+                managed_hash.as_deref(),
+                &playwright_entries_rewritten(&planned),
+            ) {
+                EarlierPlaywrightConfig::Remove(previous_state) => {
+                    (OperationKind::Remove, previous_state)
+                }
+                // Left without a word: it is the user's, or goes once nothing names it.
+                EarlierPlaywrightConfig::Left | EarlierPlaywrightConfig::Absent => continue,
+            }
+        } else {
+            detect_stale_artifact_state(
+                &artifact,
+                workspace_root,
+                sources,
+                home,
+                managed_hash.as_deref(),
+            )
+        };
         if matches!(kind, OperationKind::NoChange | OperationKind::Unavailable) {
             continue;
         }

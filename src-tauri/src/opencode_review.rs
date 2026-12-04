@@ -60,6 +60,10 @@ pub(crate) fn artifact_lines(
                 )]
             }
         }
+        OperationKind::Remove if *artifact == ArtifactId::OpenCodePlaywrightMcp => vec![format!(
+            "- {} (removed: no config points to it)",
+            display(dest, home)
+        )],
         _ => Vec::new(),
     }
 }
@@ -127,7 +131,34 @@ fn config_file_lines(
         &installed,
         &rendered,
     );
-    config_lines(&installed, &rendered, &app, &stale)
+    let mut lines = config_lines(&installed, &rendered, &app, &stale);
+    // An entry the record proves the app wrote is updated, not taken from the user.
+    if apps_playwright_entry(&installed, workspace_root) {
+        for line in &mut lines {
+            if line == "~ opencode.json mcp.playwright (your entry is replaced by Riggverk's)" {
+                *line = "~ opencode.json mcp.playwright (updated)".to_string();
+            }
+        }
+    }
+    lines
+}
+
+/// Whether the record of `opencode.json` owns `mcp.playwright` with the digest of the entry the
+/// file holds: the app wrote it and it is unchanged since.
+fn apps_playwright_entry(installed: &Value, workspace_root: &Path) -> bool {
+    let Some(entry) = installed.get("mcp").and_then(|mcp| mcp.get("playwright")) else {
+        return false;
+    };
+    let identity = crate::managed_state::artifact_identity(&ArtifactId::OpenCodeConfig);
+    crate::managed_state::read_managed_state(workspace_root).is_some_and(|state| {
+        state
+            .artifacts
+            .iter()
+            .find(|record| record.identity == identity)
+            .and_then(|record| record.owned_values.as_ref())
+            .and_then(|owned| owned.get("mcp.playwright"))
+            .is_some_and(|digest| *digest == crate::claude_settings::value_digest(entry))
+    })
 }
 
 /// One line per managed key an install changes in `installed`: the keys the plan compares (the

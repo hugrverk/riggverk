@@ -222,14 +222,6 @@ PLAYWRIGHT_RULES = (
         '{"path": "/Users/someone-else/project"}',
         allow=r"/(Users|home)/(example|Shared|user|username|you)",
     ),
-    Rule(
-        "playwright-chromium",
-        "require",
-        r'"browserName"\s*:\s*"chromium"',
-        (f"{W}templates/playwright-mcp.config.json",),
-        "playwright MCP config must default browserName to chromium",
-        '"browserName": "chromium"',
-    ),
 )
 
 # --- playwright-pin --------------------------------------------------------------------------

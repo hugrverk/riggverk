@@ -3342,51 +3342,20 @@ mod tests {
         }
 
         #[test]
-        fn kilos_entry_is_the_opencode_entry_apart_from_the_sidecar_flag() {
+        fn kilos_entry_is_the_opencode_entry() {
             let kilo = bundled_json("templates/mcp/kilo.playwright.json");
             let opencode = bundled_json("templates/opencode.json");
-            let opencode = &opencode["mcp"]["playwright"];
-            let keys = |value: &Value| -> std::collections::BTreeSet<String> {
-                value.as_object().unwrap().keys().cloned().collect()
-            };
-            assert_eq!(keys(&kilo), keys(opencode));
-            for key in ["type", "environment", "enabled"] {
-                assert_eq!(kilo[key], opencode[key], "{key}");
-            }
-            let mut command: Vec<Value> = opencode["command"].as_array().unwrap().clone();
-            let at = command
-                .iter()
-                .position(|word| word == "--config")
-                .expect("the OpenCode entry points at the sidecar");
-            assert_eq!(
-                command[at + 1],
-                json!("__PLAYWRIGHT_MCP_CONFIG_PATH__"),
-                "the sidecar flag takes the config path"
-            );
-            command.drain(at..at + 2);
-            assert_eq!(
-                &command[command.len() - 4..],
-                crate::commands::cursor_profile::PLAYWRIGHT_MCP_BROWSER_FLAGS.map(Value::from),
-                "the browser flags follow the sidecar flag"
-            );
-            assert_eq!(kilo["command"], Value::Array(command.clone()));
-            // Key order and every value too: the entry is the OpenCode one in all but the sidecar.
-            let mut expected = opencode.clone();
-            expected["command"] = Value::Array(command);
-            assert_eq!(kilo.to_string(), expected.to_string());
+            assert_eq!(kilo.to_string(), opencode["mcp"]["playwright"].to_string());
         }
 
         #[test]
-        fn the_central_harnesses_keep_the_sidecar_entries() {
-            // Cursor and OpenCode are unchanged: they still point at the sidecar config.
+        fn the_central_harnesses_match_the_light_entries() {
             let cursor = bundled_json("templates/cursor/mcp/playwright.mcp.json");
-            assert!(cursor
-                .to_string()
-                .contains("__PLAYWRIGHT_MCP_CONFIG_PATH__"));
+            let antigravity = bundled_json("templates/mcp/antigravity.playwright.json");
+            assert_eq!(cursor["mcpServers"]["playwright"], antigravity);
             let opencode = bundled_json("templates/opencode.json");
-            assert!(opencode["mcp"]["playwright"]
-                .to_string()
-                .contains("__PLAYWRIGHT_MCP_CONFIG_PATH__"));
+            let kilo = bundled_json("templates/mcp/kilo.playwright.json");
+            assert_eq!(opencode["mcp"]["playwright"], kilo);
         }
 
         #[test]

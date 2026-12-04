@@ -1542,10 +1542,11 @@ mod tests {
                 .any(|item| display_path_ends_with(&item.path, &["tdd", "SKILL.md"])),
             "modified skill must appear in preserved preview"
         );
-        assert!(
-            !uninstall_preview.merged.is_empty(),
-            "merge-managed configs should be reported when present"
-        );
+        assert!(uninstall_plan.merged.is_empty());
+        assert!(uninstall_preview.merged.is_empty());
+        assert!(!resolved_home
+            .join(".config/playwright-mcp/config.json")
+            .exists());
         assert!(uninstall_preview.plan_fingerprint.is_some());
         assert!(uninstall_preview.preview_token.is_some());
 

@@ -1428,13 +1428,23 @@ pub(crate) mod replaced_values {
             crate::managed_state::write_managed_state_atomic(&self.ws, &state).expect("write");
         }
 
-        /// Makes the next apply of the surface do something (the Playwright sidecar is created
-        /// again) without touching `opencode.json` or `tui.json`.
-        pub(super) fn remove_playwright_sidecar(&self) {
-            fs::remove_file(
-                crate::commands::cursor_profile::default_playwright_mcp_config_path(&self.home),
+        /// Makes the next apply recreate tui.json without changing opencode.json.
+        pub(super) fn remove_tui_config(&self) {
+            fs::remove_file(self.home.join(".config/opencode/tui.json")).expect("remove tui.json");
+        }
+
+        /// Makes the next apply of the surface do something without touching `opencode.json` or
+        /// `tui.json`: it removes the Playwright config file an earlier version left, written
+        /// here as every version shipped it.
+        pub(super) fn leave_an_earlier_playwright_config(&self) {
+            let file =
+                crate::commands::cursor_profile::default_playwright_mcp_config_path(&self.home);
+            fs::create_dir_all(file.parent().unwrap()).expect("folder");
+            fs::write(
+                file,
+                "{\n  \"browser\": {\n    \"browserName\": \"chromium\",\n    \"isolated\": true\n  }\n}\n",
             )
-            .expect("remove sidecar");
+            .expect("earlier file");
         }
 
         /// What a preview of the surface shows, without its one-time fingerprint and token.
@@ -1866,8 +1876,8 @@ pub(crate) mod replaced_values {
         env.make_records_older();
         let older = env.record_text(&ArtifactId::OpenCodeConfig);
         let older_tui = env.record_text(&ArtifactId::OpenCodeTui);
-        // A NoChange plan of both files, beside a write of the sidecar.
-        env.remove_playwright_sidecar();
+        // A NoChange plan of both files, beside the removal of an earlier file of the surface.
+        env.leave_an_earlier_playwright_config();
         let planned = crate::setup_transaction::plan_artifacts_for_surfaces(
             &[crate::setup_lifecycle::SetupSurfaceId::OpenCodeConfig],
             &env.ws,
@@ -2209,7 +2219,7 @@ pub(crate) mod replaced_values {
         let mut state = read_managed_state(&env.ws).unwrap();
         state.artifacts.retain(|record| record.identity != identity);
         crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
-        env.remove_playwright_sidecar();
+        env.remove_tui_config();
         env.apply();
         let record = env.record();
         assert_eq!(record.owned_values, Some(Default::default()));
@@ -3730,7 +3740,6 @@ mod removal {
         let before = (
             fs::read(env.config()).unwrap(),
             fs::read(tui(&env)).unwrap(),
-            fs::read(sidecar(&env)).unwrap(),
         );
         set_target(false);
         let plan = preview();
@@ -3741,16 +3750,12 @@ mod removal {
         expected.extend(TUI_KEYS.iter().map(|key| removed_line("tui.json", key)));
         assert_eq!(review(&plan), expected);
         assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
-        assert_eq!(
-            kind_of(&env, &ArtifactId::OpenCodePlaywrightMcp),
-            OperationKind::NoChange
-        );
+        assert!(!sidecar(&env).exists());
         // A preview writes nothing.
         assert_eq!(
             (
                 fs::read(env.config()).unwrap(),
                 fs::read(tui(&env)).unwrap(),
-                fs::read(sidecar(&env)).unwrap(),
             ),
             before
         );
@@ -4017,18 +4022,14 @@ mod removal {
                 if files == "absent" {
                     fs::remove_file(env.config()).unwrap();
                     fs::remove_file(tui(&env)).unwrap();
-                    fs::remove_file(sidecar(&env)).unwrap();
+                    assert!(!sidecar(&env).exists());
                 }
                 set_target(false);
                 let artifacts: Vec<ArtifactId> =
                     planned(&env).into_iter().map(|p| p.artifact).collect();
                 assert_eq!(
                     artifacts,
-                    [
-                        ArtifactId::OpenCodeConfig,
-                        ArtifactId::OpenCodeTui,
-                        ArtifactId::OpenCodePlaywrightMcp
-                    ],
+                    [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui],
                     "{form} {files}"
                 );
                 for p in planned(&env) {
@@ -4041,9 +4042,6 @@ mod removal {
                         p.artifact,
                         p.kind
                     );
-                    if p.artifact == ArtifactId::OpenCodePlaywrightMcp {
-                        assert_eq!(p.kind, OperationKind::NoChange, "{form} {files}");
-                    }
                 }
             }
         }
@@ -4091,7 +4089,7 @@ mod removal {
     fn target_off_after_a_fresh_install_takes_out_everything_the_app_added() {
         let env = Env::new("off-fresh-apply");
         env.apply();
-        let sidecar_bytes = fs::read(sidecar(&env)).unwrap();
+        assert!(!sidecar(&env).exists());
         set_target(false);
         env.apply();
         assert_eq!(
@@ -4100,7 +4098,7 @@ mod removal {
         );
         let tui: Value = serde_json::from_slice(&fs::read(tui(&env)).unwrap()).unwrap();
         assert_eq!(tui, json!({"$schema": "https://opencode.ai/tui.json"}));
-        assert_eq!(fs::read(sidecar(&env)).unwrap(), sidecar_bytes);
+        assert!(!sidecar(&env).exists());
         // Nothing is left to take out.
         assert!(preview().operations.is_empty());
     }
@@ -4800,7 +4798,10 @@ mod removal {
             state.artifacts.retain(|record| record.identity != identity);
             crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
             match case {
-                "sidecar" => fs::write(&path, "{\n  \"mine\": true\n}\n").unwrap(),
+                "sidecar" => {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(&path, "{\n  \"mine\": true\n}\n").unwrap();
+                }
                 "user's tui.json" => fs::write(&path, "{\n  \"theme\": \"mine\"\n}\n").unwrap(),
                 _ => fs::remove_file(&path).unwrap(),
             }
@@ -5761,7 +5762,6 @@ mod uninstall {
         let before = (
             fs::read(env.config()).unwrap(),
             fs::read(tui(&env)).unwrap(),
-            fs::read(sidecar(&env)).unwrap(),
         );
         // The target is on, as at most uninstalls.
         let view = preview_uninstall().expect("uninstall preview");
@@ -5775,13 +5775,16 @@ mod uninstall {
             .collect();
         assert_eq!(lines(&view, &env.config()), config_lines);
         assert_eq!(lines(&view, &tui(&env)), tui_lines);
-        // A file the uninstall edits is listed as edited only; the Playwright config both
-        // entries point to stays, listed as left.
+        // A file the uninstall edits is listed as edited only.
         for path in [env.config(), tui(&env)] {
             assert!(!listed(&view.merged, &path), "{}", path.display());
             assert!(!listed(&view.removable, &path), "{}", path.display());
         }
-        assert!(listed(&view.merged, &sidecar(&env)));
+        assert!(!listed(&view.merged, &sidecar(&env)));
+        assert!(!listed(&view.removable, &sidecar(&env)));
+        assert!(!listed(&view.edited, &sidecar(&env)));
+        assert!(!listed(&view.preserved, &sidecar(&env)));
+        assert!(!sidecar(&env).exists());
         assert!(
             view.summary.contains("taken out of 2 file(s)"),
             "{}",
@@ -5792,7 +5795,6 @@ mod uninstall {
             (
                 fs::read(env.config()).unwrap(),
                 fs::read(tui(&env)).unwrap(),
-                fs::read(sidecar(&env)).unwrap(),
             ),
             before
         );
@@ -5802,7 +5804,7 @@ mod uninstall {
         assert_eq!(env.read_config(), only_schema("config"));
         let after: Value = serde_json::from_slice(&fs::read(tui(&env)).unwrap()).unwrap();
         assert_eq!(after, only_schema("tui"));
-        assert_eq!(fs::read(sidecar(&env)).unwrap(), before.2);
+        assert!(!sidecar(&env).exists());
         // Nothing is left to take out: the files are left in place from now on.
         assert!(edits(&env).is_empty());
         let again = preview_uninstall().expect("second preview");

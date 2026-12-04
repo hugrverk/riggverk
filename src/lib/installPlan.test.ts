@@ -148,7 +148,7 @@ describe("buildPlanGroups", () => {
             "~ opencode.json snapshot (not set now; becomes true)",
             "~ opencode.json mcp.playwright (your entry is replaced by Riggverk's)",
             "~ tui.json theme (now \"gruvbox\"; becomes \"system\")",
-            "+ ~/.config/playwright-mcp/config.json (new file)",
+            "- ~/.config/playwright-mcp/config.json (removed: no config points to it)",
           ],
         }),
       ],
@@ -160,11 +160,11 @@ describe("buildPlanGroups", () => {
       ["update", "opencode.json snapshot", "not set now; becomes true", "opencode"],
       ["update", "opencode.json mcp.playwright", "your entry is replaced by Riggverk's", "opencode"],
       ["update", "tui.json theme", "now \"gruvbox\"; becomes \"system\"", "opencode"],
-      ["create", "~/.config/playwright-mcp/config.json", "new file", "opencode"],
+      ["remove", "~/.config/playwright-mcp/config.json", "removed: no config points to it", "opencode"],
     ]);
     // Several keys of one file are one file to write and to back up.
     expect(planFileCount(rows)).toBe(3);
-    expect(backupSentence(rows)).toBe("2 existing files are backed up before anything is written");
+    expect(backupSentence(rows)).toBe("3 existing files are backed up before anything is written");
   });
 
   it("reads a skill the user keeps (=) as a manual row, and points a skill in conflict at the page that resolves it", () => {

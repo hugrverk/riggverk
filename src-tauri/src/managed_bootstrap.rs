@@ -541,6 +541,14 @@ pub fn collect_stale_removal_artifacts(
         }
     }
     stale.extend(retired_workspace_copies(workspace_root));
+    // The Playwright config file earlier versions installed is looked at whenever it is there,
+    // record or not: its bytes say whose it is (`setup_transaction::earlier_playwright_config`).
+    if ArtifactId::OpenCodePlaywrightMcp
+        .resolve_dest(home, workspace_root)
+        .is_ok_and(|dest| fs::symlink_metadata(dest).is_ok())
+    {
+        stale.push(ArtifactId::OpenCodePlaywrightMcp);
+    }
     if read_managed_state_missing(workspace_root) && workspace_folder_touched(workspace_root) {
         stale.extend(stale_workspace_artifacts(workspace_root)?);
         if let Ok(items) = legacy_skill_artifacts(workspace_root, home, wanted) {
