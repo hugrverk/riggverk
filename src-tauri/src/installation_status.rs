@@ -60,6 +60,10 @@ pub struct SurfaceInstallationStatus {
     /// The data folder, for the workspace surface only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_folder: Option<DataFolderStatus>,
+    /// The surface wants no file and the app has none there (every skill off and no pack skill):
+    /// current, and no sign that anything was ever installed. Absent (false) otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub empty: bool,
 }
 
 /// What the workspace row tells about the data folder. Counts and a flag, never file contents.
@@ -244,7 +248,9 @@ fn surface_status(
         .iter()
         .filter(|p| p.kind == OperationKind::NoChange)
         .count();
+    let empty = state == InstallationState::Current && own.is_empty();
     let detail = match state {
+        InstallationState::Current if empty => "nothing to install".to_string(),
         InstallationState::Current => {
             if current_count == 1 {
                 "installed and current".to_string()
@@ -346,6 +352,7 @@ fn surface_status(
         files,
         codex_config,
         data_folder,
+        empty,
     }
 }
 

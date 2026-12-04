@@ -131,9 +131,10 @@ function harnessModel(input: {
   if (runtimeLine) notes.push(runtimeLine);
 
   // Rows that are off or not counted say nothing about whether the agent was ever set up.
+  // An empty surface (every skill off) neither proves nor disproves a first install.
   const counted = items
-    .map((item, index) => ({ item, notInstalled: notInstalled[index]! }))
-    .filter(({ item }) => item.state !== null && item.state !== "off");
+    .map((item, index) => ({ item, notInstalled: notInstalled[index]!, empty: surfaceRows[index]?.empty === true }))
+    .filter(({ item, empty }) => item.state !== null && item.state !== "off" && !empty);
   const allNotInstalled = counted.length > 0 && counted.every(entry => entry.item.state === "ready" && entry.notInstalled);
   const unavailable = surfaceRows.length > 0 && surfaceRows.every(row => row.state === "unavailable");
   return {
