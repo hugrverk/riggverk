@@ -33,6 +33,17 @@ export interface FlowInspectorProps extends InspectorActions {
   /** Why Install everything cannot start right now, or false. */
   installDisabled: string | false;
   onInstall: () => void;
+  /** Before the first install: how many bundled skills are on, of how many; null while unknown. */
+  bundledChoice?: { on: number; total: number } | null;
+  /** All bundled skills, none, or the Library to pick them one by one. */
+  onBundledChoice?: (choice: "all" | "none" | "choose") => void;
+}
+
+/** "all 32", "none" or "12 of 32". */
+export function bundledChoiceText({ on, total }: { on: number; total: number }): string {
+  if (on === total) return `all ${total}`;
+  if (on === 0) return "none";
+  return `${on} of ${total}`;
 }
 
 function HomeView({ props }: { props: FlowInspectorProps }) {
@@ -81,6 +92,23 @@ function HomeView({ props }: { props: FlowInspectorProps }) {
       {installing && (
         <>
           <p>Nothing is installed yet.</p>
+          {props.bundledChoice && props.onBundledChoice && (
+            <div className="flow-choice" role="group" aria-label="Bundled skills">
+              <b>Bundled skills: {bundledChoiceText(props.bundledChoice)}</b>
+              <span className="flow-dim">The rules, the agents and the skills of your own packs install either way.</span>
+              <div className="flow-acts">
+                <TButton keys={[]} disabled={props.bundledChoice.on === props.bundledChoice.total} onClick={() => props.onBundledChoice?.("all")}>
+                  All
+                </TButton>
+                <TButton keys={[]} onClick={() => props.onBundledChoice?.("choose")}>
+                  Choose…
+                </TButton>
+                <TButton keys={[]} disabled={props.bundledChoice.on === 0} onClick={() => props.onBundledChoice?.("none")}>
+                  None
+                </TButton>
+              </div>
+            </div>
+          )}
           <div className="flow-acts">
             <TButton keys={[]} variant="primary" disabled={props.installDisabled} onClick={props.onInstall}>
               Install everything

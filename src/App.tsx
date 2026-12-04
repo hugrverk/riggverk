@@ -106,6 +106,7 @@ function AppShell() {
     preferPackSkill,
     skillChoices,
     setSkillsEnabled,
+    setBundledEnabled,
     commentPolicy,
     setCommentPolicy,
     answerStyle,
@@ -822,6 +823,11 @@ function AppShell() {
             onOpenFolder={openDefaultWorkspaceFolder}
             backupCount={backups.length}
             onOpenBackupsFolder={openBackupsFolder}
+            onSetBundledEnabled={setBundledEnabled}
+            onChooseSkills={() => {
+              void setGuardedLibrarySourceType("skills");
+              void switchView("library");
+            }}
           />
         )}
 
@@ -929,6 +935,7 @@ function AppShell() {
             onPreferPackSkill={preferPackSkill}
             skillChoices={skillChoices}
             onSetSkillsEnabled={setSkillsEnabled}
+            onSetBundledEnabled={setBundledEnabled}
             commentPolicy={commentPolicy}
             onSetCommentPolicy={setCommentPolicy}
             answerStyle={answerStyle}

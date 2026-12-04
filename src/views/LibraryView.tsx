@@ -138,6 +138,8 @@ export interface LibraryViewProps {
    * Disable or Enable and there is no `:disable` or `:enable`.
    */
   onSetSkillsEnabled?: (names: string[], enabled: boolean) => Promise<boolean>;
+  /** Turns every bundled skill off or on (`Disable all`, `Enable all`, `:disable --bundled`). */
+  onSetBundledEnabled?: (enabled: boolean) => Promise<boolean>;
   /** How much agents comment code; null while it could not be read (Rules then shows no "Code comments"). */
   commentPolicy?: CommentPolicyChoice | null;
   /** Chooses the comment policy for every harness; resolves true once saved. Without it no level offers Use. */
@@ -497,7 +499,12 @@ export function LibraryView(props: LibraryViewProps) {
       .filter(skill => skill.packState === undefined || skill.packState === "active")
       .map(skill => skill.name)
       .filter(name => !disabled.has(name));
-    return { disableable: [...new Set(disableable)].sort(), enableable: [...disabled].sort(), set: onSet };
+    return {
+      disableable: [...new Set(disableable)].sort(),
+      enableable: [...disabled].sort(),
+      set: onSet,
+      setBundled: props.onSetBundledEnabled,
+    };
   }
 
   const { onRootKeyDown } = useLibraryKeys({
@@ -689,7 +696,11 @@ export function LibraryView(props: LibraryViewProps) {
                 group={group}
                 scope={topicId}
                 onVerb={runVerb(topicId)}
-                onGroupAction={id => (id === "import-skill" ? openImport() : void openNewDoc())}
+                onGroupAction={id => {
+                  if (id === "import-skill") openImport();
+                  else if (id === "disable-bundled" || id === "enable-bundled") void props.onSetBundledEnabled?.(id === "enable-bundled");
+                  else void openNewDoc();
+                }}
               />
             ))
           )}

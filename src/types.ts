@@ -103,6 +103,8 @@ export interface SurfaceInstallationStatus {
   files?: FilesStatus;
   /** The enforced config keys the user keeps or could keep; present for the Codex config surface while there are some. */
   codex_config?: CodexConfigStatus;
+  /** The surface wants no file and the app has none there (every skill off, no pack skill). */
+  empty?: boolean;
   /** The data folder; present for the workspace surface only. */
   data_folder?: DataFolderStatus;
 }

@@ -272,6 +272,10 @@
   gap: 8px;
 }
 
+/* The bundled skills before the first install: a quiet block, no hue; the choice is not a problem. */
+.flow-choice { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.flow-choice b { font-weight: 600; }
+
 .flow-receipt { display: grid; gap: 8px; }
 .flow-receipt .flow-ih { min-height: 0; }
 

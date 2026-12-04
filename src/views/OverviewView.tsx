@@ -8,6 +8,7 @@ import { WorthALookCell } from "../components/overview/WorthALookCell";
 import { useFlowRoom } from "../components/overview/useFlowRoom";
 import { InstallPlanPane } from "../components/InstallPlanPane";
 import { useFlowSources } from "../hooks/useFlowSources";
+import { bundledToggle } from "../lib/bundledSkills";
 import { useLastUpdate } from "../hooks/useLastUpdate";
 import { usePostureOverview } from "../hooks/usePostureOverview";
 import { useRunTrace } from "../hooks/useRunTrace";
@@ -57,6 +58,12 @@ export interface OverviewViewProps extends PageOutputProps, PageInstallProps {
   onOpenBackupsFolder: () => void;
   /** Undo the update of a history entry: a dry run, a confirm, then the rollback. */
   onUndo: (transactionId: string) => void;
+  /**
+   * Before the first install: turn every bundled skill on or off, without asking (nothing is installed yet), or open the
+   * Library's skills to choose them one by one. Absent where the Overview offers no such choice.
+   */
+  onSetBundledEnabled?: (enabled: boolean, ask: boolean) => Promise<boolean>;
+  onChooseSkills?: () => void;
 }
 
 /**
@@ -95,6 +102,8 @@ export function OverviewView({
   backupCount,
   onOpenBackupsFolder,
   onUndo,
+  onSetBundledEnabled,
+  onChooseSkills,
   wsLogCompletedAt,
   wsRunning,
   wsProgress,
@@ -126,9 +135,17 @@ export function OverviewView({
   const lastUpdate = useLastUpdate({ enabled: dataFolderOk, refreshKey });
   const flowSources = useFlowSources({
     enabled: dataFolderOk,
-    refreshKey,
+    // Also read again whenever the status is (a Check, a change of skill choices or packs in the Library).
+    refreshKey: `${refreshKey}:${checkedAt?.getTime() ?? 0}`,
     scopeKey: `${(savedSelection?.harnessIds ?? enabledHarnessIds).join(",")}|${(savedSelection?.targetIds ?? appSettings?.enabled_target_ids ?? []).join(",")}`,
   });
+  // Before the first install, the bundled skills can be chosen: all, none or one by one in the Library.
+  const bundledChoice = flowSources.bundledNames && flowSources.disabledSkills
+    ? (() => {
+        const all = bundledToggle(flowSources.bundledNames, flowSources.disabledSkills, flowSources.packs);
+        return all.names.length > 0 ? { on: all.enabled.length, total: all.names.length } : null;
+      })()
+    : null;
   const dataFolder =
     overview.entries.workspace?.status?.surfaces.find(row => row.surface === "workspace_bundle")?.data_folder ?? null;
   const built = useMemo(
@@ -263,6 +280,11 @@ export function OverviewView({
             codexOverride={codexOverride}
             installDisabled={updateDisabled}
             onInstall={() => void install.open("all", { scope: "start" })}
+            bundledChoice={bundledChoice}
+            onBundledChoice={onSetBundledEnabled && onChooseSkills ? choice => {
+              if (choice === "choose") onChooseSkills();
+              else void onSetBundledEnabled(choice === "all", false);
+            } : undefined}
             undoDisabled={busy ? `${wsRunning} is running` : false}
             onUndo={onUndo}
             onNavigate={onNavigate}

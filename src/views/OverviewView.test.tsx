@@ -388,6 +388,42 @@ describe("Overview inspector", () => {
     expect(p.install.open).toHaveBeenCalledWith("all", { scope: "start" });
   });
 
+  it("offers all, none or a choice of the bundled skills before the first install", async () => {
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: { harness?: InstallAgent }) => {
+      if (command === "list_skills") return ["tdd", "diagnose", "retro"].map(name => ({ id: name, name }));
+      if (command === "list_skill_choices") return { disabled: [{ name: "retro", source: "bundle", installed: false }], named_by: {}, problem: null };
+      if (command === "list_agent_metadata") return { agents: [], warnings: [] };
+      if (command === "list_rules_files") return [];
+      if (command === "list_pack_skills") return { folder: "~/packs", packs: [], skills: [], ignored: [], choices: [{ name: "tdd", pack: "mine", in_use: true }] };
+      return base(command, args);
+    });
+    const onSetBundledEnabled = vi.fn(async () => true);
+    const onChooseSkills = vi.fn();
+    const fresh = installationStatus("not_installed", [surfaceStatus("codex_rules", "not_installed"), surfaceStatus("skills", "not_installed")]);
+    renderOverview({ overview: overviewOf({ workspace: OVERVIEW.entries.workspace!.status, codex: fresh }), enabledHarnessIds: ["codex"], onSetBundledEnabled, onChooseSkills });
+    // tdd stands in for a pack skill of the user's and is not counted; retro is off.
+    const choice = await within(inspector()).findByRole("group", { name: "Bundled skills" });
+    expect(choice.textContent).toContain("Bundled skills: 1 of 2");
+    expect((within(choice).getByRole("button", { name: "All" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(choice).getByRole("button", { name: "None" }));
+    expect(onSetBundledEnabled).toHaveBeenCalledWith(false, false);
+    fireEvent.click(within(choice).getByRole("button", { name: "All" }));
+    expect(onSetBundledEnabled).toHaveBeenLastCalledWith(true, false);
+    fireEvent.click(within(choice).getByRole("button", { name: "Choose…" }));
+    expect(onChooseSkills).toHaveBeenCalledTimes(1);
+  });
+
+  it("still offers Install everything after None, when the skills surface is empty", () => {
+    const fresh = installationStatus("not_installed", [
+      surfaceStatus("codex_rules", "not_installed"),
+      { ...surfaceStatus("skills", "current"), detail: "nothing to install", empty: true },
+    ]);
+    renderOverview({ overview: overviewOf({ workspace: OVERVIEW.entries.workspace!.status, codex: fresh }), enabledHarnessIds: ["codex"] });
+    expect(within(page()).getByText("Nothing is set up yet.")).toBeTruthy();
+    expect(within(inspector()).getByRole("button", { name: "Install everything" })).toBeTruthy();
+  });
+
   it("does not offer Install everything once something is installed", () => {
     renderOverview();
     expect(within(inspector()).queryByRole("button", { name: "Install everything" })).toBeNull();

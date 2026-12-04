@@ -5,6 +5,7 @@ import { invokeOpen } from "../lib/invokeOpen";
 import { useConfirm, useConfirmChoice } from "../components/ConfirmDialog";
 import { createSaveOperationTracker } from "../lib/editorSaveOperation";
 import { isLibraryDirty, isPersonalDoc } from "../lib/libraryDirtyGuards";
+import { bundledToggle } from "../lib/bundledSkills";
 import { PERSONAL_SKILL_PREFIX, packSkillSummaries } from "../lib/packSkills";
 import type { LibrarySourceType } from "../views/LibraryView";
 import type {
@@ -962,6 +963,51 @@ export function useLibraryController({
   }, [confirm, reloadChangedPacks, setError, skillChoices]);
 
   /**
+   * Turns every bundled skill off or on at once, except a name a pack skill of the user's stands in for (see
+   * `bundledToggle`). Reads the skills, the choices and the packs again first, so it works from a page where the Library
+   * has not loaded them. `ask` asks before turning them off, when the next Update would remove installed copies. Resolves
+   * true once the choice is saved, and true without a write when there is nothing to change.
+   */
+  const setBundledEnabled = useCallback(async (enabled: boolean, ask = true): Promise<boolean> => {
+    let toggle;
+    try {
+      const [bundled, choices, packs] = await Promise.all([
+        invoke<SkillSummary[]>("list_skills"),
+        invoke<SkillChoices>("list_skill_choices"),
+        invoke<PackLibrary>("list_pack_skills").catch(() => null),
+      ]);
+      if (choices.problem) throw new Error(choices.problem);
+      toggle = bundledToggle(
+        bundled.map(skill => skill.name),
+        choices.disabled.map(entry => entry.name),
+        packs,
+      );
+    } catch (e) {
+      setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e instanceof Error ? e.message : e}`);
+      return false;
+    }
+    const names = enabled ? toggle.disabled : toggle.enabled;
+    if (names.length === 0) return true;
+    if (!enabled && ask) {
+      const ok = await confirm({
+        title: names.length === 1 ? "Disable the bundled skill?" : `Disable all ${names.length} bundled skills?`,
+        message: "The next Update removes the copies Riggverk installed in your agents, with a backup; z restores them. Routing lines that name them leave the rules block, and an edited copy stays until you delete it. The skills of your packs stay. Enable all brings them back.",
+        confirmLabel: "Disable all",
+        destructive: true,
+      });
+      if (!ok) return false;
+    }
+    try {
+      await invoke("set_skills_enabled", { names, enabled });
+      await reloadChangedPacks();
+      return true;
+    } catch (e) {
+      setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e}`);
+      return false;
+    }
+  }, [confirm, reloadChangedPacks, setError]);
+
+  /**
    * Chooses how much agents comment code, for every harness, then reads the policy and the base template (which carries
    * the section) again. The next Update changes the rules files, with a diff and undo. Resolves true once saved.
    */
@@ -1226,6 +1272,7 @@ export function useLibraryController({
     preferPackSkill,
     skillChoices,
     setSkillsEnabled,
+    setBundledEnabled,
     commentPolicy,
     setCommentPolicy,
     loadCommentPolicy,
