@@ -34,6 +34,8 @@ import { INSTALL_AGENTS } from "../types";
 import { version as APP_VERSION } from "../../package.json";
 import type {
   ActionResult,
+  OwnRulesChoice,
+  OwnRulesSource,
   CodexConfigDefaultsPreview,
   CodexConfigKey,
   AgentMetadataListResponse,
@@ -1743,6 +1745,19 @@ const ANSWER_SECTIONS: Record<AnswerStyleLevel, string> = {
   plain: "## Answer style\nWrite answers in plain technical language, in the user's language. Lead with the answer. Aim for sentences of about 20 words or fewer, with one idea each. Use active voice in every sentence and list item: make the one who acts the subject (\"I removed the file\", \"the test skips Windows\"), not the thing acted on (\"the file was removed\", \"Windows is skipped\"). Say \"I\" for your own actions. Use the passive only when the actor is unknown. Use one term for one thing. Write prose in full sentences. Write a procedure as numbered steps, one action per step. Put a warning or a condition in its own sentence before the step it affects. Keep lists, tables and code blocks where the content is parallel or meant to be copied; a list item may be a fragment. Keep every fact, number, path and caveat: cut words, not content. About one sentence in five may break the length and one-idea rules when a reason or a trade-off reads better as one longer sentence; the active-voice rule has no such allowance. Leave code, commands, identifiers, quoted output and required report headings unchanged.\n",
 };
 
+/** The agent whose own rules every other rules file gets in this session (`set_own_rules`); null is off. */
+let ownRulesSource: OwnRulesSource | null = null;
+const OWN_RULES_SOURCES: OwnRulesSource[] = ["claude", "codex", "opencode", "copilot", "pi", "kilo", "antigravity"];
+const OWN_RULES_FILES: Record<OwnRulesSource, string> = {
+  claude: "~/.claude/CLAUDE.md",
+  codex: "~/.codex/AGENTS.md",
+  opencode: "~/.config/opencode/AGENTS.md",
+  copilot: "~/.copilot/copilot-instructions.md",
+  pi: "~/.pi/agent/AGENTS.md",
+  kilo: "~/.config/kilo/AGENTS.md",
+  antigravity: "~/.gemini/AGENTS.md",
+};
+
 /** The decision style chosen in this session (`set_decision_style`). */
 let decisionStyleLevel: DecisionStyleLevel = "harness_default";
 
@@ -2349,6 +2364,20 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         named_by: { diagnose: ["ci-triage"] },
         problem: null,
       } satisfies SkillChoices;
+    case "get_own_rules":
+      return {
+        source: ownRulesSource,
+        from: ownRulesSource ? OWN_RULES_FILES[ownRulesSource] : null,
+        lines: ownRulesSource ? 4 : 0,
+        problem: null,
+        sources: OWN_RULES_SOURCES,
+      } satisfies OwnRulesChoice;
+    case "set_own_rules": {
+      const source = (args?.source ?? null) as OwnRulesSource | null;
+      if (source !== null && !OWN_RULES_SOURCES.includes(source)) throw new Error(`${String(source)} has no rules file to copy from`);
+      ownRulesSource = source;
+      return null;
+    }
     case "get_comment_policy":
       return { level: commentPolicyLevel, problem: null } satisfies CommentPolicyChoice;
     case "set_comment_policy": {

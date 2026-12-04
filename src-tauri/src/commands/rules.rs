@@ -622,6 +622,66 @@ pub fn set_comment_policy(level: crate::comment_policy::CommentPolicy) -> Result
     crate::comment_policy::set(&ws_root, level)
 }
 
+// ── Own rules ──
+
+/// The own-rules choice for the Library: the source agent, what is read from it, or why it cannot
+/// be used.
+#[derive(Debug, Serialize)]
+pub struct OwnRulesChoice {
+    /// The source agent (`claude`, `codex`, ...); `None` while off or while the file cannot be used.
+    pub(crate) source: Option<crate::agent_targets::HarnessId>,
+    /// The source rules file, as `~/...`.
+    pub(crate) from: Option<String>,
+    /// Non-blank lines of the user's own text there.
+    pub(crate) lines: usize,
+    /// Why `own-rules.json` or the source file cannot be used; set, the rules files are unavailable.
+    pub(crate) problem: Option<String>,
+    /// The agents whose rules file can be the source.
+    pub(crate) sources: Vec<crate::agent_targets::HarnessId>,
+}
+
+/// The user's own rules from one agent's rules file in every other one. Read-only.
+#[tauri::command(async)]
+pub fn get_own_rules() -> Result<OwnRulesChoice, String> {
+    let ws_root = setup_workspace_target_path()?;
+    let home = crate::agent_targets::home_dir().ok();
+    let sources = crate::own_rules::SOURCES.to_vec();
+    Ok(match crate::own_rules::load(&ws_root, home.as_deref()) {
+        Ok(None) => OwnRulesChoice {
+            source: None,
+            from: None,
+            lines: 0,
+            problem: None,
+            sources,
+        },
+        Ok(Some(own)) => OwnRulesChoice {
+            source: Some(own.source),
+            from: Some(own.shown.clone()),
+            lines: own.lines(),
+            problem: own.text.as_ref().err().cloned(),
+            sources,
+        },
+        Err(problem) => OwnRulesChoice {
+            source: None,
+            from: None,
+            lines: 0,
+            problem: Some(problem),
+            sources,
+        },
+    })
+}
+
+/// Chooses the agent whose own rules every other rules file gets, or off with `None`. Writes only
+/// `own-rules.json`; the next Update changes the rules blocks, with a diff and undo.
+#[tauri::command(async)]
+pub fn set_own_rules(source: Option<crate::agent_targets::HarnessId>) -> Result<(), String> {
+    // Changes what an apply plans: wait for a running mutation instead of interleaving with it.
+    let _mutation = crate::mutation_lock::acquire()?;
+    let _guard = crate::setup_mutation_guard::try_acquire_setup_mutation_guard()?;
+    let ws_root = workspace_target_for_write()?;
+    crate::own_rules::set(&ws_root, source)
+}
+
 // ── Answer style ──
 
 /// The answer style for the Library: the level, or why `answer-style.json` cannot be used.

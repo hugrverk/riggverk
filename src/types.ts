@@ -1100,6 +1100,23 @@ export interface SkillChoices {
 export type CommentPolicyLevel = "harness_default" | "minimal" | "off";
 
 /** The comment policy (`get_comment_policy`). */
+/** The agents whose rules file can be the source of the user's own rules. */
+export type OwnRulesSource = "claude" | "codex" | "opencode" | "copilot" | "pi" | "kilo" | "antigravity";
+
+/** `get_own_rules`: the user's own rules from one agent's rules file in every other one. */
+export interface OwnRulesChoice {
+  /** The source agent; null while off or while `own-rules.json` cannot be used. */
+  source: OwnRulesSource | null;
+  /** The source rules file, as `~/...`. */
+  from: string | null;
+  /** Non-blank lines of the user's own text there. */
+  lines: number;
+  /** Why `own-rules.json` or the source file cannot be used; set, the rules files are unavailable. */
+  problem: string | null;
+  /** The agents whose rules file can be the source. */
+  sources: OwnRulesSource[];
+}
+
 export interface CommentPolicyChoice {
   /** Null while `comment-policy.json` cannot be used. */
   level: CommentPolicyLevel | null;
