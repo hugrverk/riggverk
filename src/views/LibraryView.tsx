@@ -13,6 +13,8 @@ import type {
   ConfigEditorSourceMeta,
   DecisionStyleChoice,
   DecisionStyleLevel,
+  OwnRulesChoice,
+  OwnRulesSource,
   DocSummary,
   DocumentContent,
   ImportRouting,
@@ -152,6 +154,8 @@ export interface LibraryViewProps {
   decisionStyle?: DecisionStyleChoice | null;
   /** Chooses the decision style for every harness; resolves true once saved. Without it no level offers Use. */
   onSetDecisionStyle?: (level: DecisionStyleLevel) => Promise<boolean>;
+  ownRules?: OwnRulesChoice | null;
+  onSetOwnRules?: (source: OwnRulesSource | null) => Promise<boolean>;
   /**
    * Skill import: preview copies the dropped or given paths into private staging; commit publishes the previewed
    * copy into pack:imported and lists the packs again. Without them there is no "Import skill…".
@@ -259,6 +263,8 @@ export function LibraryView(props: LibraryViewProps) {
     canSetAnswerStyle: props.onSetAnswerStyle !== undefined,
     decisionStyle: props.decisionStyle ?? null,
     canSetDecisionStyle: props.onSetDecisionStyle !== undefined,
+    ownRules: props.ownRules ?? null,
+    canSetOwnRules: props.onSetOwnRules !== undefined,
   };
 
   const topics = LIBRARY_TOPICS.filter(topic => topic.id !== "configs" || showConfigs);
@@ -536,6 +542,11 @@ export function LibraryView(props: LibraryViewProps) {
       case "answer-style":
         void props.onSetAnswerStyle?.(action.level).then(saved => {
           if (saved) notify(`Answer style: ${row.name} · the next Update changes your rules`, { tone: "ok" });
+        });
+        break;
+      case "own-rules":
+        void props.onSetOwnRules?.(action.source).then(saved => {
+          if (saved) notify(`Your own rules: ${row.name} · the next Update changes your rules`, { tone: "ok" });
         });
         break;
       case "decision-style":

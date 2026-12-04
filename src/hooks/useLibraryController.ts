@@ -30,6 +30,8 @@ import type {
   AnswerStyleLevel,
   DecisionStyleChoice,
   DecisionStyleLevel,
+  OwnRulesChoice,
+  OwnRulesSource,
   SkillSummary,
 } from "../types";
 
@@ -74,6 +76,8 @@ export function useLibraryController({
   const answerStyleLoadSeqRef = useRef(0);
   /** How agents put the user's decisions; null while it could not be read. */
   const [decisionStyle, setDecisionStyleState] = useState<DecisionStyleChoice | null>(null);
+  const [ownRules, setOwnRulesState] = useState<OwnRulesChoice | null>(null);
+  const ownRulesLoadSeqRef = useRef(0);
   /** The latest decision style read: an earlier one that answers later never overwrites it. */
   const decisionStyleLoadSeqRef = useRef(0);
   const [activeSkillId, setActiveSkillId] = useState<string | null>(null);
@@ -516,6 +520,19 @@ export function useLibraryController({
     setDecisionStyleState(choice);
   }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
 
+  /** Reads the own-rules choice. A failure leaves it unread: Rules then shows no choice, and nothing is reported. */
+  const loadOwnRules = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    const loadSeq = ++ownRulesLoadSeqRef.current;
+    let choice: OwnRulesChoice | null = null;
+    try {
+      choice = await invoke<OwnRulesChoice>("get_own_rules");
+    } catch {
+      choice = null;
+    }
+    if (!isWorkspaceLoadCurrent(generation) || ownRulesLoadSeqRef.current !== loadSeq) return;
+    setOwnRulesState(choice);
+  }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
+
   const loadWorkspaceLibraryResources = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
     await Promise.all([
       loadSkills(generation).catch(() => {}),
@@ -526,9 +543,10 @@ export function useLibraryController({
       loadCommentPolicy(generation),
       loadAnswerStyle(generation),
       loadDecisionStyle(generation),
+      loadOwnRules(generation),
     ]);
     setLibraryReloadEpoch(epoch => epoch + 1);
-  }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadRulesFiles, loadSkills, workspaceLoadGenerationRef]);
+  }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadOwnRules, loadRulesFiles, loadSkills, workspaceLoadGenerationRef]);
 
   const loadLibraryView = useCallback(() => {
     void loadDocs();
@@ -539,7 +557,8 @@ export function useLibraryController({
     void loadCommentPolicy();
     void loadAnswerStyle();
     void loadDecisionStyle();
-  }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadRulesFiles, loadSkills]);
+    void loadOwnRules();
+  }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadOwnRules, loadRulesFiles, loadSkills]);
 
   const resetLibraryState = useCallback(() => {
     docSaveOpRef.current.invalidate();
@@ -567,6 +586,8 @@ export function useLibraryController({
     setAnswerStyleState(null);
     decisionStyleLoadSeqRef.current += 1;
     setDecisionStyleState(null);
+    ownRulesLoadSeqRef.current += 1;
+    setOwnRulesState(null);
 
     // A config source load still running belongs to the old workspace.
     configSourceLoadSeqRef.current += 1;
@@ -1064,6 +1085,23 @@ export function useLibraryController({
     return true;
   }, [loadAgentTemplate, loadDecisionStyle, onPacksChanged, setError]);
 
+  /**
+   * Chooses the agent whose own rules every other rules file gets, or off with null, then reads the choice again. The
+   * next Update changes the rules files, with a diff and undo. Resolves true once saved.
+   */
+  const setOwnRules = useCallback(async (source: OwnRulesSource | null): Promise<boolean> => {
+    try {
+      await invoke("set_own_rules", { source });
+    } catch (e) {
+      setError(`Your own rules: ${e}`);
+      await loadOwnRules();
+      return false;
+    }
+    onPacksChanged?.();
+    await loadOwnRules();
+    return true;
+  }, [loadOwnRules, onPacksChanged, setError]);
+
   const readSkill = useCallback(async (id: string) => {
     if (id !== activeSkillIdRef.current && !(await confirmLeave())) return;
     activeSkillIdRef.current = id;
@@ -1281,6 +1319,8 @@ export function useLibraryController({
     loadAnswerStyle,
     decisionStyle,
     setDecisionStyle,
+    ownRules,
+    setOwnRules,
     loadDecisionStyle,
     activeSkillId,
     activeSkillContent,

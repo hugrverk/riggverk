@@ -16,6 +16,8 @@ import type {
   ConfigEditorSourceMeta,
   DecisionStyleChoice,
   DecisionStyleLevel,
+  OwnRulesChoice,
+  OwnRulesSource,
   DocSummary,
   InstallAgent,
   PackLibrary,
@@ -81,7 +83,8 @@ export type RowAction =
   /** Chooses how agents word their answers, for every harness. */
   | { type: "answer-style"; level: AnswerStyleLevel }
   /** Chooses how agents put the user's decisions, for every harness. */
-  | { type: "decision-style"; level: DecisionStyleLevel };
+  | { type: "decision-style"; level: DecisionStyleLevel }
+  | { type: "own-rules"; source: OwnRulesSource | null };
 
 export interface RowVerb {
   label: string;
@@ -168,6 +171,9 @@ export interface LibraryModelInput {
   decisionStyle?: DecisionStyleChoice | null;
   /** The levels the decision style is not at offer "Use". */
   canSetDecisionStyle?: boolean;
+  /** `get_own_rules`: the agent whose own rules every other rules file gets. */
+  ownRules?: OwnRulesChoice | null;
+  canSetOwnRules?: boolean;
 }
 
 const SHADOWED_TEXT = "A bundled skill has this name, so the bundle wins. Use mine installs yours in its place; or rename it in the pack.";
@@ -312,6 +318,57 @@ function decisionStyleGroup(input: LibraryModelInput): LibraryGroup | null {
     }),
     notes: choice.problem ? [{ key: "decision-style", label: "decisions", text: `unavailable: ${choice.problem}` }] : undefined,
     notesLabel: choice.problem ? "Decisions problem" : undefined,
+  };
+}
+
+/** The agents' names as the own-rules rows say them. */
+const OWN_RULES_NAMES: Record<OwnRulesSource, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  copilot: "GitHub Copilot",
+  pi: "Pi",
+  kilo: "Kilo Code",
+  antigravity: "Antigravity",
+};
+
+/**
+ * The "Your own rules" group: Off, and one row per agent whose rules file can be the source. The one in use is marked
+ * with what it holds; the others offer Use.
+ */
+function ownRulesGroup(input: LibraryModelInput): LibraryGroup | null {
+  const choice = input.ownRules;
+  if (!choice) return null;
+  const canSet = input.canSetOwnRules === true && input.dataFolderOk;
+  const current = choice.problem && choice.source === null ? undefined : choice.source;
+  const options: { source: OwnRulesSource | null; name: string; desc: string }[] = [
+    { source: null, name: "Off", desc: "Each agent keeps only the rules in its own file." },
+    ...choice.sources.map(source => ({
+      source,
+      name: `From ${OWN_RULES_NAMES[source]}`,
+      desc: `Your text in ${OWN_RULES_NAMES[source]}'s rules file, outside Riggverk's block, goes last in every other agent's rules.`,
+    })),
+  ];
+  return {
+    key: "rules-own",
+    label: "Your own rules",
+    hint: "in every agent · the next Update changes the rules",
+    rows: options.map(({ source, name, desc }) => {
+      const inUse = current !== undefined && current === source;
+      const detail = inUse && source !== null && choice.from
+        ? choice.problem ? `${choice.from}` : `${choice.from} · ${choice.lines} ${choice.lines === 1 ? "line" : "lines"}`
+        : undefined;
+      return {
+        key: `own-rules:${source ?? "off"}`,
+        name,
+        desc: detail ? `${detail} · ${desc}` : desc,
+        state: inUse ? { state: choice.problem ? ("fix" as const) : ("ok" as const), label: choice.problem ? "Cannot be read" : "In use" } : undefined,
+        verbs: canSet && !inUse ? [{ label: "Use", action: { type: "own-rules", source } as RowAction }] : [],
+        haystack: haystack(name, desc, "own rules", "rules", inUse ? "in use" : undefined),
+      };
+    }),
+    notes: choice.problem ? [{ key: "own-rules", label: "own rules", text: `unavailable: ${choice.problem}` }] : undefined,
+    notesLabel: choice.problem ? "Own rules problem" : undefined,
   };
 }
 
@@ -598,7 +655,7 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
             },
           ],
         },
-        ...[commentPolicyGroup(input), answerStyleGroup(input), decisionStyleGroup(input)].filter((group): group is LibraryGroup => group !== null),
+        ...[commentPolicyGroup(input), answerStyleGroup(input), decisionStyleGroup(input), ownRulesGroup(input)].filter((group): group is LibraryGroup => group !== null),
       ];
     }
     case "skills": {

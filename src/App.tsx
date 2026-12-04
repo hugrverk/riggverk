@@ -113,6 +113,8 @@ function AppShell() {
     setAnswerStyle,
     decisionStyle,
     setDecisionStyle,
+    ownRules,
+    setOwnRules,
     activeSkillId,
     activeSkillContent,
     readSkill,
@@ -942,6 +944,8 @@ function AppShell() {
             onSetAnswerStyle={setAnswerStyle}
             decisionStyle={decisionStyle}
             onSetDecisionStyle={setDecisionStyle}
+            ownRules={ownRules}
+            onSetOwnRules={setOwnRules}
             onPreviewImport={previewSkillImport}
             onCommitImport={commitSkillImport}
             onSetImportedRouting={setImportedSkillRouting}
