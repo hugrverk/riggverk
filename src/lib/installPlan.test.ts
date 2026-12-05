@@ -424,7 +424,7 @@ describe("the plan per agent", () => {
       ["Claude", ["~/.claude/skills", "claude rules", "agents/sentinel.md", "agents/verifier.md"], []],
       ["OpenCode", ["opencode config", "opencode rules"], []],
       ["Codex", ["$CODEX_HOME/skills"], ["agents"]],
-      ["Cursor", [], ["agents"]],
+      ["Grok Build desktop", [], ["agents"]],
     ]);
     expect(plan.conflicts.map(row => row.file)).toEqual(["~/.cursor/skills/tdd"]);
     // The conflict is listed once, at the top; its agent names it as skipped.

@@ -71,8 +71,8 @@ fn label(source: HarnessId) -> &'static str {
         HarnessId::Pi => "Pi",
         HarnessId::Kilo => "Kilo Code",
         HarnessId::Antigravity => "Antigravity",
-        HarnessId::Cursor => "Cursor",
-        HarnessId::Grok => "Grok",
+        HarnessId::Cursor => "Grok Build desktop",
+        HarnessId::Grok => "Grok Build CLI",
     }
 }
 

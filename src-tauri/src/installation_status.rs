@@ -698,9 +698,9 @@ pub(crate) fn artifact_label(artifact: &crate::artifact_registry::ArtifactId) ->
         ArtifactId::ClaudeSettings => "Claude settings".into(),
         ArtifactId::ClaudeAgent(name) => format!("Claude agent {}", name.as_str()),
         ArtifactId::ClaudeSkill(name) => format!("Claude skill {}", name.as_str()),
-        ArtifactId::CursorAgent(name) => format!("Cursor agent {}", name.as_str()),
-        ArtifactId::CursorSkill(name) => format!("Cursor skill {}", name.as_str()),
-        ArtifactId::CursorMcp => "Cursor Playwright configuration".into(),
+        ArtifactId::CursorAgent(name) => format!("Grok Build desktop agent {}", name.as_str()),
+        ArtifactId::CursorSkill(name) => format!("Grok Build desktop skill {}", name.as_str()),
+        ArtifactId::CursorMcp => "Grok Build desktop Playwright configuration".into(),
         ArtifactId::CodexLegacySkill(name) => format!("Legacy Codex skill {}", name.as_str()),
         ArtifactId::SkillFile(file) => format!(
             "Skill {}/{} in {}",

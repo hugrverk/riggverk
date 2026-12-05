@@ -121,9 +121,9 @@ impl SetupSurfaceId {
             SetupSurfaceId::ClaudeSkills => "Claude Skills",
             SetupSurfaceId::OpenCodeSkills => "OpenCode Skills",
             SetupSurfaceId::CodexSkills => "Codex Skills",
-            SetupSurfaceId::CursorAgents => "Cursor Agents",
-            SetupSurfaceId::CursorSkills => "Cursor Skills",
-            SetupSurfaceId::CursorMcp => "Cursor MCP",
+            SetupSurfaceId::CursorAgents => "Grok Build Agents",
+            SetupSurfaceId::CursorSkills => "Grok Build Skills",
+            SetupSurfaceId::CursorMcp => "Grok Build MCP",
             SetupSurfaceId::CopilotRules => "Copilot Rules",
             SetupSurfaceId::PiRules => "Pi Rules",
             SetupSurfaceId::KiloRules => "Kilo Rules",
@@ -132,7 +132,7 @@ impl SetupSurfaceId {
             SetupSurfaceId::KiloMcp => "Kilo MCP",
             SetupSurfaceId::AntigravityRules => "Antigravity Rules",
             SetupSurfaceId::AntigravityMcp => "Antigravity MCP",
-            SetupSurfaceId::GrokMcp => "Grok MCP",
+            SetupSurfaceId::GrokMcp => "Grok Build CLI MCP",
             SetupSurfaceId::WorkspaceBundle => "Workspace Resources",
         }
     }

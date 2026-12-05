@@ -28,7 +28,7 @@ afterEach(() => {
   cleanup();
 });
 
-const LABELS: Record<LightAgent, string> = { copilot: "Copilot", pi: "Pi", kilo: "Kilo", antigravity: "Antigravity", grok: "Grok" };
+const LABELS: Record<LightAgent, string> = { copilot: "Copilot", pi: "Pi", kilo: "Kilo", antigravity: "Antigravity", grok: "Grok Build CLI" };
 
 const LIGHT_TARGETS: AgentTargetMeta[] = [
   { id: "copilot_rules", label: "copilot rules", harness: "copilot", kind: "rules", target_rel: ".copilot/copilot-instructions.md", source_rel: "templates/sync/copilot-rules.md" },
@@ -175,7 +175,7 @@ describe("LightHarnessView", () => {
       detail: "Grok reads the managed block in ~/.claude/CLAUDE.md, installed for Claude Code",
     };
     renderLight("grok", grokHealth(shared), { overview });
-    const page = detail("Grok");
+    const page = detail("Grok Build CLI");
     const cells = Array.from(page.querySelectorAll<HTMLElement>("[data-surface]"));
     expect(cells.map(item => item.dataset.surface)).toEqual(["skills", "grok_mcp"]);
     expect(cells[1]!.querySelector(".hp-lbl")!.textContent).toBe("MCP · .grok/config.toml");
@@ -186,7 +186,7 @@ describe("LightHarnessView", () => {
 
     const none = { ...shared, status: "none", detail: "No rules are installed for Grok: it reads ~/.claude/CLAUDE.md, which gets the managed block only while Claude Code and its rules are on" };
     renderLight("grok", grokHealth(none), { overview });
-    expect(facts(detail("Grok")).rules).toBe(`none · ${none.detail}`);
+    expect(facts(detail("Grok Build CLI")).rules).toBe(`none · ${none.detail}`);
   });
 
   it("shows the CLI version, the rules file, the Playwright entry and the skills of a synced harness", () => {

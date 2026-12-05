@@ -19,7 +19,7 @@ It does not:
 
 - Write anything on launch or without a confirmation.
 - Install what you edit in the data folder. Harnesses always receive the bundled version.
-- Manage Git, GitHub auth, or Claude, Codex, or Cursor settings, logins, and trust.
+- Manage Git, GitHub auth, or Claude, Codex, or Grok Build settings, logins, and trust.
 - Encrypt workspace contents or run agents.
 
 ## First install
@@ -40,7 +40,7 @@ Fresh settings enable every target of the agents that are on except three: `clau
 
 | Key | Action |
 | --- | --- |
-| `1`-`8` | Go to a page: Overview, Codex, OpenCode, Antigravity, Claude, History, Library, Settings (the digits are fixed; the best-effort agents Cursor, Copilot, Pi, Kilo and Grok have none) |
+| `1`-`8` | Go to a page: Overview, Codex, OpenCode, Antigravity, Claude, History, Library, Settings (the digits are fixed; the best-effort agents Grok Build desktop (formerly Cursor), Copilot, Pi, Kilo and Grok Build CLI have none) |
 | `j` `k` | Move in a list (Library) |
 | `u` | Review and apply an install or update (on the Overview: Update all) |
 | `p` | Preview only |

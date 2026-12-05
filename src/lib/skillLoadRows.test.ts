@@ -160,7 +160,7 @@ describe("skillLoadRows", () => {
     const folders: SkillReadFolder[] = ["cursor", "agents", "claude", "dot_codex"];
     const dup = load("a", [copy("agents", "a"), copy("claude", "a")], ["possible_duplicate"]);
     const rows = skillLoadRows(loadsOf([harnessOf("cursor", folders, [dup])]), "cursor");
-    expect(rows[0]!.value).toBe("1 name with 2 copies · not verified for your Cursor version");
+    expect(rows[0]!.value).toBe("1 name with 2 copies · not verified for your Grok Build desktop version");
     expect(rows[1]!.value).toBe("a · ~/.agents/skills + ~/.claude/skills · possible duplicate");
   });
 

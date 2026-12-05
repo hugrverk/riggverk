@@ -91,14 +91,14 @@ fn curated_doc_registry() -> &'static [DocEntry] {
         },
         DocEntry {
             id: "templates/cursor/README.md",
-            section: "Cursor",
-            title: "Cursor Profile Readme",
+            section: "Grok Build desktop",
+            title: "Desktop Profile Readme",
             rel_path: "templates/cursor/README.md",
         },
         DocEntry {
             id: "templates/cursor/user-rules.md",
-            section: "Cursor",
-            title: "Cursor User Rules",
+            section: "Grok Build desktop",
+            title: "Desktop User Rules",
             rel_path: "templates/cursor/user-rules.md",
         },
         DocEntry {
@@ -882,7 +882,10 @@ mod tests {
         assert_eq!(by_id.get("docs/START_HERE.md"), Some(&"Start"));
         assert_eq!(by_id.get("docs/GIT_VERSIONING.md"), Some(&"Guides"));
         assert_eq!(by_id.get("docs/AGENT_RULES.md"), Some(&"Reference"));
-        assert_eq!(by_id.get("templates/cursor/README.md"), Some(&"Cursor"));
+        assert_eq!(
+            by_id.get("templates/cursor/README.md"),
+            Some(&"Grok Build desktop")
+        );
     }
 
     #[test]

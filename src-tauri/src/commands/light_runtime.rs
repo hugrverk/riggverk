@@ -1607,7 +1607,7 @@ mod tests {
             None,
             Duration::from_secs(10),
         );
-        assert_eq!(grok.detail, "Grok 1.3.0");
+        assert_eq!(grok.detail, "Grok Build CLI 1.3.0");
     }
 
     #[test]

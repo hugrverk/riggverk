@@ -28,9 +28,9 @@
 //!   `projects.<path>.trust_level`).
 //! - OpenCode: <https://opencode.ai/docs/permissions> (`permission`, `permission.bash`,
 //!   `permission.read`).
-//! - Cursor: <https://cursor.com/docs/reference/sandbox> (`sandbox.json` `type`,
-//!   `networkPolicy.default`) and `/docs/agent/security/run-modes` (run mode is a setting, not a
-//!   file).
+//! - Cursor (now the Grok Build desktop app):
+//!   <https://docs.grok.com/build/agents-window/reference/sandbox> (`~/.cursor/sandbox.json`
+//!   `type`, `networkPolicy.default`); the run mode is a setting, not a file.
 //! - Kilo: <https://kilo.ai/docs/customize/agent-permissions> (`permission`).
 //! - Copilot CLI: <https://docs.github.com> "allowing tools"; per-session flags only.
 
