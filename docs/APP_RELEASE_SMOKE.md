@@ -1,5 +1,7 @@
 # App Release Smoke
 
+The user journeys a release must not break are in `docs/journeys/riggverk.md`. Walk them with the `journey-qa` skill, which keeps a screenshot for every step; this file stays the full manual checklist.
+
 Manual smoke checklist for Riggverk builds. It complements `scripts/release-check.sh`, which covers syntax, bundled-default checks, source scans, the app build, Cargo checks, apply smokes in temporary `HOME` directories, and the backend runtime smoke. It does not drive the webview or an installed bundle.
 
 Run this in the real Tauri app (not Vite only: `invoke` does not exist there) with isolated paths:
