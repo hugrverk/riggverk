@@ -212,12 +212,12 @@ export const HARNESS_LABELS: Record<InstallAgent, string> = {
   codex: "Codex",
   opencode: "OpenCode",
   claude: "Claude",
-  cursor: "Cursor",
+  cursor: "Grok Build desktop",
   copilot: "Copilot",
   pi: "Pi",
   kilo: "Kilo",
   antigravity: "Antigravity",
-  grok: "Grok",
+  grok: "Grok Build CLI",
 };
 
 /** Tab order of the harness pages: `PRIMARY_AGENTS` (digits 2-5), then `BEST_EFFORT_AGENTS`. */

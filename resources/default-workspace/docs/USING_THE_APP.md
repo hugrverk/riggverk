@@ -6,7 +6,7 @@ Keys fire only when no text field has focus; Escape leaves a field. `Mod` is Cmd
 
 ## Sidebar and digits
 
-`1` opens Overview, `2`-`5` open the primary agents Codex, OpenCode, Antigravity and Claude, `6` opens History, `7` Library and `8` Settings. The digits are fixed: they do not move when you turn an agent off (the digit of a hidden agent does nothing, as `4` does while Antigravity is off by default). The best-effort agents Cursor, Copilot, Pi, Kilo and Grok sit under a **Best effort** label after the primary ones and have no digit: open them from the sidebar or with `:cursor`, `:copilot`, `:pi`, `:kilo`, `:grok`. Copilot, Pi, Kilo, Antigravity and Grok are off by default; turn them on in Settings. `Mod+,` and `:settings` also open Settings. The same names work as commands (`:codex`, `:history`, `:library docs`). A badge on an agent shows how many things in it wait for your decision.
+`1` opens Overview, `2`-`5` open the primary agents Codex, OpenCode, Antigravity and Claude, `6` opens History, `7` Library and `8` Settings. The digits are fixed: they do not move when you turn an agent off (the digit of a hidden agent does nothing, as `4` does while Antigravity is off by default). The best-effort agents Grok Build desktop (formerly Cursor), Copilot, Pi, Kilo and Grok Build CLI sit under a **Best effort** label after the primary ones and have no digit: open them from the sidebar or with `:cursor`, `:copilot`, `:pi`, `:kilo`, `:grok`. Copilot, Pi, Kilo, Antigravity and Grok are off by default; turn them on in Settings. `Mod+,` and `:settings` also open Settings. The same names work as commands (`:codex`, `:history`, `:library docs`). A badge on an agent shows how many things in it wait for your decision.
 
 ## Keyboard reference
 

@@ -196,7 +196,7 @@ const SURFACE_LABELS: Record<SetupSurfaceId, string> = {
   claude_config: "Claude config",
   skills: "Skills",
   cursor_agents: "Cursor agents",
-  cursor_mcp: "Cursor MCP",
+  cursor_mcp: "Grok Build MCP",
   copilot_rules: "Copilot rules",
   pi_rules: "Pi rules",
   kilo_rules: "Kilo rules",
@@ -205,7 +205,7 @@ const SURFACE_LABELS: Record<SetupSurfaceId, string> = {
   kilo_mcp: "Kilo MCP",
   antigravity_rules: "Antigravity rules",
   antigravity_mcp: "Antigravity MCP",
-  grok_mcp: "Grok MCP",
+  grok_mcp: "Grok Build CLI MCP",
   workspace_bundle: "Workspace bundle",
 };
 
@@ -662,11 +662,11 @@ function seedFileUnits() {
   fileUnits.set("skills", [
     {
       key: "skill:claude:tdd", kind: "skill", name: "tdd", folder: "~/.claude/skills", wanted: true, state: "conflict", reason: "edited",
-      bundle_changed: false, read_by: ["Claude", "OpenCode", "Cursor"], files: [mockFile("SKILL.md", "conflict", "edited")], more_files: 0,
+      bundle_changed: false, read_by: ["Claude", "OpenCode", "Grok Build desktop"], files: [mockFile("SKILL.md", "conflict", "edited")], more_files: 0,
     },
     {
       key: "skill:agents:security-audit", kind: "skill", name: "security-audit", folder: "~/.agents/skills", wanted: true, state: "conflict", reason: "edited",
-      bundle_changed: false, read_by: ["Codex", "OpenCode", "Cursor"], more_files: 0,
+      bundle_changed: false, read_by: ["Codex", "OpenCode", "Grok Build desktop"], more_files: 0,
       files: [
         mockFile("HUNTING.md", "conflict", "edited"),
         mockFile("CLIENT-SIDE.md", "conflict", "unproven"),
@@ -676,7 +676,7 @@ function seedFileUnits() {
     },
     {
       key: "skill:claude:diagnose", kind: "skill", name: "diagnose", folder: "~/.claude/skills", wanted: true, state: "kept", reason: "edited",
-      bundle_changed: true, read_by: ["Claude", "OpenCode", "Cursor"], files: [mockFile("SKILL.md", "kept", "edited", true)], more_files: 0,
+      bundle_changed: true, read_by: ["Claude", "OpenCode", "Grok Build desktop"], files: [mockFile("SKILL.md", "kept", "edited", true)], more_files: 0,
     },
   ]);
   fileUnits.set("claude_agents", [
@@ -1479,7 +1479,7 @@ function lightHealthWithRules(harness: LightAgent): LightRuntimeHealth {
     ? "unserved"
     : state === "current" ? "synced" : state === "update_available" ? "partial" : state === "conflict" ? "diverged" : "missing";
   const synced = status === "synced" ? expected : status === "partial" ? Math.max(expected - 3, 0) : 0;
-  const label = { copilot: "Copilot", pi: "Pi", kilo: "Kilo", antigravity: "Antigravity", grok: "Grok" }[harness];
+  const label = { copilot: "Copilot", pi: "Pi", kilo: "Kilo", antigravity: "Antigravity", grok: "Grok Build CLI" }[harness];
   const rulesSurface = `${harness}_rules` as RulesSurfaceId;
   const rulesState = surfaceStates.get(rulesSurface) ?? "not_installed";
   const rulesFile = rulesFiles.get(rulesSurface);
@@ -2289,7 +2289,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         merged: [{ label: "opencode config", path: "~/.config/opencode/opencode.json" }],
         // The Playwright entry of Cursor's file goes; the user's other servers stay.
         edited: [
-          { label: "Cursor Playwright configuration", path: "~/.cursor/mcp.json", details: ["~ mcp.json mcpServers.playwright (removed)"] },
+          { label: "Grok Build desktop Playwright configuration", path: "~/.cursor/mcp.json", details: ["~ mcp.json mcpServers.playwright (removed)"] },
         ],
         summary: "2 removable, 0 preserved, 1 merged, 1 edited",
         plan_fingerprint: uninstallPreview?.fingerprint ?? null,

@@ -220,7 +220,7 @@ describe("HarnessPage", () => {
     renderInFrame(
       harness === "opencode" ? <OpenCodeView {...p} runtimeHealth={null} onModelUpdated={vi.fn()} /> : <CursorView {...p} runtimeHealth={null} />,
     );
-    const page = screen.getByRole("region", { name: harness === "opencode" ? "OpenCode" : "Cursor" });
+    const page = screen.getByRole("region", { name: harness === "opencode" ? "OpenCode" : "Grok Build desktop" });
     const row = cell(surface, page);
     expect(row.querySelector(".hp-ch b")!.textContent).toBe(note);
     expect(row.querySelector(".state-pill")!.textContent!.toLowerCase()).toBe("not managed");
@@ -235,7 +235,7 @@ describe("HarnessPage", () => {
     ];
     const p = props({ agentTargets: cursorTargets, overview: overviewOf({}) });
     renderInFrame(<CursorView {...p} runtimeHealth={null} />);
-    const page = screen.getByRole("region", { name: "Cursor" });
+    const page = screen.getByRole("region", { name: "Grok Build desktop" });
     expect(cell("cursor_agents", page).querySelector(".hp-lbl")!.textContent).toBe("Agents · .cursor/agents");
     expect(cell("cursor_agents", page).textContent).toContain("Also mcp");
     // The MCP file is not the target's path: its label names no file, but its switch is the same toggle.

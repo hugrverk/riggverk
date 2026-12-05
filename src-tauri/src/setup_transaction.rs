@@ -4152,7 +4152,7 @@ pub(crate) fn harness_name(harness: crate::agent_targets::HarnessId) -> &'static
         HarnessId::Claude => "Claude",
         HarnessId::Codex => "Codex",
         HarnessId::OpenCode => "OpenCode",
-        HarnessId::Cursor => "Cursor",
+        HarnessId::Cursor => "Grok Build desktop",
         HarnessId::Copilot
         | HarnessId::Pi
         | HarnessId::Kilo

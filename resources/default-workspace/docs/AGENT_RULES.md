@@ -20,7 +20,7 @@ Installed rule targets:
 
 Copilot, Pi, Kilo, and Antigravity are the opt-in light tier: their rules targets (`copilot_rules`, `pi_rules`, `kilo_rules`, `antigravity_rules`) act once the harness is enabled in Settings. Antigravity reads at most 24,000 bytes of its rules file, so Riggverk writes nothing that would pass that; `~/.gemini/GEMINI.md`, shared with the Gemini CLI, is never touched.
 
-Cursor User Rules are version-controlled separately in `templates/cursor/user-rules.md` and copied manually into Cursor Settings. Riggverk does not write undocumented Cursor rule state.
+The User Rules of the Grok Build desktop app (formerly Cursor) are version-controlled separately in `templates/cursor/user-rules.md` and copied manually into **Customize → Rules**. Riggverk does not write undocumented Cursor rule state.
 
 ## The managed block
 

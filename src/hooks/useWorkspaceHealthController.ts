@@ -76,7 +76,7 @@ export function useWorkspaceHealthController({
     } catch (e) {
       if (!isWorkspaceLoadCurrent(generation)) return;
       setCursorProfileHealth(null);
-      if (!isInvalidWorkspaceError(e)) setError(`Cursor profile: ${errorMessage(e)}`);
+      if (!isInvalidWorkspaceError(e)) setError(`Grok Build desktop profile: ${errorMessage(e)}`);
     }
   }, [isWorkspaceLoadCurrent, setError, workspaceLoadGenerationRef]);
 
