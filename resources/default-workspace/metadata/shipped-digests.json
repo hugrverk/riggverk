@@ -570,6 +570,13 @@
       "sha256:d0c2746be66ae7b05ee64b0e031433af254c494bee4ab7625ae059fb5bc8b1e5",
       "sha256:d3aa635f591840f61cdceb8850d1a6955d5dd11ca79e980f4bd379395b8c9bb3"
     ],
+    "skills/journey-qa/SKILL.md": [
+      "sha256:2956de093d076ad870df4608c1cbe0f23abe97133b5307f577a64bffe26e1040",
+      "sha256:361b2c2aa73e46b152e1f537347bbb81b37c8fae2bf20e581acc7cac7c34bdee"
+    ],
+    "skills/journey-qa/journey-template.md": [
+      "sha256:74fc831e6be9125fab663dd80836ac3fb3cc23c4494a0ef092d932ea0d9b42e7"
+    ],
     "skills/kretsverket-editor-change/SKILL.md": [
       "sha256:24e06ea57f82369f24277e027ff082547bcbab7fe42741cbb5ae403cf6f7b4c1",
       "sha256:ab593314c766efa998e8902685752674b7758704f30da7d9d8beb614c88d4404",
