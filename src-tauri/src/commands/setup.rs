@@ -3838,8 +3838,9 @@ pub(crate) fn apply_setup_plan_with_token(
 pub struct UninstallItem {
     pub label: String,
     pub path: String,
-    /// For a file the uninstall edits: one line per value it takes out or puts back, as the review
-    /// of an update names it. Never a value. Empty for every other item.
+    /// For a file the uninstall edits: one line per value it takes out or puts back, and per
+    /// permission block of `opencode.json` it leaves in place, as the review of an update names
+    /// them. Never a value. Empty for every other item.
     pub details: Vec<String>,
 }
 
