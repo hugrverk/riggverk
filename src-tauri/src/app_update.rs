@@ -565,6 +565,52 @@ mod tests {
         }
     }
 
+    /// The plugin renames the running AppImage away and writes the new one at the vacated name by path, so in a
+    /// sticky folder other users can write (such as /tmp) another user can take the name in between.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_appimage_in_a_folder_other_users_can_write_must_be_moved_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder =
+            std::env::temp_dir().join(format!("riggverk-shared-appimage-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("scratch folder");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o1777))
+            .expect("sticky world-writable folder");
+        let appimage = folder.join("Riggverk.AppImage");
+        std::fs::write(&appimage, b"\x7fELF dummy").expect("dummy AppImage");
+        let blocker = appimage_blocker(&appimage);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(
+            blocker,
+            Some(MOVE_APPIMAGE),
+            "an AppImage in a sticky world-writable folder must not be replaced in place"
+        );
+    }
+
+    /// On PermissionDenied the plugin moves the user-owned staged bundle into place with administrator rights, so
+    /// a bundle whose folder this user cannot write must be refused before any download.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_in_a_folder_it_cannot_write_must_not_be_installed() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let folder =
+            std::env::temp_dir().join(format!("riggverk-locked-app-{}", std::process::id()));
+        let bundle = folder.join("Riggverk.app");
+        std::fs::create_dir_all(bundle.join("Contents/MacOS")).expect("dummy bundle");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))
+            .expect("read-only folder");
+        let blocker = install_blocker(&bundle);
+        let _ = std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(
+            blocker.is_some(),
+            "an app in a folder this user cannot write must not reach the administrator-privileged install"
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn a_read_only_volume_is_detected() {
