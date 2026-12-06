@@ -651,9 +651,12 @@ class ReleaseShTests(unittest.TestCase):
 
     def test_publish_refuses_ignored_files_in_the_bundle(self) -> None:
         # Tauri bundles resources/default-workspace from disk; a file git ignores there ships in the signed app.
-        self.merge_release_pr(NEXT)
         bundle = self.repo / "resources/default-workspace/templates"
         bundle.mkdir(parents=True)
+        (bundle / "tracked.md").write_text("tracked\n")
+        self.git("add", "resources")
+        self.git("commit", "-q", "-m", "add a bundled template")
+        self.merge_release_pr(NEXT)
         exclude = self.repo / ".git/info/exclude"
         exclude.write_text(exclude.read_text() + "*.pem\n")
         (bundle / "visible.txt").write_text("not ignored\n")
