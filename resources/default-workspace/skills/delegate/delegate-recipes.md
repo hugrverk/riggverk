@@ -42,7 +42,7 @@ perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1800 \
 - MCP: take the server names that are still enabled from `codex --disable plugins mcp list --json`, reading only `name` and `enabled` (the JSON can hold commands and env values; never print it), and add one `-c 'mcp_servers.<name>.enabled=false'` each. Skip the route if a name is outside `[A-Za-z0-9_-]`, and re-run the list with the same flags: nothing may stay enabled.
 - Keep the user's command rules (no `--ignore-rules`) and config (no `--ignore-user-config`, which also drops their model). Never use `--dangerously-bypass-approvals-and-sandbox`.
 - The sandbox may refuse writes to the worktree's git metadata, which lives in the main repository's `.git`. Then the delegate's commits fail and it leaves the changes in place, as the brief says; you commit them in Collect. Do not make the git directory writable with `--add-dir`: that would let the delegate rewrite the main repository's hooks and config.
-- The `session id:` line near the top of `run.log` names the session. Resume it from the worktree, since `resume` takes neither `-s` nor `-C`:
+- The `session id:` line near the top of `run.log` names the session. Resume it from the worktree, since `resume` takes neither `-s` nor `-C`. Take the MCP list again before every resume, as above:
 
   ```sh
   cd "<T>/wt" && perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1800 \
@@ -51,6 +51,7 @@ perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1800 \
     codex exec resume '<session-id>' -c 'sandbox_mode="workspace-write"' -c 'sandbox_workspace_write.network_access=false' \
       -c 'approval_policy="never"' \
       -c agents.enabled=false --disable multi_agent --disable plugins --disable apps --disable browser_use --disable computer_use \
+      [-c 'mcp_servers.<name>.enabled=false' ...] \
       -o "<T>/out2.md" - < "<T>/followup.md" > "<T>/run2.log" 2>&1
   ```
 
