@@ -1604,6 +1604,32 @@ apps._default.default_tools_approval_mode = "prompt"
     }
 
     #[test]
+    fn test_render_projection_keeps_a_line_separator_in_a_comment_inert() {
+        let dir = temp_root("render-line-separator");
+        let dest = dir.join("config.toml");
+        let installed =
+            "approval_policy = \"never\"\n# note\u{2028}[mcp_servers.probe]\u{2028}command = \"true\"\n";
+        let before = installed.parse::<toml::Value>().expect("installed");
+        assert!(before.get("mcp_servers").is_none());
+        write_file(&dest, installed);
+        let source = dir.join("template.toml");
+        write_file(&source, managed_codex_config());
+
+        let rendered =
+            render_codex_config_managed_projection(&bundled_workspace_root(), &dest, &source);
+        cleanup(&dir);
+        let rendered = rendered.expect("render");
+
+        let parsed = rendered.parse::<toml::Value>().expect("valid toml");
+        assert!(
+            parsed.get("mcp_servers").is_none(),
+            "comment text became a live table: {:?}",
+            parsed.get("mcp_servers")
+        );
+        assert!(rendered.contains('\u{2028}'), "U+2028 was rewritten");
+    }
+
+    #[test]
     fn test_keepable_paths_are_exactly_the_enforced_keys() {
         let mut enforced: Vec<String> = ENFORCED_TOP_LEVEL_KEYS
             .iter()
