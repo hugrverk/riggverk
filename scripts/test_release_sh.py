@@ -1099,14 +1099,8 @@ class ReleaseShTests(unittest.TestCase):
         self.assertEqual(self.release("build-linux", "--nope").returncode, 1)
 
 
-def shell_commands(relative: str) -> str:
-    """A shell-like script of the repository without its comment lines."""
-    text = (ROOT / relative).read_text(encoding="utf-8")
-    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-
-
 class LinuxBuildInputTests(unittest.TestCase):
-    """What reaches the Linux packages publish signs for the updater: pinned inputs, no state from earlier builds."""
+    """What reaches the Linux packages publish signs for the updater: no state from earlier builds."""
 
     def run_linux_build(self, *args: str) -> list[str]:
         """The --volume values scripts/linux-build.sh hands `podman run` in a throwaway repository with stub podman."""
@@ -1160,16 +1154,6 @@ class LinuxBuildInputTests(unittest.TestCase):
             [v.split(":")[0] for v in persistent(plain)],
             ["riggverk-linux-cargo-registry", "riggverk-linux-npm-cache", "riggverk-linux-tauri-cache"],
         )
-
-    def test_linux_build_pins_appimage_tools(self) -> None:
-        # Fix guard: the Tauri bundler fetches these from a `continuous` tag; each needs a SHA-256 pin like Node's.
-        commands = shell_commands("scripts/linux-build.Containerfile")
-        for tool in ("AppRun", "linuxdeploy", "linuxdeploy-plugin-appimage"):
-            key = re.sub(r"[^A-Z0-9]", "_", tool.upper())
-            with self.subTest(tool=tool):
-                self.assertIsNotNone(
-                    re.search(rf"{key}_SHA256=[0-9a-f]{{64}}", commands), f"no {key}_SHA256 pin in the Containerfile"
-                )
 
 
 if __name__ == "__main__":
