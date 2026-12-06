@@ -847,6 +847,59 @@ mod tests {
     }
 
     #[test]
+    fn a_left_global_permission_keeps_the_plan_and_explore_restrictions() {
+        // The agent blocks exist only to close what the global block re-opens for OpenCode's
+        // read-only agents (`MANAGED_AGENT_PERMISSIONS`). While the global block stays, they stay.
+        let global = json!({"edit": {"*": "ask", "src/**": "allow"}, "task": "allow"});
+        let plan = json!({"edit": {"*": "deny"}});
+        let explore = json!({"*": "deny"});
+        let installed = json!({
+            "permission": global.clone(),
+            "agent": {"plan": {"permission": plan.clone()}, "explore": {"permission": explore.clone()}}
+        });
+        let owned = [
+            ("permission", global.clone()),
+            ("agent.plan.permission", plan),
+            ("agent.explore.permission", explore),
+        ];
+        let edited = json!({
+            "permission": {"edit": {"*": "ask", "src/**": "allow", "lib/**": "allow"}},
+            "agent": installed["agent"].clone()
+        });
+        let mut decoupled = Vec::new();
+        for (case, installed, known) in [
+            (
+                "left unproven",
+                installed.clone(),
+                knows(
+                    &owned,
+                    &[],
+                    &[("permission", json!({"edit": "ask"}), "7")],
+                    &[],
+                ),
+            ),
+            (
+                "left unknown",
+                installed.clone(),
+                knows(&owned, &[], &[], &["permission"]),
+            ),
+            ("left changed", edited, knows(&owned, &[], &[], &[])),
+        ] {
+            let removal = remove(&installed, &known, &BTreeMap::new());
+            assert!(removal.config.contains_key("permission"), "{case}");
+            if removal
+                .leaves
+                .removed
+                .iter()
+                .any(|p| p.starts_with("agent."))
+            {
+                decoupled.push(format!("{case}: removed {:?}", removal.leaves.removed));
+            }
+        }
+        assert!(decoupled.is_empty(), "global block stays, {decoupled:?}");
+    }
+
+    #[test]
     fn a_value_of_the_apps_alone_is_removed_and_the_others_keep_their_order() {
         let installed = json!({"a": 1, "share": "disabled", "b": 2, "c": 3});
         let known = knows(&[("share", json!("disabled"))], &[], &[], &[]);
