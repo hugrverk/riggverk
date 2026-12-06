@@ -238,13 +238,11 @@ fn is_private_group(user: &[u8], group: &[u8], members: &[Vec<u8>]) -> bool {
     group == user && members.iter().all(|member| member.as_slice() == user)
 }
 
-/// Whether the user named `user` is the only account whose primary group the group is.
-/// `primary_of` lists the accounts that have it as their primary group: a list without the user
-/// (the accounts could not be read, or not all of them) answers no.
+/// Whether no account but the user named `user` has the group as its primary group.
+/// `primary_of` lists the accounts that have it as their primary group.
 #[cfg(unix)]
 fn is_sole_primary_group(user: &[u8], primary_of: &[Vec<u8>]) -> bool {
-    primary_of.iter().any(|name| name.as_slice() == user)
-        && primary_of.iter().all(|name| name.as_slice() == user)
+    primary_of.iter().all(|name| name.as_slice() == user)
 }
 
 /// The most accounts read by [`primary_group_accounts`]; past it, the list counts as unread.
@@ -252,8 +250,8 @@ fn is_sole_primary_group(user: &[u8], primary_of: &[Vec<u8>]) -> bool {
 const MAX_ACCOUNTS: usize = 100_000;
 
 /// The names of the accounts whose primary group is `gid`, from the account database
-/// (`getpwent`); `None` when it holds more than [`MAX_ACCOUNTS`] accounts. `getpwent` walks one
-/// process-wide cursor, so the walk holds a lock.
+/// (`getpwent`); `None` when it lists no account at all or more than [`MAX_ACCOUNTS`]. `getpwent`
+/// walks one process-wide cursor, so the walk holds a lock.
 #[cfg(unix)]
 fn primary_group_accounts(gid: u32) -> Option<Vec<Vec<u8>>> {
     use std::ffi::CStr;
@@ -266,11 +264,11 @@ fn primary_group_accounts(gid: u32) -> Option<Vec<Vec<u8>>> {
     // SAFETY: setpwent, getpwent and endpwent take no arguments; the lock above keeps any other
     // walk of this process from moving the cursor meanwhile.
     unsafe { libc::setpwent() };
-    for _ in 0..=MAX_ACCOUNTS {
+    for accounts in 0..=MAX_ACCOUNTS {
         // SAFETY: see above; the entry stays valid until the next getpwent or endpwent call.
         let entry = unsafe { libc::getpwent() };
         if entry.is_null() {
-            complete = true;
+            complete = accounts > 0;
             break;
         }
         // SAFETY: a non-null entry points at a valid `passwd`, and its non-null `pw_name` at a
@@ -571,8 +569,15 @@ mod tests {
             &[b"alex".to_vec(), b"sam".to_vec()]
         ));
         assert!(!is_sole_primary_group(&user, &[b"sam".to_vec()]));
-        // Nothing listed: the accounts could not be read, or the list leaves the user out.
-        assert!(!is_sole_primary_group(&user, &[]));
+        assert!(is_sole_primary_group(&user, &[]));
+    }
+
+    /// The account walk runs and sees root, whose primary group is gid 0 on Linux and macOS.
+    #[cfg(unix)]
+    #[test]
+    fn the_account_walk_lists_root_in_group_zero() {
+        let accounts = primary_group_accounts(0).expect("accounts listed");
+        assert!(accounts.iter().any(|name| name == b"root"), "{accounts:?}");
     }
 
     /// Runs anywhere: a folder writable by its group passes only when that group is the user's
