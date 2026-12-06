@@ -2599,10 +2599,13 @@ pub struct ListAvailableModelsResult {
 }
 
 /// `provider/model` where the model part may itself contain slashes (OpenRouter, LM Studio, ...):
-/// at least one `/`, no empty `/`-separated segment, no whitespace or control characters.
+/// at least one `/`, no empty `/`-separated segment, no whitespace or control characters, and no
+/// `{` or `}`, so that no `{env:...}` or `{file:...}` substitution of the OpenCode config reaches
+/// `opencode.json` as a model value.
 fn is_well_formed_model_id(id: &str) -> bool {
     id.contains('/')
         && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+        && !id.contains(['{', '}'])
         && id.split('/').all(|segment| !segment.is_empty())
 }
 
@@ -2613,7 +2616,7 @@ fn is_well_formed_model_id(id: &str) -> bool {
 /// - Take the first whitespace-delimited token only.
 /// - The token must match `provider/model`: the model part may contain further
 ///   slashes (`lmstudio/google/gemma-3n-e4b`), but no `/`-separated segment may be empty.
-/// - Reject tokens containing quotes, shell metacharacters, or control characters.
+/// - Reject tokens containing quotes, shell metacharacters, braces, or control characters.
 /// - Deduplicate and sort the result.
 pub fn parse_opencode_models_output(output: &str) -> Vec<String> {
     fn is_valid_token(token: &str) -> bool {
@@ -2965,7 +2968,7 @@ pub fn read_opencode_model_selection() -> Result<OpenCodeModelSelection, String>
 /// Validate a model ID in `provider/model` format and return it trimmed.
 ///
 /// The model part may contain further slashes (`lmstudio/google/gemma-3n-e4b`);
-/// empty segments and whitespace/control characters are rejected.
+/// empty segments, whitespace/control characters and `{` or `}` are rejected.
 fn validate_model_id(id: &str) -> Result<String, String> {
     let trimmed = id.trim();
     if trimmed.is_empty() {
@@ -2981,6 +2984,9 @@ fn validate_model_id(id: &str) -> Result<String, String> {
         return Err(
             "invalid model ID: must not contain whitespace or control characters".to_string(),
         );
+    }
+    if trimmed.contains(['{', '}']) {
+        return Err("invalid model ID: must not contain { or }".to_string());
     }
     if !is_well_formed_model_id(trimmed) {
         return Err(format!(
