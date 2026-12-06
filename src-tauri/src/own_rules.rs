@@ -275,9 +275,15 @@ fn hidden_characters(text: &str) -> Result<(), &'static str> {
 }
 
 /// The first line (1-based) of `text` with an `@` that Claude Code reads as a file import: one at the
-/// start of a word, outside code fences and code spans.
+/// start of a word, outside code fences and code spans. Code spans follow CommonMark within a line: a
+/// run of N backticks opens a span only when a later run of exactly N closes it, an unclosed run is
+/// literal text, and a backslash outside a span makes the punctuation after it literal. A closed span
+/// counts as a word break, since the text after it starts anew for a Markdown reader. A span may also
+/// close on a later line of the same paragraph, so after a line that leaves a run unclosed every
+/// word-start `@`, inside a span or not, counts until a blank line or a fence.
 fn claude_import_line(text: &str) -> Option<usize> {
     let mut fence: Option<crate::rules_block::Fence> = None;
+    let mut dangling = false;
     for (index, line) in text.lines().enumerate() {
         if let Some(open) = &fence {
             if open.closed_by(line) {
@@ -287,20 +293,93 @@ fn claude_import_line(text: &str) -> Option<usize> {
         }
         if let Some(opened) = crate::rules_block::Fence::opened_by(line) {
             fence = Some(opened);
+            dangling = false;
             continue;
         }
-        let mut in_code = false;
-        let mut previous = ' ';
-        for c in line.chars() {
-            if c == '`' {
-                in_code = !in_code;
-            } else if c == '@' && !in_code && previous.is_whitespace() {
-                return Some(index + 1);
-            }
-            previous = c;
+        if line.trim().is_empty() {
+            dangling = false;
+            continue;
         }
+        let scan = scan_line(line);
+        if scan.import_outside_code || (dangling && scan.word_start_at) {
+            return Some(index + 1);
+        }
+        dangling |= scan.unclosed_run;
     }
     None
+}
+
+/// What [`claude_import_line`] reads from one line outside a fence.
+struct LineScan {
+    /// A word-start `@` outside every code span of the line.
+    import_outside_code: bool,
+    /// A word-start `@` anywhere on the line, code spans included.
+    word_start_at: bool,
+    /// A backtick run outside a span that no later run of the line closes.
+    unclosed_run: bool,
+}
+
+fn scan_line(line: &str) -> LineScan {
+    let chars: Vec<char> = line.chars().collect();
+    let run_at = |start: usize| chars[start..].iter().take_while(|&&c| c == '`').count();
+    let mut scan = LineScan {
+        import_outside_code: false,
+        word_start_at: false,
+        unclosed_run: false,
+    };
+    let mut previous = ' ';
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && chars.get(i + 1).is_some_and(char::is_ascii_punctuation) {
+            previous = chars[i + 1];
+            i += 2;
+            continue;
+        }
+        if c != '`' {
+            if c == '@' && previous.is_whitespace() {
+                scan.import_outside_code = true;
+                scan.word_start_at = true;
+            }
+            previous = c;
+            i += 1;
+            continue;
+        }
+        let n = run_at(i);
+        // The span closes at the next maximal run of exactly n backticks.
+        let mut j = i + n;
+        let close = loop {
+            if j >= chars.len() {
+                break None;
+            }
+            if chars[j] != '`' {
+                j += 1;
+                continue;
+            }
+            let m = run_at(j);
+            if m == n {
+                break Some(j);
+            }
+            j += m;
+        };
+        match close {
+            Some(close) => {
+                let mut inner_previous = ' ';
+                for &inner in &chars[i + n..close] {
+                    scan.word_start_at |= inner == '@' && inner_previous.is_whitespace();
+                    inner_previous = inner;
+                }
+                previous = ' ';
+                i = close + n;
+            }
+            None => {
+                scan.unclosed_run = true;
+                previous = '`';
+                i += n;
+            }
+        }
+    }
+    scan
 }
 
 #[cfg(unix)]
@@ -477,6 +556,18 @@ mod tests {
             ("- Mail me at a@b.se.", None),
             ("- Use `@decorators` sparingly.", None),
             ("```\n@inside a fence\n```", None),
+            // A span closes only at a run of as many backticks as opened it.
+            ("- Run `git log @x` first.", None),
+            ("- Write `` ` @x `` there.", None),
+            ("- \\\\`code @x` here.", None),
+            ("- `a` @x `b`", Some(1)),
+            ("- `` a ` @x", Some(1)),
+            ("- `a\\` @x", Some(1)),
+            ("- `x`@notes/today.md", Some(1)),
+            // A run left open may close on a later line of the paragraph, but not past a blank line.
+            ("a `\nb ` @x `", Some(2)),
+            ("a `\nb `@x` c", Some(2)),
+            ("a `\n\nUse `@x` here.", None),
         ] {
             assert_eq!(claude_import_line(text), line, "{text}");
             codex.text = Ok(text.to_string());
