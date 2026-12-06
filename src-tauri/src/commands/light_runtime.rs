@@ -10,7 +10,9 @@
 //! secrets; `pi mcp list` spawns the servers; `copilot mcp` and `kilo mcp` are not needed), read an
 //! auth, settings or config file of the harness, show any text of the rules or MCP file, or keep
 //! any raw output. The version probe is bounded, parse-only and runs from a fresh
-//! owner-only folder (`opencode_cli::probe_version_with_env`).
+//! owner-only folder (`opencode_cli::probe_version_with_env`). Like `opencode`, the CLI runs by its
+//! resolved path and only when another user cannot replace it
+//! (`executable_resolver::trusted_executable`); a candidate that fails is passed over.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -127,8 +129,18 @@ enum CliSource {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FoundCli {
+    /// The file that runs: for a found CLI, resolved by
+    /// [`crate::executable_resolver::trusted_executable`].
     program: PathBuf,
     source: CliSource,
+}
+
+/// What the search for the CLI gave: the first candidate that may run, and, when there is none,
+/// the first one found that another user could replace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CliSearch {
+    found: Option<FoundCli>,
+    passed_over: Option<PathBuf>,
 }
 
 /// `v24.14.0` as numbers; nothing else a Node version folder could be called.
@@ -145,21 +157,19 @@ fn parse_node_version_dir(name: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(version)
 }
 
-/// The highest Node version folder of nvm whose `bin` holds `program`. A Finder-launched app does
-/// not load the shell profile that puts nvm's folder on `PATH`, so the three light CLIs, which npm
-/// installs there, would never be found. nvm's alias files are not read: the highest version that
-/// has the program wins. Unix only.
-fn find_in_nvm(home: &Path, program: &str) -> Option<FoundCli> {
+/// Every Node version folder of nvm whose `bin` holds `program`, highest version first. A
+/// Finder-launched app does not load the shell profile that puts nvm's folder on `PATH`, so the
+/// light CLIs, which npm installs there, would never be found. nvm's alias files are not read.
+/// Unix only.
+fn nvm_candidates(home: &Path, program: &str) -> Vec<FoundCli> {
     if !cfg!(unix) {
-        return None;
+        return Vec::new();
     }
-    let versions = home.join(".nvm/versions/node");
-    let mut best: Option<((u64, u64, u64), FoundCli)> = None;
-    for entry in std::fs::read_dir(versions)
-        .ok()?
-        .flatten()
-        .take(MAX_NVM_VERSIONS)
-    {
+    let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) else {
+        return Vec::new();
+    };
+    let mut found: Vec<((u64, u64, u64), FoundCli)> = Vec::new();
+    for entry in entries.flatten().take(MAX_NVM_VERSIONS) {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
@@ -171,35 +181,65 @@ fn find_in_nvm(home: &Path, program: &str) -> Option<FoundCli> {
         if !crate::executable_resolver::is_executable_file(&candidate, None) {
             continue;
         }
-        if best.as_ref().is_none_or(|(highest, _)| version > *highest) {
-            best = Some((
-                version,
-                FoundCli {
-                    program: candidate,
-                    source: CliSource::Nvm {
-                        version_dir: name,
-                        bin_dir,
-                    },
+        found.push((
+            version,
+            FoundCli {
+                program: candidate,
+                source: CliSource::Nvm {
+                    version_dir: name,
+                    bin_dir,
                 },
-            ));
-        }
+            },
+        ));
     }
-    best.map(|(_, found)| found)
+    found.sort_by_key(|(version, _)| std::cmp::Reverse(*version));
+    found.into_iter().map(|(_, cli)| cli).collect()
 }
 
-/// `program` on `path_env`, else (for the light CLIs only) in nvm.
-fn find_cli(program: &str, path_env: &str, home: Option<&Path>) -> Option<FoundCli> {
+/// `program` in each `path_env` folder, then (for the light CLIs only) in nvm, highest version
+/// first: the first candidate [`crate::executable_resolver::trusted_executable`] accepts, resolved,
+/// as for `opencode` and `python3`. A candidate another user could replace is passed over.
+fn find_cli(program: &str, path_env: &str, home: Option<&Path>) -> CliSearch {
     let pathext = if cfg!(windows) {
         std::env::var("PATHEXT").ok()
     } else {
         None
     };
-    crate::executable_resolver::resolve_executable(program, path_env, pathext.as_deref())
+    let on_path = std::env::split_paths(path_env)
+        .filter_map(|dir| dir.to_str().map(str::to_owned))
+        .filter(|dir| !dir.trim().is_empty())
+        .filter_map(|dir| {
+            crate::executable_resolver::resolve_executable(program, &dir, pathext.as_deref())
+        })
         .map(|program| FoundCli {
             program,
             source: CliSource::Path,
-        })
-        .or_else(|| home.and_then(|home| find_in_nvm(home, program)))
+        });
+    // Lazy: nvm is looked at only when no candidate on `PATH` may run.
+    let in_nvm = home
+        .into_iter()
+        .flat_map(|home| nvm_candidates(home, program));
+    let mut passed_over = None;
+    for candidate in on_path.chain(in_nvm) {
+        match crate::executable_resolver::trusted_executable(&candidate.program) {
+            Some(resolved) => {
+                return CliSearch {
+                    found: Some(FoundCli {
+                        program: resolved,
+                        source: candidate.source,
+                    }),
+                    passed_over: None,
+                };
+            }
+            None => {
+                passed_over.get_or_insert(candidate.program);
+            }
+        }
+    }
+    CliSearch {
+        found: None,
+        passed_over,
+    }
 }
 
 /// `PATH` for the probe child: nvm's folder (it holds `node`, which the CLI's `#!/usr/bin/env
@@ -224,6 +264,21 @@ fn missing_cli(program: &str) -> LightCliHealth {
     }
 }
 
+/// A CLI found only where another user could replace it: it is not run.
+fn passed_over_cli(program: &str, found: &Path) -> LightCliHealth {
+    LightCliHealth {
+        status: "missing".into(),
+        version: None,
+        source: None,
+        detail: format!(
+            "{program} found at {}, but not used: it or a folder above it can be changed by another \
+             user; it must belong to you or root and not be writable by others",
+            found.display()
+        ),
+        checked_version: None,
+    }
+}
+
 /// Probe the CLI of `harness`: find it, run `--version`, keep the version token only.
 fn inspect_cli(
     harness: &LightHarness,
@@ -232,8 +287,12 @@ fn inspect_cli(
     timeout: Duration,
 ) -> LightCliHealth {
     let program = harness.cli_program.as_str();
-    let Some(found) = find_cli(program, path_env, home) else {
-        return missing_cli(program);
+    let search = find_cli(program, path_env, home);
+    let Some(found) = search.found else {
+        return match search.passed_over {
+            Some(passed_over) => passed_over_cli(program, &passed_over),
+            None => missing_cli(program),
+        };
     };
     let (source, extra_env, found_in) = match &found.source {
         CliSource::Path => (Some("path".to_string()), Vec::new(), String::new()),
@@ -952,6 +1011,109 @@ mod tests {
             "a fresh folder in the app data dir"
         );
         assert!(!cwd.exists(), "the probe folder is removed afterwards");
+    }
+
+    /// Like `opencode` and `python3`, a light CLI that another local user could replace (here: a
+    /// folder above it that everyone can write, without the sticky bit) must not be run.
+    #[cfg(unix)]
+    #[test]
+    fn a_cli_on_path_others_can_replace_is_not_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let stub = "echo \"$@\" > \"${0%/*}/args.txt\"\necho 7.8.12";
+
+        let open = temp("untrusted-path");
+        let bin = open.join("bin");
+        fs::create_dir_all(&bin).expect("bin");
+        let program = bin.join("kilo");
+        fs::write(&program, format!("#!/bin/sh\n{stub}\n")).expect("write stub");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).expect("chmod open");
+        assert_eq!(
+            crate::executable_resolver::trusted_executable(&program),
+            None,
+            "the layout is one the opencode and python3 resolvers refuse"
+        );
+        let health = inspect_cli(
+            descriptor(HarnessId::Kilo),
+            &bin.display().to_string(),
+            None,
+            Duration::from_secs(10),
+        );
+        let ran = bin.join("args.txt").exists();
+        let _ = fs::remove_dir_all(&open);
+        assert!(!ran, "the untrusted PATH program ran (health {health:?})");
+        assert_ne!(health.status, "found");
+    }
+
+    /// The nvm fallback, below a home folder everyone can write.
+    #[cfg(unix)]
+    #[test]
+    fn a_cli_in_nvm_others_can_replace_is_not_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let stub = "echo \"$@\" > \"${0%/*}/args.txt\"\necho 7.8.12";
+        let home = temp("untrusted-nvm");
+        let nvm_bin = home.join(".nvm/versions/node/v24.0.0/bin");
+        fs::create_dir_all(&nvm_bin).expect("nvm bin");
+        let program = nvm_bin.join("kilo");
+        fs::write(&program, format!("#!/bin/sh\n{stub}\n")).expect("write stub");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o777)).expect("chmod home");
+        assert_eq!(
+            crate::executable_resolver::trusted_executable(&program),
+            None
+        );
+        let health = inspect_cli(
+            descriptor(HarnessId::Kilo),
+            "/nonexistent-aw-dir",
+            Some(&home),
+            Duration::from_secs(10),
+        );
+        let ran = nvm_bin.join("args.txt").exists();
+        let _ = fs::remove_dir_all(&home);
+        assert!(!ran, "the untrusted nvm program ran (health {health:?})");
+        assert_ne!(health.status, "found");
+    }
+
+    /// The walk goes on past a passed-over candidate: a trusted one later on `PATH` runs, and with
+    /// none the row says where one was found and why it is not used.
+    #[cfg(unix)]
+    #[test]
+    fn a_trusted_cli_later_on_path_runs_after_one_others_can_replace() {
+        use std::os::unix::fs::PermissionsExt;
+        let _guard = crate::test_env::guard::lock();
+        let open = temp("untrusted-first");
+        let open_bin = open.join("bin");
+        fs::create_dir_all(&open_bin).expect("bin");
+        let untrusted = open_bin.join("kilo");
+        fs::write(&untrusted, "#!/bin/sh\necho 9.9.9\n").expect("write stub");
+        fs::set_permissions(&untrusted, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).expect("chmod open");
+        let trusted = Bin::new("trusted-second");
+        trusted.add("kilo", "echo 7.8.12");
+
+        let path_env = format!("{}:{}", open_bin.display(), trusted.path_env());
+        let health = inspect_cli(
+            descriptor(HarnessId::Kilo),
+            &path_env,
+            None,
+            Duration::from_secs(10),
+        );
+        let alone = inspect_cli(
+            descriptor(HarnessId::Kilo),
+            &open_bin.display().to_string(),
+            None,
+            Duration::from_secs(10),
+        );
+        let _ = fs::remove_dir_all(&open);
+        assert_eq!(health.status, "found", "{health:?}");
+        assert_eq!(health.version.as_deref(), Some("7.8.12"));
+        assert_eq!(alone.status, "missing");
+        assert!(alone.detail.contains("but not used"), "{}", alone.detail);
+        assert!(
+            alone.detail.contains(&untrusted.display().to_string()),
+            "{}",
+            alone.detail
+        );
     }
 
     #[cfg(unix)]
