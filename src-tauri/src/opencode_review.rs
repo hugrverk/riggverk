@@ -14,7 +14,8 @@
 //!
 //! Each line has the shape the review parses: the update mark `~` (the key changes inside the one
 //! existing file, which is backed up first), the file and key, and a note in parentheses that ends
-//! the line and says whether the value is added, replaced or removed.
+//! the line and says whether the value is added, replaced or removed. A removal of the app's values
+//! marks a permission block it leaves in place with `=`, as the review marks a file it leaves.
 
 use std::path::Path;
 
@@ -70,7 +71,8 @@ pub(crate) fn artifact_lines(
 
 /// The review lines of the removal of the app's values from `opencode.json` or `tui.json`: one per
 /// path the removal takes out or puts back, in path order, never a value. A `permission` block that
-/// goes says that OpenCode's own default rules apply then.
+/// goes says that OpenCode's own default rules apply then. A global `permission` block the removal
+/// leaves, and the agents' blocks the app wrote that stay with it, have a line each as well.
 pub(crate) fn removal_lines(
     artifact: &ArtifactId,
     leaves: &crate::claude_settings::Leaves,
@@ -103,6 +105,20 @@ pub(crate) fn removal_lines(
             };
             (path, format!("~ {file} {path} ({note})"))
         }))
+        .chain(
+            leaves
+                .left_rules
+                .iter()
+                .filter(|_| *artifact == ArtifactId::OpenCodeConfig)
+                .map(|path| {
+                    let note = if path == "permission" {
+                        "edited or not the app's: left in place"
+                    } else {
+                        "left in place while the global permission block stays"
+                    };
+                    (path, format!("= {file} {path} ({note})"))
+                }),
+        )
         .collect();
     lines.sort();
     lines.into_iter().map(|(_, line)| line).collect()
@@ -412,6 +428,28 @@ mod tests {
                 "~ tui.json theme (now \"gruvbox\"; becomes \"system\")",
                 "~ tui.json leader_timeout (not set now; becomes 2000)",
                 "~ tui.json gone (now 1; removed)",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_removal_names_the_permission_blocks_it_leaves_in_place() {
+        let leaves = crate::claude_settings::Leaves {
+            removed: vec!["share".into()],
+            left_rules: vec![
+                "permission".into(),
+                "agent.explore.permission".into(),
+                "agent.plan.permission".into(),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            removal_lines(&ArtifactId::OpenCodeConfig, &leaves),
+            [
+                "= opencode.json agent.explore.permission (left in place while the global permission block stays)",
+                "= opencode.json agent.plan.permission (left in place while the global permission block stays)",
+                "= opencode.json permission (edited or not the app's: left in place)",
+                "~ opencode.json share (removed)",
             ]
         );
     }

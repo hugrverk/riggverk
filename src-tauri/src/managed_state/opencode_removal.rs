@@ -392,6 +392,9 @@ pub(crate) enum PathOutcome {
     LeftUnknown,
     /// The app went over an earlier value that can no longer be read as it was.
     LeftUnproven,
+    /// An agent's permission block of the app's (`agent.plan.permission`), kept because the global
+    /// `permission` block it closes stays in the file.
+    LeftWithGlobal,
 }
 
 /// A file of `opencode.json` or `tui.json` with the app's values taken out. `config` is file
@@ -403,7 +406,8 @@ pub(crate) struct Removal {
     #[allow(dead_code)]
     // The review, the record and the undo use the leaves; the tests read this.
     pub(crate) outcomes: BTreeMap<String, PathOutcome>,
-    /// The paths removed and restored, as the manifest keeps them for the undo.
+    /// The paths removed and restored, as the manifest keeps them for the undo, and the permission
+    /// blocks left with the global one, for the review.
     pub(crate) leaves: crate::claude_settings::Leaves,
 }
 
@@ -421,7 +425,10 @@ impl Removal {
 /// one: left changed; of unknown origin: left; an earlier value that the backup of its transaction
 /// (in `backups`, by transaction id) holds with the recorded digest: restored in place; another
 /// earlier value: left unproven; else removed. `model`, `small_model` and the role models follow
-/// the same rule as every other value. Then each object the record owns (the app created it) goes
+/// the same rule as every other value. An agent's permission block that would go or be restored
+/// stays instead while the global `permission` block stays (one the removal neither takes out nor
+/// restores, the app's or not): it closes what that block opens for OpenCode's read-only agents.
+/// Then each object the record owns (the app created it) goes
 /// once it is empty, deepest first; one the user created stays, also when empty. A record of an
 /// older version takes out only a Playwright entry proven the app's, and drops no object. A path
 /// that is not a managed path of `artifact` is never touched, whatever the record lists.
@@ -446,6 +453,9 @@ pub(crate) fn opencode_removal(
             }
         }
         RecordKnows::PerPath(known) => {
+            // Every outcome is decided before the file changes: an agent's block depends on the
+            // global `permission` block, which sorts after it.
+            let mut earlier_values = BTreeMap::new();
             for (path, owned) in &known.owned {
                 // An object path is never a value: it goes below, or not at all.
                 if file.objects.contains(path) {
@@ -456,10 +466,7 @@ pub(crate) fn opencode_removal(
                     Some(digest) if digest != owned => PathOutcome::LeftChanged,
                     Some(_) if known.origin_unknown.contains(path) => PathOutcome::LeftUnknown,
                     Some(_) => match known.replaced.get(path) {
-                        None => {
-                            take_out(artifact, &mut config, path);
-                            PathOutcome::Removed
-                        }
+                        None => PathOutcome::Removed,
                         Some(entry) => {
                             let earlier = backups.get(&entry.transaction).and_then(|backup| {
                                 managed_value_at(artifact, backup, path).filter(|value| {
@@ -474,7 +481,7 @@ pub(crate) fn opencode_removal(
                                     continue
                                 }
                                 Some(value) => {
-                                    put_in_place(artifact, &mut config, path, value.clone());
+                                    earlier_values.insert(path.clone(), value.clone());
                                     PathOutcome::Restored
                                 }
                                 None => PathOutcome::LeftUnproven,
@@ -483,6 +490,26 @@ pub(crate) fn opencode_removal(
                     },
                 };
                 outcomes.insert(path.clone(), outcome);
+            }
+            // The agents' blocks close what the global block opens for OpenCode's read-only
+            // agents, so they stay while a global block stays that is not the user's earlier one.
+            let global_stays = global_permission_stays(artifact, &file, &outcomes);
+            for (path, outcome) in &mut outcomes {
+                if global_stays
+                    && is_agent_permission(path)
+                    && matches!(outcome, PathOutcome::Removed | PathOutcome::Restored)
+                {
+                    *outcome = PathOutcome::LeftWithGlobal;
+                }
+                match outcome {
+                    PathOutcome::Removed => take_out(artifact, &mut config, path),
+                    PathOutcome::Restored => {
+                        if let Some(value) = earlier_values.remove(path) {
+                            put_in_place(artifact, &mut config, path, value);
+                        }
+                    }
+                    _ => {}
+                }
             }
             let mut created: Vec<&String> = known
                 .owned
@@ -507,9 +534,15 @@ pub(crate) fn opencode_removal(
             .map(|(path, _)| path.clone())
             .collect()
     };
+    // The global block is named with the agents' blocks it keeps, for the review.
+    let mut left_rules: Vec<String> = with(PathOutcome::LeftWithGlobal);
+    if !left_rules.is_empty() {
+        left_rules.insert(0, GLOBAL_PERMISSION.to_string());
+    }
     let leaves = crate::claude_settings::Leaves {
         removed: with(PathOutcome::Removed),
         restored: with(PathOutcome::Restored),
+        left_rules,
         ..Default::default()
     };
     Removal {
@@ -517,6 +550,32 @@ pub(crate) fn opencode_removal(
         outcomes,
         leaves,
     }
+}
+
+/// The global permission block of `opencode.json`.
+const GLOBAL_PERMISSION: &str = "permission";
+
+/// Whether `path` is the managed permission block of an agent (`agent.plan.permission`).
+fn is_agent_permission(path: &str) -> bool {
+    path.strip_prefix("agent.")
+        .and_then(|rest| rest.strip_suffix(".permission"))
+        .is_some_and(|name| !name.is_empty() && !name.contains('.'))
+}
+
+/// Whether the file of `artifact` keeps a global `permission` block after the removal: one it
+/// holds that the removal neither takes out nor replaces with the user's earlier block. Its
+/// outcome, if any, is in `outcomes`; a block the record does not own stays as well.
+fn global_permission_stays(
+    artifact: &ArtifactId,
+    file: &super::Paths,
+    outcomes: &BTreeMap<String, PathOutcome>,
+) -> bool {
+    *artifact == ArtifactId::OpenCodeConfig
+        && file.values.contains_key(GLOBAL_PERMISSION)
+        && !matches!(
+            outcomes.get(GLOBAL_PERMISSION),
+            Some(PathOutcome::Removed | PathOutcome::Restored)
+        )
 }
 
 /// The value at the managed value path `path` of `config`, a file of `artifact`.
@@ -897,6 +956,89 @@ mod tests {
             }
         }
         assert!(decoupled.is_empty(), "global block stays, {decoupled:?}");
+    }
+
+    #[test]
+    fn a_global_permission_the_record_no_longer_owns_keeps_the_agent_restrictions() {
+        // A record pass after the user edits the global block ends its ownership, so the next
+        // removal has no outcome for it. The block still stays, and so do the agents' blocks.
+        let plan = json!({"edit": {"*": "deny"}});
+        let explore = json!({"*": "deny"});
+        let installed = json!({
+            "share": "disabled",
+            "permission": {"edit": {"*": "allow"}},
+            "agent": {"plan": {"permission": plan.clone()}, "explore": {"permission": explore.clone()}}
+        });
+        let known = knows(
+            &[
+                ("share", json!("disabled")),
+                ("agent.plan.permission", plan),
+                ("agent.explore.permission", explore),
+            ],
+            &[],
+            &[],
+            &[],
+        );
+        let removal = remove(&installed, &known, &BTreeMap::new());
+        assert_eq!(
+            removal.outcomes,
+            outcomes(&[
+                ("share", PathOutcome::Removed),
+                ("agent.plan.permission", PathOutcome::LeftWithGlobal),
+                ("agent.explore.permission", PathOutcome::LeftWithGlobal),
+            ])
+        );
+        let mut expected = object(installed);
+        expected.shift_remove("share");
+        assert_eq!(text(&removal.config), text(&expected));
+        assert_eq!(removal.leaves.removed, ["share"]);
+        assert_eq!(
+            removal.leaves.left_rules,
+            [
+                "permission",
+                "agent.explore.permission",
+                "agent.plan.permission"
+            ]
+        );
+    }
+
+    #[test]
+    fn agent_restrictions_go_with_a_global_permission_that_goes_or_is_restored() {
+        let global = json!({"edit": {"*": "ask"}});
+        let earlier = json!({"edit": "ask"});
+        let plan = json!({"edit": {"*": "deny"}});
+        let installed = json!({
+            "permission": global.clone(),
+            "agent": {"plan": {"permission": plan.clone()}}
+        });
+        let owned = [("permission", global), ("agent.plan.permission", plan)];
+        let removed = remove(&installed, &knows(&owned, &[], &[], &[]), &BTreeMap::new());
+        assert_eq!(
+            removed.outcomes,
+            outcomes(&[
+                ("permission", PathOutcome::Removed),
+                ("agent.plan.permission", PathOutcome::Removed),
+            ])
+        );
+        assert!(removed.leaves.left_rules.is_empty());
+        let backups = BTreeMap::from([(
+            "7".to_string(),
+            object(json!({"permission": earlier.clone()})),
+        )]);
+        let restored = remove(
+            &installed,
+            &knows(&owned, &[], &[("permission", earlier.clone(), "7")], &[]),
+            &backups,
+        );
+        assert_eq!(
+            restored.outcomes,
+            outcomes(&[
+                ("permission", PathOutcome::Restored),
+                ("agent.plan.permission", PathOutcome::Removed),
+            ])
+        );
+        assert_eq!(restored.config["permission"], earlier);
+        assert!(restored.leaves.left_rules.is_empty());
     }
 
     #[test]

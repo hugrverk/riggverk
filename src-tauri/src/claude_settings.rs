@@ -363,6 +363,12 @@ pub struct Leaves {
     /// the app's values. Left out when false, so the other manifests read as before.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub of_write: bool,
+    /// `opencode.json` only: the permission blocks a removal of the app's values leaves in place,
+    /// the global `permission` block first and then the agents' blocks the app wrote, kept while
+    /// it stays. The review names them; nothing else reads them. Left out when empty, so the other
+    /// manifests read as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_rules: Vec<String>,
 }
 
 impl Leaves {

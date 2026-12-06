@@ -191,7 +191,7 @@ OpenCode builds its built-in agents as defaults, then the agent's own restrictio
 - **plan** — `edit` is denied except plan files: `.opencode/plans/*.md` and `*opencode/plans/*.md` on 1.x, which covers the plan folder in OpenCode's data dir, and `~/.opencode/plan/*` on 2.x, which `external_directory` also allows; `question` and `plan_exit` (1.x; 2.x has no such tool) are allowed; `task` is limited to `explore`, `repo-scout`, `inspector`, `sentinel` and `verifier`, so plan cannot delegate to `general` or `scribe` and edit that way. Bash follows the global profile
 - **explore** — the `repo-scout` read-only profile with a deny default: no edit tools, no `task`, no `todowrite`, no MCP tools, no Code Mode (`execute`, 2.x), no bash tool (`bash: deny`) and the same secret read denies
 
-The bundled agents (`architect` and the subagents) keep self-contained permission blocks. `build` and `general` follow the global block (including `question: deny`). Both entries are managed sub-entries, so your own `agent.*` keys, including other keys of `agent.plan`, are preserved on install.
+The bundled agents (`architect` and the subagents) keep self-contained permission blocks. `build` and `general` follow the global block (including `question: deny`). Both entries are managed sub-entries, so your own `agent.*` keys, including other keys of `agent.plan`, are preserved on install. When the app takes its values out of `opencode.json` (uninstall included) and a global `permission` block stays in the file, because you changed it or the app cannot prove it may take it out, both entries stay too, and the review names the three blocks it leaves in place.
 
 ### External directories
 
