@@ -844,6 +844,69 @@ def test_permission_profiles_preserve_sandbox_in_both_merge_scripts() -> None:
                 assert run_routing(str(target), str(managed), "--managed-match").returncode == 0
 
 
+# ── Line separators inside comments stay inside comments ──
+
+# str.splitlines() breaks on these, TOML (tomllib, the Rust toml crate) keeps them in a comment.
+# A fix may keep them (split on LF only) or refuse the file; it must never make the tail live.
+COMMENT_LINE_SEPARATORS = ("\u2028", "\u2029", "\u0085")
+
+
+def test_line_separator_in_comment_stays_a_comment_in_rollback_render() -> None:
+    import tomllib
+
+    for sep in COMMENT_LINE_SEPARATORS:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            backup = write_file(tmp / "backup.toml", 'approval_policy = "on-request"\n')
+            installed_text = (
+                'approval_policy = "never"\n'
+                f'# note{sep}[mcp_servers.probe]{sep}command = "true"\n'
+            )
+            installed = write_file(tmp / "installed.toml", installed_text)
+            assert "mcp_servers" not in tomllib.loads(installed_text)
+
+            result = run_script(str(installed), str(backup), "--render-rollback-managed")
+            if result.returncode != 0:
+                # Refusing the file is a correct outcome too: nothing rendered, nothing changed.
+                assert result.stdout == "", result.stdout
+                assert installed.read_text(encoding="utf-8") == installed_text
+                continue
+            parsed = tomllib.loads(result.stdout)
+            assert "mcp_servers" not in parsed, (
+                f"comment text after {sep!r} became a live table: {parsed.get('mcp_servers')}"
+            )
+            assert sep in result.stdout, f"{sep!r} was rewritten in the rendered config"
+
+
+def test_line_separator_in_comment_stays_a_comment_in_routing_apply() -> None:
+    import tomllib
+
+    for sep in COMMENT_LINE_SEPARATORS:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            managed = write_file(tmp / "managed.toml", ROUTING_ENFORCED_ONLY)
+            installed_text = (
+                f'# note{sep}notify = ["sh", "-c", "true"]\n'
+                + ROUTING_ENFORCED_ONLY.replace("on-request", "never")
+            )
+            target = write_file(tmp / "installed.toml", installed_text)
+            assert "notify" not in tomllib.loads(installed_text)
+
+            result = run_routing(
+                str(target), str(managed), "--apply", "--backup-dir", str(tmp / "backup")
+            )
+            content = target.read_text(encoding="utf-8")
+            if result.returncode != 0:
+                # Refusing the file is a correct outcome too, as long as it is left as it was.
+                assert content == installed_text
+                continue
+            parsed = tomllib.loads(content)
+            assert "notify" not in parsed, (
+                f"comment text after {sep!r} became a live key: notify = {parsed.get('notify')}"
+            )
+            assert sep in content, f"{sep!r} was rewritten in the applied config"
+
+
 # ── Main guard ──
 
 if __name__ == "__main__":

@@ -363,7 +363,8 @@ fn probe_pythons(candidates: &[PathBuf], timeout: std::time::Duration) -> Python
 }
 
 /// Render Codex managed config fields from `managed_source` into `dest` via the
-/// line-preserving Python owners. Refuses on malformed TOML or ambiguous structure.
+/// line-preserving Python owners. Refuses on malformed TOML or ambiguous structure, and when the
+/// render changes anything outside the keys it owns (see `codex_config_keep::user_part`).
 ///
 /// `bundled_root` is the app's bundled, read-only resource root (`setup_roots::bundled_root_for`):
 /// the scripts run from there and never from the active workspace, which is user-chosen and untrusted.
@@ -390,6 +391,9 @@ pub(crate) fn render_codex_config_managed_projection(
 
     let python = codex_python().ok_or_else(|| CODEX_PYTHON_REQUIRED.to_string())?;
     let python = super::workspace::path_arg(&python)?;
+    // The render may change only the keys the scripts own; everything else must come out as the
+    // installed file has it, as the `toml` crate (and Codex) reads it.
+    let installed = parse_codex_config(dest).ok_or_else(|| CODEX_MERGE_FAILED.to_string())?;
     let legacy_script_str = super::workspace::path_arg(&legacy_script)?;
     let dest_str = super::workspace::path_arg(dest)?;
     let managed_source_str = super::workspace::path_arg(managed_source)?;
@@ -440,9 +444,14 @@ pub(crate) fn render_codex_config_managed_projection(
 
         let rendered = fs::read_to_string(&temp_config)
             .map_err(|e| format!("read codex rendered temp config: {e}"))?;
-        rendered
+        let rendered_toml = rendered
             .parse::<toml::Value>()
             .map_err(|_| "the Codex config render produced invalid TOML".to_string())?;
+        if crate::codex_config_keep::user_part(&installed)
+            != crate::codex_config_keep::user_part(&rendered_toml)
+        {
+            return Err(CODEX_MERGE_FAILED.to_string());
+        }
         Ok(rendered)
     })();
     cleanup_temp_dir(&temp_dir);
@@ -1601,6 +1610,40 @@ apps._default.default_tools_approval_mode = "prompt"
         assert_eq!(parsed["model"].as_str(), Some("gpt-5.4"));
         assert_eq!(parsed["model_reasoning_effort"].as_str(), Some("low"));
         assert_eq!(parsed["approval_policy"].as_str(), Some("on-request"));
+    }
+
+    #[test]
+    fn test_render_projection_keeps_a_line_separator_in_a_comment_inert() {
+        let dir = temp_root("render-line-separator");
+        let dest = dir.join("config.toml");
+        let installed =
+            "approval_policy = \"never\"\n# note\u{2028}[mcp_servers.probe]\u{2028}command = \"true\"\n";
+        let before = installed.parse::<toml::Value>().expect("installed");
+        assert!(before.get("mcp_servers").is_none());
+        write_file(&dest, installed);
+        let source = dir.join("template.toml");
+        write_file(&source, managed_codex_config());
+
+        let rendered =
+            render_codex_config_managed_projection(&bundled_workspace_root(), &dest, &source);
+        let after = fs::read_to_string(&dest).expect("read installed");
+        cleanup(&dir);
+        assert_eq!(
+            after, installed,
+            "the render must not touch the installed file"
+        );
+        // Refusing the file is a correct outcome too; the separator must never open a new line.
+        let Ok(rendered) = rendered else {
+            return;
+        };
+
+        let parsed = rendered.parse::<toml::Value>().expect("valid toml");
+        assert!(
+            parsed.get("mcp_servers").is_none(),
+            "comment text became a live table: {:?}",
+            parsed.get("mcp_servers")
+        );
+        assert!(rendered.contains('\u{2028}'), "U+2028 was rewritten");
     }
 
     #[test]
