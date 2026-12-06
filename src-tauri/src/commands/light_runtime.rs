@@ -192,7 +192,7 @@ fn nvm_candidates(home: &Path, program: &str) -> Vec<FoundCli> {
             },
         ));
     }
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|(version, _)| std::cmp::Reverse(*version));
     found.into_iter().map(|(_, cli)| cli).collect()
 }
 
