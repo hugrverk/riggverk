@@ -508,7 +508,7 @@ describe("InstallPlanPane: band, map and states", () => {
       "Shared",
       "Claude",
       "Codex",
-      "Cursor",
+      "Grok Build desktop",
     ]);
   });
 
@@ -530,7 +530,7 @@ describe("InstallPlanPane: band, map and states", () => {
   it("points a conflict at the page that resolves it", () => {
     const onOpenAgent = vi.fn();
     renderPane(agentFlow(), { onOpenAgent });
-    fireEvent.click(within(grid()).getByRole("button", { name: "Open Cursor →" }));
+    fireEvent.click(within(grid()).getByRole("button", { name: "Open Grok Build desktop →" }));
     expect(onOpenAgent).toHaveBeenCalledWith("cursor");
   });
 

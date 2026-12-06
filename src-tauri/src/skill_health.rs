@@ -73,11 +73,17 @@ pub fn skill_files_status<R: SourceRoot + ?Sized>(
         disabled: catalog.len() - skills.len(),
         ..Default::default()
     };
+    // The folder an import was read from holds the user's original, which the app leaves as it is.
+    let origins = crate::setup_transaction::ImportOrigins::of(bundled_root, home);
     for skill in &skills {
-        let (mut present, mut equal, mut total) = (0usize, 0usize, 0usize);
+        let (mut present, mut equal, mut total, mut originals) = (0usize, 0usize, 0usize, 0usize);
         for root in roots {
             for rel in &skill.files {
                 let artifact = ArtifactId::skill_file(*root, skill.name.clone(), rel.clone());
+                if origins.covers(&artifact, home) {
+                    originals += 1;
+                    continue;
+                }
                 let (Ok(dest), Some(source)) = (
                     artifact.resolve_dest(home, bundled_root.bundle()),
                     artifact.resolve_source(bundled_root),
@@ -93,7 +99,9 @@ pub fn skill_files_status<R: SourceRoot + ?Sized>(
                 }
             }
         }
-        if present == 0 {
+        if total == 0 && originals > 0 {
+            status.synced += 1;
+        } else if present == 0 {
             status.missing += 1;
         } else if equal == total {
             status.synced += 1;

@@ -80,7 +80,7 @@
       }
     },
     "grok": {
-      "label": "Grok",
+      "label": "Grok Build CLI",
       "cli": { "program": "grok" },
       "shared_rules": "claude",
       "mcp": {

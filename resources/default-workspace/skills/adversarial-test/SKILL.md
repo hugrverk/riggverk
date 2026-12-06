@@ -158,7 +158,20 @@ Ledger: Done after 2 rounds (no new qualified test); tests 5 proposed, 3 qualifi
 ### Claude Code
 
 - Routine reviews stay with the built-in `/code-review`; use this skill only on an explicit request.
-- Implementer: one `general-purpose` subagent, continued between rounds (SendMessage) so it keeps its context. With `implementer=codex`, run `codex exec -s workspace-write` non-interactively instead (brief on stdin, `-o` for the final message, in the background) and review its diff, and check the path guard, the same way.
+- Implementer: one `general-purpose` subagent, continued between rounds (SendMessage) so it keeps its context. With `implementer=codex`, run Codex instead, in the background with exactly this command (never a bare `codex exec -s workspace-write`), and review its diff, and check the path guard, the same way.
+
+  ```sh
+  cd "<repo-root>" && perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1800 \
+    env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CODEX_API_KEY \
+      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+    codex exec [resume '<session-id>'] -c 'sandbox_mode="workspace-write"' -c 'sandbox_workspace_write.network_access=false' \
+      -c 'approval_policy="never"' \
+      -c agents.enabled=false --disable multi_agent --disable plugins --disable apps --disable browser_use --disable computer_use \
+      [-c 'mcp_servers.<name>.enabled=false' ...] [-m '<model>'] \
+      -o "<T>/impl<n>.md" - < "<T>/order<n>.md" > "<T>/impl<n>.log" 2>&1
+  ```
+
+  Turn `<n>` reads its brief or work order from `<T>`, a fresh directory outside the repository (Files in `critic-recipes.md`). Before every turn, take the enabled MCP server names from `codex --disable plugins mcp list --json` run in the repository root, reading only `name` and `enabled` (never print it), and add one `-c 'mcp_servers.<name>.enabled=false'` each, then re-run the list with those flags: nothing may stay enabled. Skip the route if a name is outside `[A-Za-z0-9_-]`. Later turns add `resume` with the id from the `session id:` line of `impl1.log`, and drop `-m`. Exit status 142 means the timeout hit. Like the Codex critic, it cannot start inside Claude Code's sandbox.
 - Critic, other family: Codex with the recipe in `critic-recipes.md`. If Claude Code's sandbox is on, Codex cannot start its own sandbox inside it (`sandbox_apply: Operation not permitted`); run that one command outside the sandbox with the user's approval, or fall back.
 - Critic, same family: a fresh `inspector` subagent per round, with the model set to the strongest you have (your rules allow this for the critic only). It has no shell; the pasted diff and the file paths are all it needs.
 

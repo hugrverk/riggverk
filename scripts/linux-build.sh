@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 # Builds the Linux release packages (AppImage, deb, rpm) of the committed HEAD in an Ubuntu 22.04 container.
 #
-#   scripts/linux-build.sh [--out DIR]   default DIR: release/linux-build
+#   scripts/linux-build.sh [--out DIR] [--no-cache-volumes]   default DIR: release/linux-build
 #
 # DIR must be new, empty or hold only earlier *.AppImage, *.deb and *.rpm files, which are replaced: podman relabels
 # it for SELinux (:Z), and nothing else may be deleted or relabeled.
 #
 # Needs rootless podman on a Linux x86_64 host. The container gets `git archive HEAD`, never the working tree, so
 # uncommitted changes and old build output cannot reach the packages; a clean tree is required so the packages are
-# exactly the commit printed at the end. Cargo, npm and the Tauri bundler tools are cached in podman volumes.
+# exactly the commit printed at the end. Cargo, npm and the Tauri bundler tools are cached in podman volumes, which a
+# plain run mounts writable; --no-cache-volumes mounts no volume an earlier build wrote (scripts/release.sh build-linux
+# always passes it).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 out_dir="release/linux-build"
+cache_volumes=1
 image="riggverk-linux-build"
 # glibc of the base image: the binary must need nothing newer.
 glibc_floor="2.35"
@@ -35,8 +38,12 @@ while [ "$#" -gt 0 ]; do
       out_dir="$2"
       shift 2
       ;;
+    --no-cache-volumes)
+      cache_volumes=0
+      shift
+      ;;
     *)
-      fail "unknown argument: $1 (usage: scripts/linux-build.sh [--out DIR])"
+      fail "unknown argument: $1 (usage: scripts/linux-build.sh [--out DIR] [--no-cache-volumes])"
       ;;
   esac
 done
@@ -59,13 +66,18 @@ mkdir -p "$out_dir"
 other="$(find "$out_dir" -mindepth 1 -maxdepth 1 ! \( -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) \) -print -quit)"
 [ -z "$other" ] || fail "$out_dir holds $other; pass a new or empty directory to --out"
 rm -f "$out_dir"/*.AppImage "$out_dir"/*.deb "$out_dir"/*.rpm
+volumes=(--volume "$(cd "$out_dir" && pwd)":/out:Z)
+if [ "$cache_volumes" -eq 1 ]; then
+  volumes+=(
+    --volume riggverk-linux-cargo-registry:/usr/local/cargo/registry
+    --volume riggverk-linux-npm-cache:/root/.npm
+    --volume riggverk-linux-tauri-cache:/root/.cache/tauri
+  )
+fi
 # scripts/linux-build-inside.sh (in the image) unpacks the commit, builds the three bundles, checks them and copies them to /out.
 git archive --format=tar "$commit" | podman run --rm --interactive \
   --env GLIBC_FLOOR="$glibc_floor" \
-  --volume "$(cd "$out_dir" && pwd)":/out:Z \
-  --volume riggverk-linux-cargo-registry:/usr/local/cargo/registry \
-  --volume riggverk-linux-npm-cache:/root/.npm \
-  --volume riggverk-linux-tauri-cache:/root/.cache/tauri \
+  "${volumes[@]}" \
   "$image" riggverk-linux-build
 
 step "packages"

@@ -34,6 +34,8 @@ import { INSTALL_AGENTS } from "../types";
 import { version as APP_VERSION } from "../../package.json";
 import type {
   ActionResult,
+  OwnRulesChoice,
+  OwnRulesSource,
   CodexConfigDefaultsPreview,
   CodexConfigKey,
   AgentMetadataListResponse,
@@ -194,7 +196,7 @@ const SURFACE_LABELS: Record<SetupSurfaceId, string> = {
   claude_config: "Claude config",
   skills: "Skills",
   cursor_agents: "Cursor agents",
-  cursor_mcp: "Cursor MCP",
+  cursor_mcp: "Grok Build MCP",
   copilot_rules: "Copilot rules",
   pi_rules: "Pi rules",
   kilo_rules: "Kilo rules",
@@ -203,7 +205,7 @@ const SURFACE_LABELS: Record<SetupSurfaceId, string> = {
   kilo_mcp: "Kilo MCP",
   antigravity_rules: "Antigravity rules",
   antigravity_mcp: "Antigravity MCP",
-  grok_mcp: "Grok MCP",
+  grok_mcp: "Grok Build CLI MCP",
   workspace_bundle: "Workspace bundle",
 };
 
@@ -660,11 +662,11 @@ function seedFileUnits() {
   fileUnits.set("skills", [
     {
       key: "skill:claude:tdd", kind: "skill", name: "tdd", folder: "~/.claude/skills", wanted: true, state: "conflict", reason: "edited",
-      bundle_changed: false, read_by: ["Claude", "OpenCode", "Cursor"], files: [mockFile("SKILL.md", "conflict", "edited")], more_files: 0,
+      bundle_changed: false, read_by: ["Claude", "OpenCode", "Grok Build desktop"], files: [mockFile("SKILL.md", "conflict", "edited")], more_files: 0,
     },
     {
       key: "skill:agents:security-audit", kind: "skill", name: "security-audit", folder: "~/.agents/skills", wanted: true, state: "conflict", reason: "edited",
-      bundle_changed: false, read_by: ["Codex", "OpenCode", "Cursor"], more_files: 0,
+      bundle_changed: false, read_by: ["Codex", "OpenCode", "Grok Build desktop"], more_files: 0,
       files: [
         mockFile("HUNTING.md", "conflict", "edited"),
         mockFile("CLIENT-SIDE.md", "conflict", "unproven"),
@@ -674,7 +676,7 @@ function seedFileUnits() {
     },
     {
       key: "skill:claude:diagnose", kind: "skill", name: "diagnose", folder: "~/.claude/skills", wanted: true, state: "kept", reason: "edited",
-      bundle_changed: true, read_by: ["Claude", "OpenCode", "Cursor"], files: [mockFile("SKILL.md", "kept", "edited", true)], more_files: 0,
+      bundle_changed: true, read_by: ["Claude", "OpenCode", "Grok Build desktop"], files: [mockFile("SKILL.md", "kept", "edited", true)], more_files: 0,
     },
   ]);
   fileUnits.set("claude_agents", [
@@ -1041,7 +1043,8 @@ function plannedOperation(surface: SetupSurfaceId): PlannedOperation {
   const activePack = packLibrary.skills.filter(skill => skill.state === "active" && !skill.privileged?.length);
   const packSkills = activePack.filter(skill => !disabledSkills.has(skill.name));
   const removedPack = activePack.filter(skill => disabledSkills.has(skill.name));
-  const inFolders = skills.length + packSkills.length;
+  // A bundled skill the Library disabled is not written (a fresh install writes only the ones that are on).
+  const inFolders = skills.filter(skill => !disabledSkills.has(skill.name)).length + packSkills.length;
   const readersOf = (folder: SkillReadFolder) => settings.enabled_harness_ids.filter(harness => SKILL_READ_FOLDERS[harness].includes(folder));
   const packWritesOn = (line: number, folder: SkillReadFolder): PackWrite[] => {
     const packs = [...new Set(packSkills.map(skill => skill.pack))];
@@ -1476,7 +1479,7 @@ function lightHealthWithRules(harness: LightAgent): LightRuntimeHealth {
     ? "unserved"
     : state === "current" ? "synced" : state === "update_available" ? "partial" : state === "conflict" ? "diverged" : "missing";
   const synced = status === "synced" ? expected : status === "partial" ? Math.max(expected - 3, 0) : 0;
-  const label = { copilot: "Copilot", pi: "Pi", kilo: "Kilo", antigravity: "Antigravity", grok: "Grok" }[harness];
+  const label = { copilot: "Copilot", pi: "Pi", kilo: "Kilo", antigravity: "Antigravity", grok: "Grok Build CLI" }[harness];
   const rulesSurface = `${harness}_rules` as RulesSurfaceId;
   const rulesState = surfaceStates.get(rulesSurface) ?? "not_installed";
   const rulesFile = rulesFiles.get(rulesSurface);
@@ -1615,7 +1618,7 @@ const packLibrary: PackLibrary = scenario === "empty" || scenario === "fresh"
     skills: [
       { id: "pack:imported/pdf-tools", name: "pdf-tools", description: "Fill, merge and split PDF files with the bundled scripts.", pack: "imported", state: "active", reason: "", path: "skills/pdf-tools/SKILL.md", privileged: [], provenance: { source: "~/Downloads/pdf-tools", kind: "folder", imported_at: 1761984000, digest: "sha256:5e1f" } },
       { id: "pack:mine/my-checklist", name: "my-checklist", description: "A checklist kept in the pack.", pack: "mine", state: "active", reason: "", path: "skills/my-checklist/SKILL.md" },
-      { id: "pack:mine/tdd", name: "tdd", description: "A pack skill named like a bundled one.", pack: "mine", state: "shadowed", reason: "the bundle ships a skill with this name; the bundle's version is used", path: "skills/tdd/SKILL.md" },
+      { id: "pack:mine/tdd", name: "tdd", description: "A pack skill named like a bundled one.", pack: "mine", state: "shadowed", reason: "the bundle ships a skill with this name; the bundle's version is used", path: "skills/tdd/SKILL.md", bundled_name: true },
       { id: "pack:old-pack/old-skill", name: "old-skill", description: "", pack: "old-pack", state: "missing", reason: "pack missing", path: "" },
       { id: "pack:team/team-review", name: "team-review", description: "A review checklist the team shares.", pack: "team", state: "active", reason: "", path: "skills/team-review/SKILL.md", privileged: [{ key: "allowed-tools", value: "Bash(git diff *)", note: "grants tool access without asking" }] },
     ],
@@ -1740,6 +1743,19 @@ let answerStyleLevel: AnswerStyleLevel = "harness_default";
 const ANSWER_SECTIONS: Record<AnswerStyleLevel, string> = {
   harness_default: "",
   plain: "## Answer style\nWrite answers in plain technical language, in the user's language. Lead with the answer. Aim for sentences of about 20 words or fewer, with one idea each. Use active voice in every sentence and list item: make the one who acts the subject (\"I removed the file\", \"the test skips Windows\"), not the thing acted on (\"the file was removed\", \"Windows is skipped\"). Say \"I\" for your own actions. Use the passive only when the actor is unknown. Use one term for one thing. Write prose in full sentences. Write a procedure as numbered steps, one action per step. Put a warning or a condition in its own sentence before the step it affects. Keep lists, tables and code blocks where the content is parallel or meant to be copied; a list item may be a fragment. Keep every fact, number, path and caveat: cut words, not content. About one sentence in five may break the length and one-idea rules when a reason or a trade-off reads better as one longer sentence; the active-voice rule has no such allowance. Leave code, commands, identifiers, quoted output and required report headings unchanged.\n",
+};
+
+/** The agent whose own rules every other rules file gets in this session (`set_own_rules`); null is off. */
+let ownRulesSource: OwnRulesSource | null = null;
+const OWN_RULES_SOURCES: OwnRulesSource[] = ["claude", "codex", "opencode", "copilot", "pi", "kilo", "antigravity"];
+const OWN_RULES_FILES: Record<OwnRulesSource, string> = {
+  claude: "~/.claude/CLAUDE.md",
+  codex: "~/.codex/AGENTS.md",
+  opencode: "~/.config/opencode/AGENTS.md",
+  copilot: "~/.copilot/copilot-instructions.md",
+  pi: "~/.pi/agent/AGENTS.md",
+  kilo: "~/.config/kilo/AGENTS.md",
+  antigravity: "~/.gemini/AGENTS.md",
 };
 
 /** The decision style chosen in this session (`set_decision_style`). */
@@ -2272,7 +2288,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         preserved: [],
         merged: [{ label: "opencode config", path: "~/.config/opencode/opencode.json" }],
         // The Playwright entry of Cursor's file goes; the user's other servers stay.
-        edited: [{ label: "Cursor Playwright configuration", path: "~/.cursor/mcp.json" }],
+        edited: [
+          { label: "Grok Build desktop Playwright configuration", path: "~/.cursor/mcp.json", details: ["~ mcp.json mcpServers.playwright (removed)"] },
+        ],
         summary: "2 removable, 0 preserved, 1 merged, 1 edited",
         plan_fingerprint: uninstallPreview?.fingerprint ?? null,
         preview_token: uninstallPreview?.token ?? null,
@@ -2322,6 +2340,20 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       packLibrary.skills = packLibrary.skills.filter(skill => skill.pack !== name);
       return 1;
     }
+    case "prefer_pack_skill": {
+      const name = arg<string>(args, "name");
+      const pack = arg<string | null>(args, "pack");
+      for (const skill of packLibrary.skills) {
+        if (skill.name !== name || !skill.bundled_name) continue;
+        const chosen = pack !== null && skill.pack === pack;
+        skill.state = chosen ? "active" : "shadowed";
+        skill.reason = chosen ? "" : "the bundle ships a skill with this name; the bundle's version is used";
+      }
+      packLibrary.choices = (packLibrary.choices ?? []).filter(choice => choice.name !== name);
+      if (pack !== null) packLibrary.choices.push({ name, pack, in_use: true });
+      if (pack !== null) disabledSkills.delete(name);
+      return null;
+    }
     case "list_skill_choices":
       return {
         disabled: [...disabledSkills].sort().map(name => ({
@@ -2332,6 +2364,20 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         named_by: { diagnose: ["ci-triage"] },
         problem: null,
       } satisfies SkillChoices;
+    case "get_own_rules":
+      return {
+        source: ownRulesSource,
+        from: ownRulesSource ? OWN_RULES_FILES[ownRulesSource] : null,
+        lines: ownRulesSource ? 4 : 0,
+        problem: null,
+        sources: OWN_RULES_SOURCES,
+      } satisfies OwnRulesChoice;
+    case "set_own_rules": {
+      const source = (args?.source ?? null) as OwnRulesSource | null;
+      if (source !== null && !OWN_RULES_SOURCES.includes(source)) throw new Error(`${String(source)} has no rules file to copy from`);
+      ownRulesSource = source;
+      return null;
+    }
     case "get_comment_policy":
       return { level: commentPolicyLevel, problem: null } satisfies CommentPolicyChoice;
     case "set_comment_policy": {
@@ -2726,7 +2772,9 @@ function mockCommitImport(token: string, selection: string[], renames: Record<st
     const candidate = staged.find(c => c.key === key);
     if (!candidate || candidate.problems.length > 0) throw new Error("a picked skill is not in the preview");
     const name = renames[key] ?? candidate.name;
-    if (skills.some(skill => skill.name === name)) throw new Error(`a bundled skill is named ${name}; import it under another name`);
+    // Like the backend: a bundled name is kept, and the import stays behind the bundled skill until "Use mine…".
+    const bundledName = skills.some(skill => skill.name === name);
+    if (bundledName && routing[key] != null) throw new Error(`${name} stays behind the bundled ${name} until you pick Use mine… on its row; give it a Use when line after that`);
     const other = packLibrary.skills.find(skill => skill.name === name && skill.pack !== "imported");
     if (other) throw new Error(`pack:${other.pack} already has a skill named ${name}; remove or rename it there first`);
     ensureImportedPack();
@@ -2736,7 +2784,10 @@ function mockCommitImport(token: string, selection: string[], renames: Record<st
     const text = name === candidate.name ? candidate.skill_md : candidate.skill_md.replace(/^name: .*$/m, `name: ${name}`);
     IMPORTED_TEXT.set(name, text);
     putImported({
-      id, name, description: candidate.description, pack: "imported", state: "active", reason: "", path: `skills/${name}/SKILL.md`,
+      id, name, description: candidate.description, pack: "imported", path: `skills/${name}/SKILL.md`,
+      ...(bundledName
+        ? { state: "shadowed" as const, reason: "the bundle ships a skill with this name; the bundle's version is used", bundled_name: true }
+        : { state: "active" as const, reason: "" }),
       privileged: candidate.flags.filter(flag => flag.kind === "key" || flag.kind === "shell").map(flag => {
         const [value, note] = flag.detail.split(" · ");
         return { key: flag.kind === "shell" ? "!" : flag.label, value: value ?? "", note: note ?? "" };

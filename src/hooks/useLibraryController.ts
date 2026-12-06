@@ -5,6 +5,7 @@ import { invokeOpen } from "../lib/invokeOpen";
 import { useConfirm, useConfirmChoice } from "../components/ConfirmDialog";
 import { createSaveOperationTracker } from "../lib/editorSaveOperation";
 import { isLibraryDirty, isPersonalDoc } from "../lib/libraryDirtyGuards";
+import { bundledToggle } from "../lib/bundledSkills";
 import { PERSONAL_SKILL_PREFIX, packSkillSummaries } from "../lib/packSkills";
 import type { LibrarySourceType } from "../views/LibraryView";
 import type {
@@ -29,6 +30,8 @@ import type {
   AnswerStyleLevel,
   DecisionStyleChoice,
   DecisionStyleLevel,
+  OwnRulesChoice,
+  OwnRulesSource,
   SkillSummary,
 } from "../types";
 
@@ -73,6 +76,8 @@ export function useLibraryController({
   const answerStyleLoadSeqRef = useRef(0);
   /** How agents put the user's decisions; null while it could not be read. */
   const [decisionStyle, setDecisionStyleState] = useState<DecisionStyleChoice | null>(null);
+  const [ownRules, setOwnRulesState] = useState<OwnRulesChoice | null>(null);
+  const ownRulesLoadSeqRef = useRef(0);
   /** The latest decision style read: an earlier one that answers later never overwrites it. */
   const decisionStyleLoadSeqRef = useRef(0);
   const [activeSkillId, setActiveSkillId] = useState<string | null>(null);
@@ -515,6 +520,19 @@ export function useLibraryController({
     setDecisionStyleState(choice);
   }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
 
+  /** Reads the own-rules choice. A failure leaves it unread: Rules then shows no choice, and nothing is reported. */
+  const loadOwnRules = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    const loadSeq = ++ownRulesLoadSeqRef.current;
+    let choice: OwnRulesChoice | null = null;
+    try {
+      choice = await invoke<OwnRulesChoice>("get_own_rules");
+    } catch {
+      choice = null;
+    }
+    if (!isWorkspaceLoadCurrent(generation) || ownRulesLoadSeqRef.current !== loadSeq) return;
+    setOwnRulesState(choice);
+  }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
+
   const loadWorkspaceLibraryResources = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
     await Promise.all([
       loadSkills(generation).catch(() => {}),
@@ -525,9 +543,10 @@ export function useLibraryController({
       loadCommentPolicy(generation),
       loadAnswerStyle(generation),
       loadDecisionStyle(generation),
+      loadOwnRules(generation),
     ]);
     setLibraryReloadEpoch(epoch => epoch + 1);
-  }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadRulesFiles, loadSkills, workspaceLoadGenerationRef]);
+  }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadOwnRules, loadRulesFiles, loadSkills, workspaceLoadGenerationRef]);
 
   const loadLibraryView = useCallback(() => {
     void loadDocs();
@@ -538,7 +557,8 @@ export function useLibraryController({
     void loadCommentPolicy();
     void loadAnswerStyle();
     void loadDecisionStyle();
-  }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadRulesFiles, loadSkills]);
+    void loadOwnRules();
+  }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadOwnRules, loadRulesFiles, loadSkills]);
 
   const resetLibraryState = useCallback(() => {
     docSaveOpRef.current.invalidate();
@@ -566,6 +586,8 @@ export function useLibraryController({
     setAnswerStyleState(null);
     decisionStyleLoadSeqRef.current += 1;
     setDecisionStyleState(null);
+    ownRulesLoadSeqRef.current += 1;
+    setOwnRulesState(null);
 
     // A config source load still running belongs to the old workspace.
     configSourceLoadSeqRef.current += 1;
@@ -903,6 +925,29 @@ export function useLibraryController({
   }, [confirm, reloadChangedPacks, setError]);
 
   /**
+   * Uses the skill `name` of `pack` in place of the bundled skill of that name (asking first), or the bundled skill
+   * again (`pack` null). Only the choice is saved: the next Update shows and makes the change. Resolves true once saved.
+   */
+  const preferPackSkill = useCallback(async (name: string, pack: string | null): Promise<boolean> => {
+    if (pack !== null) {
+      const ok = await confirm({
+        title: `Use your ${name} from ${pack}?`,
+        message: `The next Update installs ${name} from the pack ${pack} in place of the bundled ${name}, in every agent, with a backup; z restores it. The bundled ${name} is not installed while this choice stands, and a disabled ${name} is enabled. Use bundled goes back.`,
+        confirmLabel: "Use mine",
+      });
+      if (!ok) return false;
+    }
+    try {
+      await invoke("prefer_pack_skill", { name, pack });
+      await reloadChangedPacks();
+      return true;
+    } catch (e) {
+      setError(`${pack !== null ? "Use mine" : "Use bundled"}: ${e}`);
+      return false;
+    }
+  }, [confirm, reloadChangedPacks, setError]);
+
+  /**
    * Disables (asking first: the next Update removes the installed copies) or enables skills for every harness, then
    * lists the skills again, and reads the base template again when it is loaded: its routing lines that name the skills
    * leave or come back. Resolves true once the choice is saved.
@@ -937,6 +982,51 @@ export function useLibraryController({
       return false;
     }
   }, [confirm, reloadChangedPacks, setError, skillChoices]);
+
+  /**
+   * Turns every bundled skill off or on at once, except a name a pack skill of the user's stands in for (see
+   * `bundledToggle`). Reads the skills, the choices and the packs again first, so it works from a page where the Library
+   * has not loaded them. `ask` asks before turning them off, when the next Update would remove installed copies. Resolves
+   * true once the choice is saved, and true without a write when there is nothing to change.
+   */
+  const setBundledEnabled = useCallback(async (enabled: boolean, ask = true): Promise<boolean> => {
+    let toggle;
+    try {
+      const [bundled, choices, packs] = await Promise.all([
+        invoke<SkillSummary[]>("list_skills"),
+        invoke<SkillChoices>("list_skill_choices"),
+        invoke<PackLibrary>("list_pack_skills").catch(() => null),
+      ]);
+      if (choices.problem) throw new Error(choices.problem);
+      toggle = bundledToggle(
+        bundled.map(skill => skill.name),
+        choices.disabled.map(entry => entry.name),
+        packs,
+      );
+    } catch (e) {
+      setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e instanceof Error ? e.message : e}`);
+      return false;
+    }
+    const names = enabled ? toggle.disabled : toggle.enabled;
+    if (names.length === 0) return true;
+    if (!enabled && ask) {
+      const ok = await confirm({
+        title: names.length === 1 ? "Disable the bundled skill?" : `Disable all ${names.length} bundled skills?`,
+        message: "The next Update removes the copies Riggverk installed in your agents, with a backup; z restores them. Routing lines that name them leave the rules block, and an edited copy stays until you delete it. The skills of your packs stay. Enable all brings them back.",
+        confirmLabel: "Disable all",
+        destructive: true,
+      });
+      if (!ok) return false;
+    }
+    try {
+      await invoke("set_skills_enabled", { names, enabled });
+      await reloadChangedPacks();
+      return true;
+    } catch (e) {
+      setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e}`);
+      return false;
+    }
+  }, [confirm, reloadChangedPacks, setError]);
 
   /**
    * Chooses how much agents comment code, for every harness, then reads the policy and the base template (which carries
@@ -994,6 +1084,23 @@ export function useLibraryController({
     await Promise.all([loadDecisionStyle(), loadAgentTemplate()]);
     return true;
   }, [loadAgentTemplate, loadDecisionStyle, onPacksChanged, setError]);
+
+  /**
+   * Chooses the agent whose own rules every other rules file gets, or off with null, then reads the choice again. The
+   * next Update changes the rules files, with a diff and undo. Resolves true once saved.
+   */
+  const setOwnRules = useCallback(async (source: OwnRulesSource | null): Promise<boolean> => {
+    try {
+      await invoke("set_own_rules", { source });
+    } catch (e) {
+      setError(`Your own rules: ${e}`);
+      await loadOwnRules();
+      return false;
+    }
+    onPacksChanged?.();
+    await loadOwnRules();
+    return true;
+  }, [loadOwnRules, onPacksChanged, setError]);
 
   const readSkill = useCallback(async (id: string) => {
     if (id !== activeSkillIdRef.current && !(await confirmLeave())) return;
@@ -1200,8 +1307,10 @@ export function useLibraryController({
     packLibrary,
     packError,
     forgetPack,
+    preferPackSkill,
     skillChoices,
     setSkillsEnabled,
+    setBundledEnabled,
     commentPolicy,
     setCommentPolicy,
     loadCommentPolicy,
@@ -1210,6 +1319,8 @@ export function useLibraryController({
     loadAnswerStyle,
     decisionStyle,
     setDecisionStyle,
+    ownRules,
+    setOwnRules,
     loadDecisionStyle,
     activeSkillId,
     activeSkillContent,

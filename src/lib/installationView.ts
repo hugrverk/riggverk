@@ -98,6 +98,8 @@ export interface SurfaceRowModel {
   display: StateDisplay;
   /** The target toggle that switched the surface off; null when it is on or never gated. */
   targetId: string | null;
+  /** Current with nothing in it and nothing wanted (every skill off): says nothing about whether the agent was set up. */
+  empty?: boolean;
 }
 
 function statusRow(status: InstallationStatus | null | undefined, surface: SetupSurfaceId) {
@@ -140,6 +142,7 @@ export function surfaceRowsFor(
       state,
       display: STATE_DISPLAY[state],
       targetId: enabled ? null : targetId,
+      ...(row?.empty ? { empty: true } : {}),
     };
   });
 }

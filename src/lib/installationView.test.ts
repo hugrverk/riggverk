@@ -52,7 +52,7 @@ describe("surfaceRowsFor", () => {
 
     const cursorNote = "off · Riggverk's playwright entry stays in mcp.json: the file has comments";
     const cursor = entry("cursor", status("current", [
-      { surface: "cursor_mcp", label: "Cursor MCP", state: "current", detail: cursorNote },
+      { surface: "cursor_mcp", label: "Grok Build MCP", state: "current", detail: cursorNote },
     ]));
     const cursorOff = { enabled_harness_ids: ["cursor" as const], enabled_target_ids: [] };
     expect(surfaceRowsFor("cursor", cursor, cursorOff).find(candidate => candidate.surface === "cursor_mcp")).toMatchObject({

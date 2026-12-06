@@ -187,13 +187,16 @@ fn shared_subagent_model(config: &serde_json::Value, critic_is_overridden: bool)
         .then(|| first.to_string())
 }
 
-/// Remove a managed agent field, and the agent entry and object it leaves empty.
-/// Anything else a user keeps there is untouched.
+/// Remove a managed agent field, and the agent entry and object it leaves empty when `droppable`
+/// lists them (`agent.<role>`, `agent`; `None`: whichever is empty, for a view that is compared and
+/// never written). Anything else a user keeps there is untouched.
 fn remove_agent_field(
     config: &mut serde_json::Map<String, serde_json::Value>,
     role: &str,
     field: &str,
+    droppable: Option<&BTreeSet<String>>,
 ) {
+    let may_drop = |path: &str| droppable.is_none_or(|objects| objects.contains(path));
     let Some(agent) = config
         .get_mut("agent")
         .and_then(serde_json::Value::as_object_mut)
@@ -209,12 +212,40 @@ fn remove_agent_field(
     if entry.shift_remove(field).is_none() {
         return;
     }
-    if entry.is_empty() {
+    if entry.is_empty() && may_drop(&format!("agent.{role}")) {
         agent.shift_remove(role);
     }
-    if agent.is_empty() {
+    if agent.is_empty() && may_drop("agent") {
         config.shift_remove("agent");
     }
+}
+
+/// The objects the app may create in `opencode.json` (`mcp`, `agent`, `agent.<name>` for the
+/// managed agents and roles) that `config` does not hold.
+pub(crate) fn opencode_objects_absent_from(config: &serde_json::Value) -> BTreeSet<String> {
+    let mut absent = BTreeSet::new();
+    for group in ["mcp", "agent"] {
+        if config.get(group).is_none() {
+            absent.insert(group.to_string());
+        }
+    }
+    for name in MANAGED_AGENT_PERMISSIONS.iter().chain(SUBAGENT_MODEL_ROLES) {
+        if config
+            .get("agent")
+            .and_then(|agent| agent.get(name))
+            .is_none()
+        {
+            absent.insert(format!("agent.{name}"));
+        }
+    }
+    absent
+}
+
+/// Every object the app may create in `opencode.json`: what a merge may drop when the app created
+/// them all.
+#[cfg(test)]
+pub(crate) fn every_opencode_object() -> BTreeSet<String> {
+    opencode_objects_absent_from(&serde_json::json!({}))
 }
 
 /// The `agent.<role>.model` values the app may change in `opencode.json`, by role: the one the
@@ -294,7 +325,7 @@ pub(crate) fn without_user_role_models(
     let roles = app.user_roles(&config);
     if let Some(obj) = config.as_object_mut() {
         for role in roles {
-            remove_agent_field(obj, role, "model");
+            remove_agent_field(obj, role, "model", None);
         }
     }
     config
@@ -355,6 +386,82 @@ fn set_agent_model(
     if let Some(entry) = entry.as_object_mut() {
         entry.insert("model".to_string(), model);
     }
+}
+
+/// Whether `path` is one of the two main model keys of `opencode.json`.
+pub(crate) fn is_main_model(path: &str) -> bool {
+    matches!(path, "model" | "small_model")
+}
+
+/// The model paths `rendered` does not set: `model`, `small_model` and `agent.<role>.model` of the
+/// subagent roles. A model the app wrote at one of them is stale: no override sets it any more.
+pub(crate) fn model_paths_not_set(rendered: &serde_json::Value) -> Vec<String> {
+    let mut paths: Vec<String> = ["model", "small_model"]
+        .into_iter()
+        .filter(|key| rendered.get(key).is_none())
+        .map(String::from)
+        .collect();
+    paths.extend(
+        SUBAGENT_MODEL_ROLES
+            .iter()
+            .filter(|role| agent_model(rendered, role).is_none())
+            .map(|role| format!("agent.{role}.model")),
+    );
+    paths
+}
+
+/// What an install writes over `installed`: the merge of its projection (see
+/// [`managed_opencode_install_projection`]) with the stale models (`stale`) taken out or put back.
+/// An earlier value put back goes through the projection, so its key keeps its place.
+pub(crate) fn opencode_install_merge(
+    installed: &serde_json::Value,
+    rendered: &serde_json::Value,
+    app: &AppRoleModels,
+    stale: &crate::managed_state::opencode_removal::StaleModels,
+    droppable: &BTreeSet<String>,
+) -> serde_json::Value {
+    let mut managed = managed_opencode_install_projection(installed, rendered, app);
+    if let Some(managed) = managed.as_object_mut() {
+        for (path, value) in &stale.restored {
+            let role = path
+                .strip_prefix("agent.")
+                .and_then(|rest| rest.strip_suffix(".model"));
+            match role {
+                Some(role) => set_agent_model(managed, role, value.clone()),
+                None if is_main_model(path) => {
+                    managed.insert(path.clone(), value.clone());
+                }
+                None => {}
+            }
+        }
+    }
+    let mut merged = merge_managed_opencode_config(installed, &managed, droppable);
+    if let Some(merged) = merged.as_object_mut() {
+        for key in stale.removed.iter().filter(|key| is_main_model(key)) {
+            merged.shift_remove(key);
+        }
+    }
+    merged
+}
+
+/// Names of the managed keys an install changes in `installed`: the ones on which it differs from
+/// `rendered` (see [`differing_managed_opencode_keys`]; the user's own role models left out), then
+/// each stale model the install takes out or puts back that is not among them. The plan, the
+/// review and the health all read this list, so they agree on whether there is an update.
+pub(crate) fn opencode_install_changed_keys(
+    installed: &serde_json::Value,
+    rendered: &serde_json::Value,
+    app: &AppRoleModels,
+    stale: &crate::managed_state::opencode_removal::StaleModels,
+) -> Vec<String> {
+    let mut keys =
+        differing_managed_opencode_keys(&without_user_role_models(installed, app), rendered);
+    for path in stale.removed.iter().chain(stale.restored.keys()) {
+        if !keys.contains(path) {
+            keys.push(path.clone());
+        }
+    }
+    keys
 }
 
 pub(crate) fn extract_managed_opencode_config(config: &serde_json::Value) -> serde_json::Value {
@@ -555,6 +662,7 @@ pub(crate) fn differing_managed_opencode_keys(
     keys
 }
 
+#[cfg(test)]
 pub(crate) fn managed_opencode_keys_match(
     installed: &serde_json::Value,
     rendered: &serde_json::Value,
@@ -643,10 +751,14 @@ pub(crate) fn serialize_opencode_preserving_models(
 }
 
 /// Align the managed projection with `managed`, removing absent entries and preserving user fields
-/// and their order. The same operation restores the backup projection on rollback.
+/// and their order. The same operation restores the backup projection on rollback. An object the
+/// removal of an entry leaves empty (`mcp`, `agent`, `agent.<name>`) goes with it only when
+/// `droppable` lists it: an install lists the objects its record says the app created, an undo the
+/// ones the backup lacks. Any other empty object is the user's and stays.
 pub(crate) fn merge_managed_opencode_config(
     installed: &serde_json::Value,
     managed: &serde_json::Value,
+    droppable: &BTreeSet<String>,
 ) -> serde_json::Value {
     let mut merged = installed.clone();
     let Some(target) = merged.as_object_mut() else {
@@ -674,7 +786,7 @@ pub(crate) fn merge_managed_opencode_config(
             .get_mut("mcp")
             .and_then(serde_json::Value::as_object_mut)
         {
-            if mcp.shift_remove(*server).is_some() && mcp.is_empty() {
+            if mcp.shift_remove(*server).is_some() && mcp.is_empty() && droppable.contains("mcp") {
                 target.shift_remove("mcp");
             }
         }
@@ -694,14 +806,14 @@ pub(crate) fn merge_managed_opencode_config(
                 entry_obj.insert("permission".to_string(), permission.clone());
             }
         } else {
-            remove_agent_field(target, name, "permission");
+            remove_agent_field(target, name, "permission", Some(droppable));
         }
     }
     // A role without a model in `managed` loses its managed one: that is how a cleared override
     // leaves the installed config.
     for role in SUBAGENT_MODEL_ROLES {
         let Some(model) = agent_model(managed, role) else {
-            remove_agent_field(target, role, "model");
+            remove_agent_field(target, role, "model", Some(droppable));
             continue;
         };
         let agent = target
@@ -891,8 +1003,9 @@ pub(crate) fn render_expected_opencode_config(
     Some(rendered)
 }
 
-/// Managed keys of the installed config that differ from the rendered bundled template, or
-/// `None` when the expected config cannot be rendered. The user's own role models are not.
+/// Managed keys of the installed config that an install changes (see
+/// [`opencode_install_changed_keys`]), or `None` when the expected config cannot be rendered. The
+/// user's own role models are not among them.
 fn installed_config_diverged_keys(
     template_json: &serde_json::Value,
     installed_json: &serde_json::Value,
@@ -901,7 +1014,13 @@ fn installed_config_diverged_keys(
 ) -> Option<Vec<String>> {
     let app = AppRoleModels::load(workspace_root, home_dir);
     render_expected_opencode_config(template_json, home_dir).map(|expected| {
-        differing_managed_opencode_keys(&without_user_role_models(installed_json, &app), &expected)
+        let stale = crate::managed_state::opencode_removal::stale_models(
+            workspace_root,
+            home_dir,
+            installed_json,
+            &expected,
+        );
+        opencode_install_changed_keys(installed_json, &expected, &app, &stale)
     })
 }
 
@@ -2480,10 +2599,13 @@ pub struct ListAvailableModelsResult {
 }
 
 /// `provider/model` where the model part may itself contain slashes (OpenRouter, LM Studio, ...):
-/// at least one `/`, no empty `/`-separated segment, no whitespace or control characters.
+/// at least one `/`, no empty `/`-separated segment, no whitespace or control characters, and no
+/// `{` or `}`, so that no `{env:...}` or `{file:...}` substitution of the OpenCode config reaches
+/// `opencode.json` as a model value.
 fn is_well_formed_model_id(id: &str) -> bool {
     id.contains('/')
         && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+        && !id.contains(['{', '}'])
         && id.split('/').all(|segment| !segment.is_empty())
 }
 
@@ -2494,7 +2616,7 @@ fn is_well_formed_model_id(id: &str) -> bool {
 /// - Take the first whitespace-delimited token only.
 /// - The token must match `provider/model`: the model part may contain further
 ///   slashes (`lmstudio/google/gemma-3n-e4b`), but no `/`-separated segment may be empty.
-/// - Reject tokens containing quotes, shell metacharacters, or control characters.
+/// - Reject tokens containing quotes, shell metacharacters, braces, or control characters.
 /// - Deduplicate and sort the result.
 pub fn parse_opencode_models_output(output: &str) -> Vec<String> {
     fn is_valid_token(token: &str) -> bool {
@@ -2846,7 +2968,7 @@ pub fn read_opencode_model_selection() -> Result<OpenCodeModelSelection, String>
 /// Validate a model ID in `provider/model` format and return it trimmed.
 ///
 /// The model part may contain further slashes (`lmstudio/google/gemma-3n-e4b`);
-/// empty segments and whitespace/control characters are rejected.
+/// empty segments, whitespace/control characters and `{` or `}` are rejected.
 fn validate_model_id(id: &str) -> Result<String, String> {
     let trimmed = id.trim();
     if trimmed.is_empty() {
@@ -2862,6 +2984,9 @@ fn validate_model_id(id: &str) -> Result<String, String> {
         return Err(
             "invalid model ID: must not contain whitespace or control characters".to_string(),
         );
+    }
+    if trimmed.contains(['{', '}']) {
+        return Err("invalid model ID: must not contain { or }".to_string());
     }
     if !is_well_formed_model_id(trimmed) {
         return Err(format!(

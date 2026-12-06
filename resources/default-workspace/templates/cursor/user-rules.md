@@ -54,6 +54,7 @@ Use skills as routing and workflow guidance, not boilerplate. Select only task-r
 - Building or restyling UI: `frontend-design`.
 - Supplied screenshots of a UI, app, dashboard or document to critique: `screenshot-review`.
 - Proof in a real browser that a UI change works: `browser-qa`.
+- User stories or flows to walk end to end in the running app, with screenshot evidence: `journey-qa`.
 - Accessibility reviews, or custom controls, modals, menus, and dynamic validation: `accessibility-review`.
 - An approach, UI or logic, that cheap experiments can decide: `prototype`.
 - Security, auth, permissions, uploads, shell, sensitive data, or a wider trusted surface: `security-review`.

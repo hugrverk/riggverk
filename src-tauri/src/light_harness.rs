@@ -1017,7 +1017,7 @@ mod tests {
                 (HarnessId::Pi, "Pi", "pi"),
                 (HarnessId::Kilo, "Kilo", "kilo"),
                 (HarnessId::Antigravity, "Antigravity", "agy"),
-                (HarnessId::Grok, "Grok", "grok"),
+                (HarnessId::Grok, "Grok Build CLI", "grok"),
             ]
         );
         assert_eq!(light_harnesses(), harnesses.as_slice());

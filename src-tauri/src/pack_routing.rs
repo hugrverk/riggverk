@@ -93,7 +93,8 @@ fn excluded(reason: impl std::fmt::Display) -> PackRouting {
     PackRouting::Excluded(format!("routing.md is not used: {reason}"))
 }
 
-/// Reads and validates `<pack_dir>/routing.md` against the active skills of that pack.
+/// Reads and validates `<pack_dir>/routing.md` against the skills of that pack that may be routed
+/// to (active ones, and shadowed ones, whose lines [`crate::skill_sources::routed_lines`] leaves out).
 pub(crate) fn read(pack_dir: &Path, own_skills: &BTreeSet<&str>) -> PackRouting {
     let path = pack_dir.join(ROUTING_FILE);
     let meta = match fs::symlink_metadata(&path) {
@@ -287,7 +288,7 @@ fn validate(text: &str, own_skills: &BTreeSet<&str>) -> Result<Vec<String>, Stri
 /// overrides, word joiner and invisible operators, the byte order mark, interlinear annotation marks,
 /// shorthand format controls and tag characters, plus the line and paragraph separators. The ranges are
 /// those of the Unicode Character Database.
-fn is_invisible_format(c: char) -> bool {
+pub(crate) fn is_invisible_format(c: char) -> bool {
     matches!(
         u32::from(c),
         0x00AD
@@ -509,14 +510,19 @@ pub fn rules_source_text<R: SourceRoot + ?Sized>(
     let comments = sources.comment_policy().map_err(str::to_string)?;
     let answers = sources.answer_style().map_err(str::to_string)?;
     let decisions = sources.decision_style().map_err(str::to_string)?;
-    Ok(compose(
-        &text,
-        disabled,
-        sources.pack_routing(),
-        comments,
-        answers,
-        decisions,
-    ))
+    let own = sources.own_rules().map_err(str::to_string)?;
+    crate::own_rules::compose_for(
+        Some(artifact),
+        compose(
+            &text,
+            disabled,
+            sources.pack_routing(),
+            comments,
+            answers,
+            decisions,
+        ),
+        own,
+    )
 }
 
 /// Whether the installed rules file at `installed` carries the source of `artifact` (the bundled

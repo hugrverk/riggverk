@@ -116,7 +116,7 @@ describe("UninstallCard", () => {
       preserved: [],
       merged: [],
       edited: [
-        { label: "Cursor Playwright configuration", path: "/home/u/.cursor/mcp.json" },
+        { label: "Grok Build desktop Playwright configuration", path: "/home/u/.cursor/mcp.json" },
         { label: "Grok Playwright MCP entry", path: "/home/u/.grok/config.toml" },
       ],
     } satisfies UninstallPlanView);
@@ -128,6 +128,39 @@ describe("UninstallCard", () => {
     expect(within(dialog).getByText("/home/u/.cursor/mcp.json")).toBeTruthy();
     expect(within(dialog).getByText("/home/u/.grok/config.toml")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: /uninstall everything/i, hidden: true })).toHaveProperty("disabled", false);
+  });
+
+  it("says under each edited file what goes and what comes back, and shows that list open", async () => {
+    invokeMock.mockResolvedValue({
+      ...PLAN,
+      edited: [
+        {
+          label: "OpenCode config",
+          path: "/home/u/.config/opencode/opencode.json",
+          details: [
+            "~ opencode.json permission (removed; OpenCode's own default rules apply)",
+            "~ opencode.json share (restored: your earlier value)",
+          ],
+        },
+        { label: "Claude settings", path: "/home/u/.claude/settings.json" },
+      ],
+    } satisfies UninstallPlanView);
+    renderCard();
+    fireEvent.click(screen.getByRole("button", { name: /preview uninstall/i }));
+    await waitFor(() => expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled());
+    const dialog = screen.getByRole("dialog", { hidden: true });
+    const section = within(dialog).getByText("2 files Riggverk's values are taken out of").closest("details")!;
+    expect(section.open).toBe(true);
+    const file = within(section).getByText("/home/u/.config/opencode/opencode.json").closest("li")!;
+    expect(within(file).getAllByRole("listitem", { hidden: true }).map((line) => line.textContent)).toEqual([
+      "~ opencode.json permission (removed; OpenCode's own default rules apply)",
+      "~ opencode.json share (restored: your earlier value)",
+    ]);
+    // A file without lines keeps its one row.
+    const plain = within(section).getByText("/home/u/.claude/settings.json").closest("li")!;
+    expect(plain.querySelector("ul")).toBeNull();
+    // The other lists stay closed.
+    expect(within(dialog).getByText("1 file to remove").closest("details")!.open).toBe(false);
   });
 
   it("runs an uninstall that only takes the attribution values out of settings.json", async () => {

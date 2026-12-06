@@ -17,10 +17,13 @@ mod cursor_profile_ops;
 mod cursor_profile_paths;
 mod decision_style;
 mod disabled_skills;
+mod earlier_playwright_config;
+mod earlier_playwright_config_contract;
 mod env_overrides;
 mod executable_resolver;
 mod file_conflicts;
 mod harness_versions;
+mod import_origin_contract;
 mod installation_status;
 mod jsonc;
 mod kept_files;
@@ -33,10 +36,12 @@ mod navigation_guard;
 mod opencode_precedence;
 mod opencode_review;
 mod opencode_tui;
+mod own_rules;
 mod pack_routing;
 mod path_safety;
 mod path_utils;
 mod platform_paths;
+mod preferred_pack_skills;
 mod rules_block;
 mod rules_convert;
 mod rules_diff;
@@ -98,6 +103,8 @@ mod opencode_tui_contract;
 #[cfg(test)]
 mod opencode_xdg_contract;
 #[cfg(test)]
+mod own_rules_contract;
+#[cfg(test)]
 mod pack_routing_contract;
 #[cfg(test)]
 mod rules_block_contract;
@@ -124,7 +131,7 @@ use commands::{
     apply_uninstall, create_doc, get_agent_targets, get_answer_style, get_backup_details,
     get_claude_runtime_health, get_codex_runtime_health, get_comment_policy,
     get_cursor_profile_health, get_decision_style, get_effective_skill_loads,
-    get_installation_status, get_light_runtime_health, get_opencode_runtime_health,
+    get_installation_status, get_light_runtime_health, get_opencode_runtime_health, get_own_rules,
     get_security_posture, get_settings, get_workspace_diagnostics, list_agent_metadata,
     list_available_opencode_models, list_backups, list_docs, list_opencode_config_editor_sources,
     list_rules_files, list_setup_history, list_skill_choices, list_skills, open_backups_folder,
@@ -134,12 +141,13 @@ use commands::{
     read_config_template, read_doc, read_opencode_config_source, read_opencode_model_selection,
     read_rules_file, read_skill, reset_active_workspace_path, reset_opencode_model_selection,
     rollback_setup_transaction, save_doc, save_rules_refinements, set_answer_style,
-    set_codex_config_kept, set_comment_policy, set_decision_style, set_files_kept,
+    set_codex_config_kept, set_comment_policy, set_decision_style, set_files_kept, set_own_rules,
     set_rules_user_managed, set_skills_enabled, update_opencode_model_selection, update_settings,
 };
 use commands::{
-    commit_skill_import, copy_skill_to_pack, forget_pack, list_pack_skills, preview_skill_import,
-    remove_imported_skill, save_pack_skill, set_imported_skill_routing, undo_last_import,
+    commit_skill_import, copy_skill_to_pack, forget_pack, list_pack_skills, prefer_pack_skill,
+    preview_skill_import, remove_imported_skill, save_pack_skill, set_imported_skill_routing,
+    undo_last_import,
 };
 use tauri::Manager;
 
@@ -201,6 +209,8 @@ pub fn run() {
             set_answer_style,
             get_decision_style,
             set_decision_style,
+            get_own_rules,
+            set_own_rules,
             get_installation_status,
             get_effective_skill_loads,
             read_skill,
@@ -250,6 +260,7 @@ pub fn run() {
             get_security_posture,
             list_pack_skills,
             forget_pack,
+            prefer_pack_skill,
             copy_skill_to_pack,
             preview_skill_import,
             commit_skill_import,

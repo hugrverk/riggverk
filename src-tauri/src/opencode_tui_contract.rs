@@ -155,12 +155,10 @@ mod tests {
             .expect("digest")
         }
 
-        /// Makes the next apply of the surface do something (the Playwright sidecar is created
-        /// again), so the managed state is written without touching tui.json.
-        fn remove_playwright_sidecar(&self) {
-            let sidecar =
-                crate::commands::cursor_profile::default_playwright_mcp_config_path(&self.home);
-            fs::remove_file(sidecar).expect("remove sidecar");
+        /// Makes the next apply recreate opencode.json without changing tui.json.
+        fn remove_opencode_config(&self) {
+            fs::remove_file(self.home.join(".config/opencode/opencode.json"))
+                .expect("remove opencode.json");
         }
     }
 
@@ -324,7 +322,7 @@ mod tests {
         );
         assert_eq!(kind, OperationKind::Conflict);
         assert!(summary.contains("tui.json: theme changed"), "{summary}");
-        env.remove_playwright_sidecar();
+        env.remove_opencode_config();
         env.apply();
         assert_eq!(env.read_tui(), text);
     }
@@ -354,32 +352,43 @@ mod tests {
             let shown = serde_json::to_string(&plan).unwrap();
             assert!(shown.contains(reason), "{reason}: {shown}");
             assert!(!shown.contains("SECRET-MARKER"), "{shown}");
-            env.remove_playwright_sidecar();
+            env.remove_opencode_config();
             env.apply();
             assert_eq!(env.read_tui(), text, "never rewritten");
         }
     }
 
     #[test]
-    fn uninstall_keeps_the_file_with_the_users_keys() {
+    fn uninstall_takes_the_managed_keys_out_and_keeps_the_users_keys() {
         let env = Env::new("uninstall");
-        env.write_tui(&format!("{{{USER_KEYS}}}"));
+        let users = format!("{{{USER_KEYS}}}");
+        env.write_tui(&users);
         // The rules file is removable, so the uninstall has something to remove.
         env.apply_surfaces(&[SURFACE, "open_code_rules"]);
-        let installed = env.read_tui();
 
         let plan = preview_uninstall().expect("uninstall preview");
         let tui = env.tui();
         let is_tui = |path: &str| std::path::Path::new(path) == tui.as_path();
         assert!(
-            plan.merged.iter().any(|item| is_tui(&item.path)),
+            plan.edited.iter().any(|item| is_tui(&item.path)),
             "{}",
             tui.display()
         );
+        assert!(plan.merged.iter().all(|item| !is_tui(&item.path)));
         assert!(plan.removable.iter().all(|item| !is_tui(&item.path)));
         let result = apply_uninstall(plan.plan_fingerprint, plan.preview_token).expect("uninstall");
         assert!(result.success, "uninstall: {}", result.message);
-        assert_eq!(env.read_tui(), installed);
+        // The file is kept with the user's keys in their order; of the app's, `$schema` stays.
+        let mut expected: Map<String, Value> = serde_json::from_str(&users).unwrap();
+        expected.insert(
+            "$schema".to_string(),
+            Value::String("https://opencode.ai/tui.json".to_string()),
+        );
+        let after: Map<String, Value> = serde_json::from_str(&env.read_tui()).unwrap();
+        assert_eq!(
+            serde_json::to_string(&after).unwrap(),
+            serde_json::to_string(&expected).unwrap()
+        );
     }
 
     #[test]
@@ -390,7 +399,7 @@ mod tests {
         // Identical to the shipped file: synced, and the next apply records the managed keys.
         env.set_record(crate::stable_digest::bytes(template_text().as_bytes()));
         assert_eq!(env.planned().kind, OperationKind::NoChange);
-        env.remove_playwright_sidecar();
+        env.remove_opencode_config();
         env.apply();
         assert_eq!(env.record(), Some(source_digest(&env)));
 
@@ -421,7 +430,7 @@ mod tests {
         env.write_tui(&added_text);
         env.set_record(shipped_record.clone());
         assert_eq!(env.planned().kind, OperationKind::NoChange);
-        env.remove_playwright_sidecar();
+        env.remove_opencode_config();
         env.apply();
         assert_eq!(env.read_tui(), added_text);
         assert_eq!(env.record(), Some(source_digest(&env)));
@@ -433,7 +442,7 @@ mod tests {
         env.write_tui(&changed_text);
         env.set_record(shipped_record);
         assert_eq!(env.planned().kind, OperationKind::Conflict);
-        env.remove_playwright_sidecar();
+        env.remove_opencode_config();
         env.apply();
         assert_eq!(env.read_tui(), changed_text);
     }
@@ -542,7 +551,7 @@ mod tests {
             "[\"DUMMY-MARKER-31a\"]\n",
         ] {
             env.write_tui(text);
-            env.remove_playwright_sidecar();
+            env.remove_opencode_config();
             env.apply();
             assert_eq!(record_text(&env), recorded, "{text}");
             assert_eq!(env.read_tui(), text);
@@ -553,7 +562,7 @@ mod tests {
             fs::write(&target, "{\"theme\": \"dark\"}\n").unwrap();
             fs::remove_file(env.tui()).unwrap();
             std::os::unix::fs::symlink(&target, env.tui()).unwrap();
-            env.remove_playwright_sidecar();
+            env.remove_opencode_config();
             env.apply();
             assert_eq!(record_text(&env), recorded);
             assert_eq!(
@@ -618,13 +627,11 @@ mod tests {
             plan.plan_fingerprint = None;
             plan.preview_token = None;
             let plan = serde_json::to_string(&plan).unwrap()
-                + &crate::opencode_model_override_contract::replaced_values::status_and_uninstall_text();
+                + &crate::opencode_model_override_contract::replaced_values::status_text();
             env.apply();
             let hash = env.record().expect("record");
             assert_eq!(hash, env.installed_managed_digest());
-            let after =
-                crate::opencode_model_override_contract::replaced_values::status_and_uninstall_text(
-                );
+            let after = crate::opencode_model_override_contract::replaced_values::status_text();
             (plan, after, env.read_tui(), hash)
         };
         let with_fields = run();

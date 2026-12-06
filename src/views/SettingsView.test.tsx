@@ -192,7 +192,7 @@ describe("SettingsView radio groups", () => {
   it("toggles an agent with a switch", () => {
     const { props } = renderSettings({ appSettings: { ...defaultSettings(), enabled_harness_ids: ["codex"] } });
     expect(screen.getByRole("switch", { name: "Codex" }).getAttribute("aria-checked")).toBe("true");
-    const cursor = screen.getByRole("switch", { name: "Cursor" });
+    const cursor = screen.getByRole("switch", { name: "Grok Build desktop" });
     expect(cursor.getAttribute("aria-checked")).toBe("false");
     expect(cursor.nextElementSibling!.textContent).toBe("Off");
     fireEvent.click(cursor);
@@ -201,7 +201,7 @@ describe("SettingsView radio groups", () => {
 
   it("lists the primary agents before the best-effort ones, the optional ones off by default", () => {
     const { props } = renderSettings();
-    const harnesses = ["Codex", "OpenCode", "Antigravity", "Claude", "Cursor", "Copilot", "Pi", "Kilo"];
+    const harnesses = ["Codex", "OpenCode", "Antigravity", "Claude", "Grok Build desktop", "Copilot", "Pi", "Kilo"];
     const boxes = harnesses.map(name => screen.getByRole("switch", { name }));
     boxes.slice(1).forEach((box, index) => {
       expect(boxes[index]!.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -222,11 +222,11 @@ describe("SettingsView radio groups", () => {
     const tagged = Array.from(list.querySelectorAll("dt"))
       .filter(dt => dt.querySelector(".lib-tag")?.textContent === "Best effort")
       .map(dt => dt.querySelector("span[id]")!.textContent);
-    expect(tagged).toEqual(["Cursor", "Copilot", "Pi", "Kilo", "Grok"]);
+    expect(tagged).toEqual(["Grok Build desktop", "Copilot", "Pi", "Kilo", "Grok Build CLI"]);
     for (const name of ["Codex", "OpenCode", "Claude", "Antigravity"]) {
       expect(screen.getByRole("switch", { name }).closest(".srow")!.querySelector(".lib-tag")).toBeNull();
     }
-    expect(screen.getByRole("switch", { name: "Cursor" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Grok Build desktop" })).toBeTruthy();
   });
 });
 

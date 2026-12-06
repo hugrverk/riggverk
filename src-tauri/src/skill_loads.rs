@@ -65,6 +65,9 @@ pub struct SkillCopy {
     pub current: bool,
     /// The copy is the user's own, and they chose to keep it (see [`crate::kept_files`])
     pub kept: bool,
+    /// The copy is the user's original in a folder an import was read from
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub original: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -199,6 +202,8 @@ pub struct OwnershipProof {
     kept: crate::kept_files::KeptFiles,
     /// The skills the user disabled; none while `disabled-skills.json` cannot be read
     disabled: std::collections::BTreeSet<String>,
+    /// The folders imports were read from: a copy there is the user's original
+    origins: Option<crate::setup_transaction::ImportOrigins>,
 }
 
 impl OwnershipProof {
@@ -223,7 +228,15 @@ impl OwnershipProof {
             current,
             kept: crate::kept_files::KeptFiles::default(),
             disabled: sources.disabled().cloned().unwrap_or_default(),
+            origins: None,
         })
+    }
+
+    /// The same proof, knowing the folders imports were read from: a copy in one is the user's,
+    /// whatever its bytes.
+    pub fn with_import_origins(mut self, origins: crate::setup_transaction::ImportOrigins) -> Self {
+        self.origins = Some(origins);
+        self
     }
 
     /// The same proof, knowing which of the user's copies they keep.
@@ -248,6 +261,40 @@ impl OwnershipProof {
             &ArtifactId::skill_md(root, skill),
             &display_path(&skill_dir.join("SKILL.md"), home),
         )
+    }
+
+    /// Whether `skill_dir` is a copy the app installed: a direct subfolder of a skills folder in
+    /// `folders`, not a folder an import was read from, whose `SKILL.md` the proofs call the app's.
+    /// An edited copy is the user's.
+    pub(crate) fn installed_by_app(&self, folders: &FolderPaths, skill_dir: &Path) -> bool {
+        let Ok(dir) = fs::canonicalize(skill_dir) else {
+            return false;
+        };
+        let (Some(parent), Some(name)) = (dir.parent(), dir.file_name().and_then(|n| n.to_str()))
+        else {
+            return false;
+        };
+        if self
+            .origins
+            .as_ref()
+            .is_some_and(|origins| origins.covers_folder(&dir))
+        {
+            return false;
+        }
+        let skill_md = dir.join("SKILL.md");
+        if !fs::symlink_metadata(&skill_md).is_ok_and(|meta| meta.is_file()) {
+            return false;
+        }
+        let Ok(digest) = crate::stable_digest::file(&skill_md) else {
+            return false;
+        };
+        ReadFolder::ALL.iter().any(|&folder| {
+            folders
+                .get(folder)
+                .and_then(|root| fs::canonicalize(root).ok())
+                .is_some_and(|root| root == parent)
+                && self.classify(folder, name, &digest).0 == Owner::Aw
+        })
     }
 
     /// Owner of the copy in `skill_dir_name` below `folder`, and whether it is the bundled version.
@@ -465,7 +512,16 @@ fn flags_for(harness: HarnessId, copies: &[SkillCopy]) -> Vec<SkillLoadFlag> {
     if copies.len() < 2 {
         return Vec::new();
     }
-    if copies.iter().any(|copy| copy.owner == Owner::Foreign) {
+    // The user's original of an import, byte for byte the app's copy of it, is the same skill
+    // twice, not a skill of the user's that another copy hides.
+    let foreign = |copy: &SkillCopy| {
+        copy.owner == Owner::Foreign
+            && !(copy.original
+                && copies
+                    .iter()
+                    .any(|other| other.owner == Owner::Aw && other.hash == copy.hash))
+    };
+    if copies.iter().any(foreign) {
         return vec![SkillLoadFlag::ForeignCopy];
     }
     match harness {
@@ -547,7 +603,15 @@ pub fn effective_skill_loads(
                 if !seen.insert(found.canonical.clone()) {
                     continue;
                 }
-                let (owner, current) = proof.classify(folder, &found.dir_name, &found.digest);
+                let original = proof
+                    .origins
+                    .as_ref()
+                    .is_some_and(|origins| origins.covers_folder(&found.dir));
+                let (owner, current) = if original {
+                    (Owner::Foreign, false)
+                } else {
+                    proof.classify(folder, &found.dir_name, &found.digest)
+                };
                 let kept = owner == Owner::Foreign
                     && proof.is_kept(folder, &found.dir, &found.dir_name, home);
                 by_name
@@ -560,6 +624,7 @@ pub fn effective_skill_loads(
                         owner,
                         current,
                         kept,
+                        original,
                     });
             }
         }
@@ -1450,6 +1515,7 @@ mod tests {
             owner: Owner::Foreign,
             current: false,
             kept: true,
+            original: false,
         };
         let json = serde_json::to_value(&copy).unwrap();
         assert_eq!(json["folder"], "dot_codex");

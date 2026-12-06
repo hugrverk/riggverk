@@ -2784,10 +2784,7 @@ fn a_surface_of_several_files_says_how_many_it_writes() {
     assert!(details(SetupSurfaceId::ClaudeRules).is_empty());
     assert_eq!(
         details(SetupSurfaceId::OpenCodeConfig),
-        [
-            "+ ~/.config/opencode (2 files)",
-            "+ ~/.config/playwright-mcp/config.json"
-        ]
+        ["+ ~/.config/opencode (2 files)"]
     );
 
     // The count is the number of files the apply writes.
@@ -2799,6 +2796,7 @@ fn a_surface_of_several_files_says_how_many_it_writes() {
     )
     .expect("apply");
     assert!(result.success, "{}", result.message);
+    assert!(!env.home.join(".config/playwright-mcp/config.json").exists());
     let agents = fs::read_dir(env.home.join(".claude/agents"))
         .expect("agents folder")
         .count();
@@ -2908,7 +2906,6 @@ fn opencode_review_names_every_managed_key_the_install_changes() {
                 "~ tui.json scroll_acceleration (not set now; becomes Riggverk's settings with 1 entry: enabled)",
                 "~ tui.json diff_style (not set now; becomes \"auto\")",
                 "~ tui.json mouse (now false; becomes true)",
-                "+ ~/.config/playwright-mcp/config.json (new file)",
             ]
         );
 
@@ -3665,6 +3662,10 @@ fn uninstall_takes_the_cursor_entry_out_and_keeps_the_other_servers() {
         .iter()
         .any(|op| op.artifact == ArtifactId::CursorMcp));
     assert!(!plan.merged.contains(&ArtifactId::CursorMcp));
+    // The preview names the entry that goes.
+    let view = preview_uninstall().expect("uninstall preview");
+    let lines: Vec<&String> = view.edited.iter().flat_map(|item| &item.details).collect();
+    assert_eq!(lines, ["~ mcp.json mcpServers.playwright (removed)"]);
     let result = uninstall_everything();
     assert!(result.success, "{}", result.message);
     assert_eq!(read_json(&path), before);

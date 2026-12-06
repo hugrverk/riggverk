@@ -16,13 +16,13 @@ function plain(props: Partial<Parameters<typeof Sidebar>[0]> = {}) {
 describe("Sidebar", () => {
   it("lists Overview, the enabled agents, History, Library and Settings in order, under section labels", () => {
     const { container } = plain();
-    expect(items(container)).toEqual(["Overview", "Codex", "OpenCode", "Claude", "Cursor", "History", "Library", "Settings"]);
+    expect(items(container)).toEqual(["Overview", "Codex", "OpenCode", "Claude", "Grok Build desktop", "History", "Library", "Settings"]);
     expect(Array.from(container.querySelectorAll(".nl")).map(label => label.textContent)).toEqual(["Agents", "Best effort", "Workspace"]);
     expect(within(screen.getByRole("group", { name: "Agents" })).getAllByRole("button").map(b => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
       "Codex", "OpenCode", "Claude",
     ]);
     expect(within(screen.getByRole("group", { name: "Best effort agents" })).getAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual([
-      "Cursor",
+      "Grok Build desktop",
     ]);
     expect(within(screen.getByRole("group", { name: "Workspace" })).getAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual([
       "History", "Library", "Settings",
@@ -38,10 +38,10 @@ describe("Sidebar", () => {
     ]);
     expect(screen.getByRole("button", { name: "Overview" }).getAttribute("title")).toBe("Overview (1)");
     expect(items(container)).toEqual([
-      "Overview", "Codex", "OpenCode", "Antigravity", "Claude", "Cursor", "Copilot", "Pi", "Kilo", "Grok", "History", "Library", "Settings",
+      "Overview", "Codex", "OpenCode", "Antigravity", "Claude", "Grok Build desktop", "Copilot", "Pi", "Kilo", "Grok Build CLI", "History", "Library", "Settings",
     ]);
     // The best-effort agents have no digit.
-    for (const name of ["Cursor", "Copilot", "Pi", "Kilo", "Grok"]) {
+    for (const name of ["Grok Build desktop", "Copilot", "Pi", "Kilo", "Grok Build CLI"]) {
       expect(digit(name)).toBeNull();
       expect(screen.getByRole("button", { name }).getAttribute("title")).toBe(name);
     }
@@ -51,7 +51,7 @@ describe("Sidebar", () => {
   it("hides only disabled agents and keeps the digits of the others where they are", () => {
     const { container } = plain({ enabledHarnessIds: ["codex", "opencode", "cursor"] });
     expect(screen.queryByRole("button", { name: "Claude" })).toBeNull();
-    expect(items(container)).toEqual(["Overview", "Codex", "OpenCode", "Cursor", "History", "Library", "Settings"]);
+    expect(items(container)).toEqual(["Overview", "Codex", "OpenCode", "Grok Build desktop", "History", "Library", "Settings"]);
     expect(screen.getByRole("button", { name: "Codex" }).getAttribute("aria-keyshortcuts")).toBe("2");
     expect(screen.getByRole("button", { name: "History" }).getAttribute("aria-keyshortcuts")).toBe("6");
     expect(screen.getByRole("button", { name: "Library" }).getAttribute("aria-keyshortcuts")).toBe("7");
@@ -83,7 +83,7 @@ describe("Sidebar", () => {
     expect(onSwitchView).toHaveBeenLastCalledWith("library");
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(onSwitchView).toHaveBeenLastCalledWith("start");
-    fireEvent.click(screen.getByRole("button", { name: "Cursor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Grok Build desktop" }));
     expect(onSwitchView).toHaveBeenLastCalledWith("cursor");
   });
 
@@ -115,7 +115,7 @@ describe("Sidebar", () => {
     expect(claude.querySelector(".nb")!.textContent).toBe("01");
     expect(claude).toHaveAccessibleDescription("1 to decide");
     expect(screen.getByRole("button", { name: "Codex" }).querySelector(".nb")!.textContent).toBe("12");
-    expect(screen.getByRole("button", { name: "Cursor" }).querySelector(".nb")).toBeNull();
+    expect(screen.getByRole("button", { name: "Grok Build desktop" }).querySelector(".nb")).toBeNull();
     // Overview and the workspace pages never carry an agent badge.
     expect(screen.getByRole("button", { name: "Overview" }).querySelector(".nb")).toBeNull();
   });

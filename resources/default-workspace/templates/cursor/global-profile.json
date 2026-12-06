@@ -28,7 +28,7 @@
   "run_mode": {
     "recommended": "auto-review",
     "managed_by": "cursor-settings",
-    "path": "Cursor Settings > Agents > Run Mode",
+    "path": "Grok Build Settings > Agents > Run Mode",
     "verifiable_by_riggverk": false
   },
   "project_writes": false,
@@ -42,7 +42,7 @@
   ],
   "notes": [
     "Apply via the Riggverk Cursor page.",
-    "Select Auto Review manually in Cursor Settings; Riggverk does not inspect undocumented Cursor state.",
+    "Select Auto Review manually in Grok Build Settings; Riggverk does not inspect undocumented app state.",
     "Legacy permissions and sandbox profiles are no longer managed by Riggverk."
   ]
 }

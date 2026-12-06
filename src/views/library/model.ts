@@ -1,7 +1,8 @@
+import { bundledToggle } from "../../lib/bundledSkills";
 import { displayPath } from "../../lib/displayPath";
 import { dataFolderUnknownSentence, type DataFolderVerdict } from "../../lib/installationView";
 import { isPersonalDoc } from "../../lib/libraryDirtyGuards";
-import { IMPORTED_PACK, isImportedSkill, isPersonalSkill, packGroup, packNoticeLines, type PackNoticeLine } from "../../lib/packSkills";
+import { IMPORTED_PACK, IMPORTED_SKILL_PREFIX, isImportedSkill, isPersonalSkill, packGroup, packNoticeLines, type PackNoticeLine } from "../../lib/packSkills";
 import { harnessOfRulesSurface } from "../../lib/rulesView";
 import { HARNESS_LABELS } from "../../lib/harnessInstallation";
 import type { UiState } from "../../lib/uiState";
@@ -15,6 +16,8 @@ import type {
   ConfigEditorSourceMeta,
   DecisionStyleChoice,
   DecisionStyleLevel,
+  OwnRulesChoice,
+  OwnRulesSource,
   DocSummary,
   InstallAgent,
   PackLibrary,
@@ -64,8 +67,13 @@ export type RowAction =
   /** "Edit as my copy": `skill` is a bundled skill's name or an imported skill's id. */
   | { type: "copy"; skill: string }
   | { type: "forget"; pack: string }
+  /** "Use mine": installs the pack's skill in place of the bundled one of its name (asks first). */
+  | { type: "prefer"; name: string; pack: string }
+  /** "Use bundled": the bundled skill of the name is installed again. */
+  | { type: "unprefer"; name: string }
   | { type: "routing"; name: string }
   | { type: "remove-import"; name: string }
+  | { type: "reimport"; source: string }
   | { type: "undo-import" }
   /** Disables (asks first) or enables a skill for every harness. */
   | { type: "disable"; name: string }
@@ -75,7 +83,8 @@ export type RowAction =
   /** Chooses how agents word their answers, for every harness. */
   | { type: "answer-style"; level: AnswerStyleLevel }
   /** Chooses how agents put the user's decisions, for every harness. */
-  | { type: "decision-style"; level: DecisionStyleLevel };
+  | { type: "decision-style"; level: DecisionStyleLevel }
+  | { type: "own-rules"; source: OwnRulesSource | null };
 
 export interface RowVerb {
   label: string;
@@ -102,7 +111,7 @@ export interface LibraryRow {
   haystack: string;
 }
 
-export type GroupActionId = "new-doc" | "import-skill";
+export type GroupActionId = "new-doc" | "import-skill" | "disable-bundled" | "enable-bundled";
 
 export interface LibraryGroup {
   key: string;
@@ -111,6 +120,8 @@ export interface LibraryGroup {
   hint?: string;
   /** A button in the group header. */
   action?: { label: string; id: GroupActionId };
+  /** More actions after `action`, in order. */
+  actions?: { label: string; id: GroupActionId }[];
   rows: LibraryRow[];
   /** Shown instead of the rows while there are none (never in search results). */
   empty?: string;
@@ -142,9 +153,11 @@ export interface LibraryModelInput {
   canCopySkill: boolean;
   /** A pack that cannot be read offers "Forget pack". */
   canForgetPack: boolean;
+  /** A pack skill named like a bundled one offers "Use mine…", and "Use bundled" once it is used. */
+  canPreferPackSkill?: boolean;
   /** A rules conflict offers "Open <harness> page ›". */
   canOpenHarness: boolean;
-  /** The Packs group offers "Import skill…", and imported skills "Remove import" and "Undo import". */
+  /** The Packs group offers "Import skill…", and imported skills "Re-import…", "Remove import" and "Undo import". */
   canImportSkill: boolean;
   /** The comment policy; null while it could not be read (the group is then left out). */
   commentPolicy?: CommentPolicyChoice | null;
@@ -158,9 +171,13 @@ export interface LibraryModelInput {
   decisionStyle?: DecisionStyleChoice | null;
   /** The levels the decision style is not at offer "Use". */
   canSetDecisionStyle?: boolean;
+  /** `get_own_rules`: the agent whose own rules every other rules file gets. */
+  ownRules?: OwnRulesChoice | null;
+  canSetOwnRules?: boolean;
 }
 
-const SHADOWED_TEXT = "A bundled skill has this name, so the bundle wins. Rename it in the pack to use it.";
+const SHADOWED_TEXT = "A bundled skill has this name, so the bundle wins. Use mine installs yours in its place; or rename it in the pack.";
+const REPLACES_BUNDLED = "used in place of the bundled skill";
 export const PACK_FOLDER_UNREADABLE = "The pack folder cannot be read.";
 
 function haystack(...parts: Array<string | undefined>): string {
@@ -304,6 +321,57 @@ function decisionStyleGroup(input: LibraryModelInput): LibraryGroup | null {
   };
 }
 
+/** The agents' names as the own-rules rows say them. */
+const OWN_RULES_NAMES: Record<OwnRulesSource, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  copilot: "GitHub Copilot",
+  pi: "Pi",
+  kilo: "Kilo Code",
+  antigravity: "Antigravity",
+};
+
+/**
+ * The "Your own rules" group: Off, and one row per agent whose rules file can be the source. The one in use is marked
+ * with what it holds; the others offer Use.
+ */
+function ownRulesGroup(input: LibraryModelInput): LibraryGroup | null {
+  const choice = input.ownRules;
+  if (!choice) return null;
+  const canSet = input.canSetOwnRules === true && input.dataFolderOk;
+  const current = choice.problem && choice.source === null ? undefined : choice.source;
+  const options: { source: OwnRulesSource | null; name: string; desc: string }[] = [
+    { source: null, name: "Off", desc: "Each agent keeps only the rules in its own file." },
+    ...choice.sources.map(source => ({
+      source,
+      name: `From ${OWN_RULES_NAMES[source]}`,
+      desc: `Your text in ${OWN_RULES_NAMES[source]}'s rules file, outside Riggverk's block, goes last in every other agent's rules.`,
+    })),
+  ];
+  return {
+    key: "rules-own",
+    label: "Your own rules",
+    hint: "in every agent · the next Update changes the rules",
+    rows: options.map(({ source, name, desc }) => {
+      const inUse = current !== undefined && current === source;
+      const detail = inUse && source !== null && choice.from
+        ? choice.problem ? `${choice.from}` : `${choice.from} · ${choice.lines} ${choice.lines === 1 ? "line" : "lines"}`
+        : undefined;
+      return {
+        key: `own-rules:${source ?? "off"}`,
+        name,
+        desc: detail ? `${detail} · ${desc}` : desc,
+        state: inUse ? { state: choice.problem ? ("fix" as const) : ("ok" as const), label: choice.problem ? "Cannot be read" : "In use" } : undefined,
+        verbs: canSet && !inUse ? [{ label: "Use", action: { type: "own-rules", source } as RowAction }] : [],
+        haystack: haystack(name, desc, "own rules", "rules", inUse ? "in use" : undefined),
+      };
+    }),
+    notes: choice.problem ? [{ key: "own-rules", label: "own rules", text: `unavailable: ${choice.problem}` }] : undefined,
+    notesLabel: choice.problem ? "Own rules problem" : undefined,
+  };
+}
+
 function docRow(doc: DocSummary): LibraryRow {
   const own = isPersonalDoc(doc);
   const target: OpenTarget = { kind: "doc", id: doc.id };
@@ -317,7 +385,7 @@ function docRow(doc: DocSummary): LibraryRow {
   };
 }
 
-type SkillRowInput = Pick<LibraryModelInput, "canCopySkill" | "canImportSkill" | "packLibrary" | "skillChoices" | "canToggleSkills">;
+type SkillRowInput = Pick<LibraryModelInput, "canCopySkill" | "canImportSkill" | "packLibrary" | "skillChoices" | "canToggleSkills" | "canPreferPackSkill">;
 
 /** Disable and Enable apply while the choices are listed and `disabled-skills.json` can be used. */
 function canToggle(input: Pick<LibraryModelInput, "skillChoices" | "canToggleSkills">): boolean {
@@ -352,6 +420,31 @@ function withChoice(row: LibraryRow, skill: SkillSummary, input: SkillRowInput):
   };
 }
 
+/**
+ * A bundled skill row whose name the user gave to a pack skill. The row is always listed, so every stored choice
+ * shows here and can be cleared here: also one whose pack is gone, which changes nothing until a pack of that name
+ * comes back.
+ */
+function withPackChoice(row: LibraryRow, name: string, input: SkillRowInput): LibraryRow {
+  const choice = input.packLibrary?.choices?.find(entry => entry.name === name);
+  if (!choice) return row;
+  const can = input.canPreferPackSkill === true;
+  if (choice.in_use) {
+    return {
+      ...row,
+      note: `replaced by your ${name} from ${choice.pack}`,
+      state: row.state ?? { state: "off", label: "Replaced" },
+      verbs: can ? [...row.verbs, { label: "Use bundled", action: { type: "unprefer", name } }] : row.verbs,
+      haystack: `${row.haystack} replaced`,
+    };
+  }
+  return {
+    ...row,
+    note: `chosen from ${choice.pack}, which has no such skill now · the bundled skill is used`,
+    verbs: can ? [...row.verbs, { label: "Clear choice", action: { type: "unprefer", name } }] : row.verbs,
+  };
+}
+
 /** A disabled name the catalog no longer holds: it stays disabled if it comes back, and Enable forgets it. */
 function unknownDisabledRow(name: string, input: SkillRowInput): LibraryRow {
   return {
@@ -370,40 +463,55 @@ function skillRow(skill: SkillSummary, input: SkillRowInput, indent = false): Li
   const common = { key: targetKey(target), name: skill.name, indent };
   if (skill.packState === undefined) {
     if (input.canCopySkill) verbs.push({ label: "Edit as my copy", action: { type: "copy", skill: skill.name } });
-    return withChoice({
+    return withPackChoice(withChoice({
       ...common,
       desc: skill.description,
       tag: { kind: "riggverk", label: "riggverk" },
       verbs,
       haystack: haystack(skill.name, skill.description, skill.category, "skill", "riggverk"),
-    }, skill, input);
+    }, skill, input), skill.name, input);
   }
   const personal = isPersonalSkill(skill.id, skill);
   const imported = isImportedSkill(skill.id, skill);
+  // An import kept under a bundled name stays behind the bundled skill until "Use mine…": it can still be taken out.
+  const importedShadowed = skill.id.startsWith(IMPORTED_SKILL_PREFIX) && skill.packState === "shadowed";
   const tag = { kind: personal ? ("yours" as const) : ("pack" as const), label: skill.group || "pack" };
   if (personal) verbs[0] = { label: "Edit", action: { type: "open", target } };
-  if (imported && input.canImportSkill) {
+  if ((imported || importedShadowed) && input.canImportSkill) {
     // Read-only: changed as a personal copy, taken out with a backup, or the last import taken back.
-    if (input.canCopySkill) verbs.push({ label: "Edit as my copy", action: { type: "copy", skill: skill.id } });
-    verbs.push({ label: "Routing…", action: { type: "routing", name: skill.name } });
+    if (imported && input.canCopySkill) verbs.push({ label: "Edit as my copy", action: { type: "copy", skill: skill.id } });
+    if (imported) verbs.push({ label: "Routing…", action: { type: "routing", name: skill.name } });
+    // The preview of the recorded source again: unchanged, or the diff against the import in place.
+    if (skill.provenance?.source) verbs.push({ label: "Re-import…", action: { type: "reimport", source: skill.provenance.source } });
     verbs.push({ label: "Remove import", action: { type: "remove-import", name: skill.name } });
     const undo = input.packLibrary?.undo_import;
     if (undo && undo.action !== "remove" && undo.name === skill.name) verbs.push({ label: "Undo import", action: { type: "undo-import" } });
   }
   // Where an imported skill came from leads its line; the sheet adds the date.
-  const origin = skill.provenance ? `from ${skill.provenance.source}` : undefined;
+  const origin = skill.provenance
+    ? `from ${skill.provenance.source}${skill.provenance.original_kept ? " (your original stays there as it is)" : ""}`
+    : undefined;
   const base = {
     ...common,
     tag,
     verbs,
     haystack: haystack(skill.name, skill.description, skill.group, "skill", personal ? "yours" : "pack", skill.provenance?.source),
   };
+  const canPrefer = input.canPreferPackSkill === true && skill.bundledName === true && skill.packName !== undefined;
   if (skill.packState === "active") {
-    return withChoice({ ...base, desc: [origin, skill.description].filter(Boolean).join(" · "), state: { state: "ok", label: "Active" } }, skill, input);
+    const replaces = skill.bundledName === true;
+    return withChoice({
+      ...base,
+      verbs: replaces && canPrefer ? [...verbs, { label: "Use bundled", action: { type: "unprefer", name: skill.name } }] : verbs,
+      desc: [origin, skill.description].filter(Boolean).join(" · "),
+      ...(replaces ? { note: REPLACES_BUNDLED } : {}),
+      state: { state: "ok", label: "Active" },
+    }, skill, input);
   }
   if (skill.packState === "shadowed") {
     return {
       ...base,
+      verbs: canPrefer ? [...verbs, { label: "Use mine…", action: { type: "prefer", name: skill.name, pack: skill.packName! } }] : verbs,
       desc: SHADOWED_TEXT,
       note: "shadowed · bundle wins",
       state: { state: "off", label: "Shadowed" },
@@ -498,7 +606,7 @@ function packRows(input: LibraryModelInput): LibraryRow[] {
     const routing = pack.routing ?? [];
     const leftOut = pack.routing_left_out ?? 0;
     if (routing.length > 0 || leftOut > 0) {
-      const leftOutText = leftOut > 0 ? `${leftOut} routing ${leftOut === 1 ? "line" : "lines"} left out: they name a disabled skill` : undefined;
+      const leftOutText = leftOut > 0 ? `${leftOut} routing ${leftOut === 1 ? "line" : "lines"} left out: they name a disabled skill or one the bundle shadows` : undefined;
       rows.push({
         key: `pack:${pack.name}:routing`,
         name: "routing.md",
@@ -547,7 +655,7 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
             },
           ],
         },
-        ...[commentPolicyGroup(input), answerStyleGroup(input), decisionStyleGroup(input)].filter((group): group is LibraryGroup => group !== null),
+        ...[commentPolicyGroup(input), answerStyleGroup(input), decisionStyleGroup(input), ownRulesGroup(input)].filter((group): group is LibraryGroup => group !== null),
       ];
     }
     case "skills": {
@@ -555,6 +663,13 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
       const bundled = input.skills.filter(skill => skill.packState === undefined);
       const disabled = input.skillChoices?.disabled ?? [];
       const bundledDisabled = bundled.filter(skill => disabled.some(entry => entry.name === skill.name)).length;
+      const all = bundledToggle(bundled.map(skill => skill.name), disabled.map(entry => entry.name), input.packLibrary);
+      const bundledActions = canToggle(input)
+        ? [
+            ...(all.enabled.length > 0 ? [{ label: "Disable all", id: "disable-bundled" as const }] : []),
+            ...(all.disabled.length > 0 ? [{ label: "Enable all", id: "enable-bundled" as const }] : []),
+          ]
+        : [];
       const unknown = disabled.filter(entry => entry.source === "unknown");
       const problem = input.skillChoices?.problem;
       const groups: LibraryGroup[] = [
@@ -570,6 +685,7 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
           label: "Bundled",
           hint: bundledDisabled > 0 ? `${bundled.length} · ${bundledDisabled} disabled · read-only` : `${bundled.length} · read-only`,
           rows: bundled.map(skill => skillRow(skill, input)),
+          ...(bundledActions.length > 0 ? { actions: bundledActions } : {}),
           empty: "No skills found.",
           notes: problem ? [{ key: "disabled-skills", label: "disabled skills", text: `unavailable: ${problem}` }] : undefined,
           notesLabel: problem ? "Disabled skills problem" : undefined,

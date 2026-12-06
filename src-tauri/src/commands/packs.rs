@@ -45,6 +45,9 @@ pub struct PackSkillSummary {
     /// For a skill of the imported pack: where it was imported from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) provenance: Option<super::skill_import::ImportProvenance>,
+    /// The bundle ships a skill of this name. A shadowed one can be used in its place ("Use
+    /// mine"); an active one is used in its place now ("Use bundled" goes back).
+    pub(crate) bundled_name: bool,
 }
 
 #[derive(Serialize)]
@@ -61,7 +64,7 @@ pub struct PackSummary {
     /// none.
     pub(crate) routing_problem: Option<String>,
     /// Valid lines of its `routing.md` left out of the rules block because they name a disabled
-    /// skill.
+    /// skill or one of its skills a bundled skill shadows.
     pub(crate) routing_left_out: usize,
 }
 
@@ -69,6 +72,16 @@ pub struct PackSummary {
 pub struct IgnoredPackEntry {
     pub(crate) name: String,
     pub(crate) reason: String,
+}
+
+/// A stored choice of a pack skill over the bundled skill of its name.
+#[derive(Serialize)]
+pub struct PackChoice {
+    pub(crate) name: String,
+    pub(crate) pack: String,
+    /// The pack's skill stands in for the bundled one now (active, or held while the pack cannot
+    /// be read). False when the choice changes nothing: the bundled skill is used.
+    pub(crate) in_use: bool,
 }
 
 #[derive(Serialize)]
@@ -80,6 +93,8 @@ pub struct PackLibrary {
     pub(crate) packs: Vec<PackSummary>,
     pub(crate) skills: Vec<PackSkillSummary>,
     pub(crate) ignored: Vec<IgnoredPackEntry>,
+    /// Every stored choice, so that one whose pack is gone can still be seen and cleared.
+    pub(crate) choices: Vec<PackChoice>,
     /// What "Undo import" would take back; `None` when there is nothing to undo.
     pub(crate) undo_import: Option<super::skill_import::UndoImport>,
 }
@@ -143,6 +158,7 @@ fn library(
                 } else {
                     None
                 },
+                bundled_name: skill.bundled_name,
             });
         }
     }
@@ -160,6 +176,7 @@ fn library(
                 path: String::new(),
                 privileged: Vec::new(),
                 provenance: None,
+                bundled_name: false,
             });
             continue;
         }
@@ -188,6 +205,7 @@ fn library(
                 path: String::new(),
                 privileged: Vec::new(),
                 provenance: None,
+                bundled_name: sources.replaced_by(&held.name).is_some(),
             });
         } else if held.state == HeldState::Error {
             // The pack lists it as an error already; say that the installed copy is kept.
@@ -214,6 +232,15 @@ fn library(
                 reason: reason.clone(),
             })
             .collect(),
+        choices: sources
+            .choices()
+            .iter()
+            .map(|(name, pack)| PackChoice {
+                name: name.clone(),
+                pack: pack.clone(),
+                in_use: sources.replaced_by(name) == Some(pack.as_str()),
+            })
+            .collect(),
         undo_import,
     }
 }
@@ -226,11 +253,16 @@ pub fn list_pack_skills() -> Result<PackLibrary, String> {
     let sources = SkillSources::for_workspace(&workspace_root)?;
     let folder =
         crate::skill_loads::display_path(&crate::skill_sources::packs_dir(&workspace_root), &home);
-    Ok(library(
-        &sources,
-        folder,
-        super::skill_import::library_imports(&workspace_root),
-    ))
+    let (mut provenance, undo) = super::skill_import::library_imports(&workspace_root);
+    // An import read from an agent's own skills folder left the user's original there.
+    let origins = crate::setup_transaction::ImportOrigins::of(&sources, &home);
+    for (name, entry) in provenance.iter_mut() {
+        entry.original_kept = crate::skill_roots::SkillRoot::ALL.iter().any(|root| {
+            root.path(&home)
+                .is_ok_and(|path| origins.covers_folder(&path.join(name)))
+        });
+    }
+    Ok(library(&sources, folder, (provenance, undo)))
 }
 
 /// The `SKILL.md` of a pack skill, by the id [`list_pack_skills`] gave. A skill that is not
@@ -289,6 +321,52 @@ pub fn forget_pack(name: String) -> Result<usize, String> {
     let _guard = crate::setup_mutation_guard::try_acquire_setup_mutation_guard()?;
     let workspace_root = workspace_target_for_write()?;
     crate::skill_sources::forget_pack(&workspace_root, &name)
+}
+
+/// Uses the skill `name` of `pack` in place of the bundled skill of that name (`pack` set), or
+/// the bundled skill again (`pack` empty). The choice is the user's, for one name and one pack: no
+/// pack replaces a bundled skill by being there. It changes only the two choice files; the next
+/// Update shows and makes the change of source, with a backup and undo.
+///
+/// Choosing a pack skill also enables the name: a name the user turned off would otherwise stay
+/// off, and the choice would install nothing.
+#[tauri::command(async)]
+pub fn prefer_pack_skill(name: String, pack: Option<String>) -> Result<(), String> {
+    // Writes next to files an apply may also write: wait for a running mutation.
+    let _mutation = crate::mutation_lock::acquire()?;
+    let _guard = crate::setup_mutation_guard::try_acquire_setup_mutation_guard()?;
+    let workspace_root = workspace_target_for_write()?;
+    let Some(pack) = pack.filter(|pack| !pack.is_empty()) else {
+        return crate::preferred_pack_skills::set(&workspace_root, &name, None);
+    };
+    let sources = SkillSources::for_workspace(&workspace_root)
+        .map_err(|_| "skill sources are unavailable".to_string())?;
+    let report = sources
+        .packs()
+        .iter()
+        .find(|report| report.name == pack)
+        .ok_or_else(|| format!("no pack named {pack}"))?;
+    if let Some(reason) = &report.refused {
+        return Err(format!("pack {pack} is refused: {reason}"));
+    }
+    let matches: Vec<_> = report
+        .skills
+        .iter()
+        .filter(|skill| skill.name == name)
+        .collect();
+    let [skill] = matches.as_slice() else {
+        return Err(format!("pack {pack} has no single skill named {name}"));
+    };
+    if !skill.bundled_name {
+        return Err(format!("the bundle ships no skill named {name}"));
+    }
+    if skill.state == PackSkillState::Error {
+        return Err(format!("the skill cannot be used: {}", skill.reason));
+    }
+    // Both files must be usable before either changes.
+    crate::disabled_skills::load(&workspace_root)?;
+    crate::preferred_pack_skills::set(&workspace_root, &name, Some(&pack))?;
+    crate::disabled_skills::set(&workspace_root, std::slice::from_ref(&name), true)
 }
 
 fn valid_personal_skill_name(name: &str) -> bool {

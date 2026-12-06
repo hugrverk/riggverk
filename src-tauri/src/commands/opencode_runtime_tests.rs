@@ -1856,8 +1856,11 @@ fn test_merge_managed_config_keeps_template_permission_order() {
         serde_json::from_str(r#"{"theme":"mine","permission":{"edit":"deny","*":"allow"}}"#)
             .expect("parse installed");
 
-    let merged =
-        merge_managed_opencode_config(&installed, &extract_managed_opencode_config(&template));
+    let merged = merge_managed_opencode_config(
+        &installed,
+        &extract_managed_opencode_config(&template),
+        &crate::commands::every_opencode_object(),
+    );
     // Round-trip through the text that setup writes to disk.
     let written = serde_json::to_string_pretty(&merged).expect("serialize");
     let reparsed: serde_json::Value = serde_json::from_str(&written).expect("reparse");
@@ -1890,7 +1893,11 @@ fn test_merge_removes_absent_managed_entries_and_preserves_user_order() {
         installed[*key] = serde_json::json!("old");
     }
     let managed = serde_json::json!({"model":"new/main"});
-    let merged = merge_managed_opencode_config(&installed, &managed);
+    let merged = merge_managed_opencode_config(
+        &installed,
+        &managed,
+        &crate::commands::every_opencode_object(),
+    );
     let reparsed: serde_json::Value =
         serde_json::from_str(&serde_json::to_string_pretty(&merged).unwrap()).unwrap();
 
@@ -1929,7 +1936,11 @@ fn test_merge_removes_absent_managed_entries_and_preserves_user_order() {
     assert_eq!(reparsed["agent"]["inspector"]["temperature"], 0.5);
     assert_eq!(reparsed["agent"]["other"]["model"], "mine/other");
     assert!(ordered_json_eq(
-        &merge_managed_opencode_config(&reparsed, &managed),
+        &merge_managed_opencode_config(
+            &reparsed,
+            &managed,
+            &crate::commands::every_opencode_object()
+        ),
         &reparsed
     ));
 
@@ -1937,14 +1948,68 @@ fn test_merge_removes_absent_managed_entries_and_preserves_user_order() {
         "mcp":{"playwright":{}}, "agent":{"plan":{"permission":{}}}
     });
     assert_eq!(
-        merge_managed_opencode_config(&only_managed, &serde_json::json!({})),
+        merge_managed_opencode_config(
+            &only_managed,
+            &serde_json::json!({}),
+            &crate::commands::every_opencode_object()
+        ),
         serde_json::json!({})
     );
     let user_empty = serde_json::json!({"mcp":{},"agent":{"plan":{}}});
     assert!(ordered_json_eq(
-        &merge_managed_opencode_config(&user_empty, &serde_json::json!({})),
+        &merge_managed_opencode_config(
+            &user_empty,
+            &serde_json::json!({}),
+            &crate::commands::every_opencode_object()
+        ),
         &user_empty
     ));
+}
+
+#[test]
+fn the_merge_drops_only_the_empty_objects_it_is_told_it_may() {
+    let installed = serde_json::json!({
+        "mcp": {"playwright": {}},
+        "agent": {"plan": {"permission": {}}, "inspector": {"model": "app/model"}},
+    });
+    let merge = |droppable: &[&str]| {
+        merge_managed_opencode_config(
+            &installed,
+            &serde_json::json!({}),
+            &droppable.iter().map(|path| path.to_string()).collect(),
+        )
+    };
+    // Nothing listed: every object stays, also the ones the merge emptied.
+    assert!(ordered_json_eq(
+        &merge(&[]),
+        &serde_json::json!({"mcp": {}, "agent": {"plan": {}, "inspector": {}}}),
+    ));
+    assert!(ordered_json_eq(
+        &merge(&["mcp", "agent.inspector"]),
+        &serde_json::json!({"agent": {"plan": {}}}),
+    ));
+    // `agent` goes only when it is listed and nothing is left in it.
+    assert!(ordered_json_eq(
+        &merge(&["agent", "agent.inspector"]),
+        &serde_json::json!({"mcp": {}, "agent": {"plan": {}}}),
+    ));
+    assert_eq!(
+        merge(&["mcp", "agent", "agent.plan", "agent.inspector"]),
+        serde_json::json!({})
+    );
+}
+
+#[test]
+fn the_objects_a_config_lacks_are_the_ones_the_app_may_create() {
+    let config = serde_json::json!({"agent": {"plan": {}, "custom": {}}});
+    let absent = opencode_objects_absent_from(&config);
+    assert!(absent.contains("mcp"));
+    assert!(!absent.contains("agent") && !absent.contains("agent.plan"));
+    assert!(absent.contains("agent.explore") && absent.contains("agent.inspector"));
+    assert!(
+        !absent.contains("agent.custom"),
+        "not an object the app creates"
+    );
 }
 
 #[test]
@@ -1957,6 +2022,7 @@ fn test_merge_managed_config_preserves_bundled_template_order() {
     let merged = merge_managed_opencode_config(
         &serde_json::json!({}),
         &extract_managed_opencode_config(&template),
+        &crate::commands::every_opencode_object(),
     );
     let reparsed: serde_json::Value =
         serde_json::from_str(&serde_json::to_string_pretty(&merged).expect("serialize"))
@@ -2078,8 +2144,11 @@ fn test_lsp_is_a_managed_key_that_installs_and_is_compared() {
     // A user's own `lsp: false` is reset on install, other user keys survive.
     let installed: serde_json::Value =
         serde_json::from_str(r#"{"lsp":false,"provider":{"mine":{}}}"#).expect("installed");
-    let merged =
-        merge_managed_opencode_config(&installed, &extract_managed_opencode_config(&template));
+    let merged = merge_managed_opencode_config(
+        &installed,
+        &extract_managed_opencode_config(&template),
+        &crate::commands::every_opencode_object(),
+    );
     assert_eq!(merged["lsp"], true);
     assert_eq!(merged["provider"], installed["provider"]);
 
@@ -2118,8 +2187,11 @@ fn test_merge_managed_agent_permissions_keeps_user_agent_entries() {
     )
     .expect("installed");
 
-    let merged =
-        merge_managed_opencode_config(&installed, &extract_managed_opencode_config(&template));
+    let merged = merge_managed_opencode_config(
+        &installed,
+        &extract_managed_opencode_config(&template),
+        &crate::commands::every_opencode_object(),
+    );
 
     assert_eq!(merged["agent"]["plan"]["model"], "mine/plan");
     assert_eq!(
@@ -2141,6 +2213,7 @@ fn test_merge_managed_agent_permissions_into_a_config_without_agents() {
     let merged = merge_managed_opencode_config(
         &serde_json::json!({"theme": "mine"}),
         &extract_managed_opencode_config(&template),
+        &crate::commands::every_opencode_object(),
     );
     assert_eq!(merged["theme"], "mine");
     assert_eq!(merged["agent"], template["agent"]);
@@ -2148,6 +2221,7 @@ fn test_merge_managed_agent_permissions_into_a_config_without_agents() {
     let broken = merge_managed_opencode_config(
         &serde_json::json!({"agent": "oops"}),
         &extract_managed_opencode_config(&template),
+        &crate::commands::every_opencode_object(),
     );
     assert_eq!(broken["agent"], "oops");
 }
@@ -3045,6 +3119,19 @@ fn test_validate_model_id_rejects_invalid_patterns() {
 }
 
 #[test]
+fn test_model_ids_reject_config_substitution_tokens() {
+    // OpenCode may expand `{env:NAME}` and `{file:PATH}` in config text (not verified here). A
+    // catalog id that carries one must not reach `opencode.json` as a model value.
+    for id in ["prov/{env:RIGGVERK_MARKER}", "prov/{file:./f}"] {
+        assert!(
+            parse_opencode_models_output(&format!("{id}\n")).is_empty(),
+            "catalog kept {id}"
+        );
+        assert!(validate_model_id(id).is_err(), "validator accepted {id}");
+    }
+}
+
+#[test]
 fn test_update_opencode_model_selection_writes_override_not_template() {
     // Verify that update_opencode_model_selection writes the override file
     // and does NOT mutate workspace templates.
@@ -3914,8 +4001,11 @@ fn test_merge_pins_the_roles_and_keeps_every_other_user_agent_key() {
         "provider": {"mine": {}},
     });
 
-    let merged =
-        merge_managed_opencode_config(&installed, &extract_managed_opencode_config(&rendered));
+    let merged = merge_managed_opencode_config(
+        &installed,
+        &extract_managed_opencode_config(&rendered),
+        &crate::commands::every_opencode_object(),
+    );
 
     for role in ROLES {
         assert_eq!(merged["agent"][role]["model"], "other/cheap", "{role}");
@@ -3951,7 +4041,11 @@ fn test_clearing_the_override_removes_only_the_managed_model_entries() {
     // Rendered without the override: the template has no role entries.
     let cleared = serde_json::json!({"model": "opencode-go/glm-5.2"});
 
-    let merged = merge_managed_opencode_config(&pinned, &extract_managed_opencode_config(&cleared));
+    let merged = merge_managed_opencode_config(
+        &pinned,
+        &extract_managed_opencode_config(&cleared),
+        &crate::commands::every_opencode_object(),
+    );
 
     assert_eq!(
         merged["agent"],
@@ -3965,14 +4059,18 @@ fn test_clearing_the_override_removes_only_the_managed_model_entries() {
 
     // With nothing else under `agent`, the block disappears instead of lingering as `{}`.
     let only_managed = serde_json::json!({"agent": {"inspector": {"model": "other/cheap"}}});
-    let merged =
-        merge_managed_opencode_config(&only_managed, &extract_managed_opencode_config(&cleared));
+    let merged = merge_managed_opencode_config(
+        &only_managed,
+        &extract_managed_opencode_config(&cleared),
+        &crate::commands::every_opencode_object(),
+    );
     assert!(merged.get("agent").is_none(), "{merged}");
 
     // A malformed user `agent` is left alone.
     let broken = merge_managed_opencode_config(
         &serde_json::json!({"agent": "oops"}),
         &extract_managed_opencode_config(&cleared),
+        &crate::commands::every_opencode_object(),
     );
     assert_eq!(broken["agent"], "oops");
 }
@@ -4014,6 +4112,7 @@ fn install_for(ws: &Path, home: &Path) {
     let merged = merge_managed_opencode_config(
         &installed,
         &managed_opencode_install_projection(&installed, &rendered, &app),
+        &crate::commands::every_opencode_object(),
     );
     fs::write(&installed_path, merged.to_string()).expect("write installed");
     // The record an install keeps: the role models it pinned.
@@ -4193,13 +4292,21 @@ fn test_rollback_merge_restores_and_removes_the_role_models() {
         &extract_managed_opencode_config(&serde_json::json!({
             "agent": {"inspector": {"model": "other/cheap"}}
         })),
+        &crate::commands::every_opencode_object(),
     );
-    let rolled_back =
-        merge_managed_opencode_config(&current, &extract_managed_opencode_config(&plain));
+    let rolled_back = merge_managed_opencode_config(
+        &current,
+        &extract_managed_opencode_config(&plain),
+        &crate::commands::every_opencode_object(),
+    );
     assert_eq!(rolled_back["agent"], plain["agent"]);
 
     // The apply cleared the roles, the backup had them: they come back.
-    let restored = merge_managed_opencode_config(&plain, &extract_managed_opencode_config(&pinned));
+    let restored = merge_managed_opencode_config(
+        &plain,
+        &extract_managed_opencode_config(&pinned),
+        &crate::commands::every_opencode_object(),
+    );
     assert_eq!(restored["agent"]["inspector"]["model"], "other/cheap");
     assert_eq!(restored["agent"]["custom"], plain["agent"]["custom"]);
 }

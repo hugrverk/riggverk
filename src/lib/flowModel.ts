@@ -74,7 +74,11 @@ export interface FlowModel {
 
 /** What `useFlowSources` reads; each part is null while it is unknown or could not be read. */
 export interface FlowSourceData {
+  /** The bundled skills that install: the bundle's less the disabled ones. */
   bundledSkills: number | null;
+  /** Every bundled skill name and the disabled names, for the choice before the first install; null while unknown. */
+  bundledNames?: string[] | null;
+  disabledSkills?: string[] | null;
   bundledAgents: number | null;
   rulesFiles: RulesFileSummary[] | null;
   packs: PackLibrary | null;
