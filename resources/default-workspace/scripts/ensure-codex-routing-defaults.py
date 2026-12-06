@@ -176,10 +176,22 @@ def assign_compat_value(current: dict[str, Any], dotted_key: str, value: Any) ->
     table[parts[-1]] = value
 
 
+def split_config_lines(text: str) -> list[str]:
+    """Split config text into lines the way TOML does: at LF (and CRLF) only.
+
+    str.splitlines() also breaks at U+2028, U+2029, U+0085 and other separators that TOML
+    keeps inside a comment or string; splitting there would make comment text a live line.
+    """
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return [line[:-1] if line.endswith("\r") else line for line in lines]
+
+
 def parse_minimal_toml(text: str) -> dict[str, Any]:
     root: dict[str, Any] = {}
     current = root
-    for raw_line in text.splitlines():
+    for raw_line in split_config_lines(text):
         stripped = raw_line.strip()
         if not stripped or stripped.startswith("#"):
             continue
@@ -494,7 +506,7 @@ def patch_nested(lines: list[str], path: tuple[str, ...], value: Any) -> bool:
 
 def patch_toml_text(text: str, installed: dict[str, Any], managed: dict[str, Any]) -> str:
     desired = managed_values(managed)
-    lines = text.splitlines()
+    lines = split_config_lines(text)
     changed = False
 
     for path, value in desired.items():

@@ -3841,11 +3841,31 @@ mod removal {
         env.write_config(&config);
         set_target(false);
         let lines = review(&preview());
+        // The global block stays, and so do the agents' blocks that close what it opens.
         assert!(
-            !lines.iter().any(|line| line.contains(" permission ")),
+            !lines
+                .iter()
+                .any(|line| line.starts_with('~') && line.contains("permission ")),
+            "{lines:?}"
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.starts_with("= opencode.json "))
+                .collect::<Vec<_>>(),
+            left_rules_lines(),
             "{lines:?}"
         );
         assert!(lines.contains(&removed_line("opencode.json", "share")));
+    }
+
+    /// The lines of a removal that leaves the global permission block and the agents' blocks.
+    pub(super) fn left_rules_lines() -> [&'static str; 3] {
+        [
+            "= opencode.json agent.explore.permission (left in place while the global permission block stays)",
+            "= opencode.json agent.plan.permission (left in place while the global permission block stays)",
+            "= opencode.json permission (edited or not the app's: left in place)",
+        ]
     }
 
     /// A first write over the user's `share`; its transaction id.
@@ -5924,11 +5944,13 @@ mod uninstall {
         let view = preview_uninstall().expect("uninstall preview");
         let shown = lines(&view, &env.config());
         assert!(
-            !shown
-                .iter()
-                .any(|line| line.contains(" share ") || line.contains(" permission ")),
+            !shown.iter().any(|line| line.contains(" share ")
+                || (line.starts_with('~') && line.contains("permission "))),
             "{shown:?}"
         );
+        for line in super::removal::left_rules_lines() {
+            assert!(shown.iter().any(|shown| shown == line), "{shown:?}");
+        }
         assert!(shown.contains(&removed_line("opencode.json", "snapshot")));
         let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
         assert!(result.success, "{}", result.message);
@@ -5937,6 +5959,15 @@ mod uninstall {
         assert_eq!(
             serde_json::to_string(&after["permission"]).unwrap(),
             serde_json::to_string(&config["permission"]).unwrap()
+        );
+        // The agents' blocks stay with the global block they close.
+        assert_eq!(
+            after["agent"]["plan"]["permission"],
+            config["agent"]["plan"]["permission"]
+        );
+        assert_eq!(
+            after["agent"]["explore"]["permission"],
+            config["agent"]["explore"]["permission"]
         );
         assert!(after.get("snapshot").is_none(), "{after}");
     }

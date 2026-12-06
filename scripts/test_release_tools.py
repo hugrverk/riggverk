@@ -464,5 +464,47 @@ class UpdaterTests(unittest.TestCase):
             tools.check_signature_key("not base64!", pubkey)
 
 
+class NodeModulesTests(unittest.TestCase):
+    """check_node_modules must bind node_modules to the lock's tarballs, not only to its version strings."""
+
+    LOCKED = {
+        "name": "fixture",
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"name": "fixture", "version": "1.0.0"},
+            "node_modules/pkg": {
+                "version": "1.2.3",
+                "resolved": "https://registry.npmjs.org/pkg/-/pkg-1.2.3.tgz",
+                "integrity": "sha512-" + "A" * 86 + "==",
+            },
+        },
+    }
+
+    def write_root(self, installed_entry: dict) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "package-lock.json").write_text(json.dumps(self.LOCKED))
+        (root / "node_modules").mkdir()
+        hidden = {"name": "fixture", "lockfileVersion": 3, "packages": {"node_modules/pkg": installed_entry}}
+        (root / "node_modules/.package-lock.json").write_text(json.dumps(hidden))
+        return root
+
+    def test_the_locked_tarball_passes(self) -> None:
+        tools.check_node_modules(self.write_root(dict(self.LOCKED["packages"]["node_modules/pkg"])))
+
+    def test_same_version_from_another_tarball_is_refused(self) -> None:
+        root = self.write_root(
+            {
+                "version": "1.2.3",
+                "resolved": "https://example.invalid/pkg-1.2.3.tgz",
+                "integrity": "sha512-" + "B" * 86 + "==",
+            }
+        )
+
+        with self.assertRaises(tools.ReleaseError):
+            tools.check_node_modules(root)
+
+
 if __name__ == "__main__":
     unittest.main()
