@@ -791,7 +791,7 @@ check_linux() {
 }
 
 cmd_publish() {
-  local allow_newer=0 no_linux=0
+  local allow_newer=0 no_linux=0 ignored
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) dry_run=1 ;;
@@ -815,6 +815,11 @@ cmd_publish() {
     problem "node_modules is not what package-lock.json locks (npm ci)"
   fi
   require_clean_main
+  # The build bundles resources/default-workspace from disk, so a file git ignores there would ship in the app.
+  ignored="$(git ls-files --others --ignored --exclude-standard -- resources/default-workspace)" ||
+    fail "git ls-files failed in resources/default-workspace"
+  [ -z "$ignored" ] ||
+    problem "resources/default-workspace holds files git ignores, which the build would bundle: ${ignored//$'\n'/, }"
 
   step "version and notes"
   check_version_and_notes "$allow_newer"
