@@ -557,6 +557,23 @@ class TestArchitect(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(effective_bash_action(perm, command), expected)
 
+    def test_delegate_recipe_opencode_agent_denies_other_option_spellings(self) -> None:
+        # git 2.54 accepts each of these as the denied option: a unique long-option prefix
+        # (`--fil=` for `--file=`, `--forc` for `--force`) and a bundled short flag (`-Af`).
+        import re
+
+        recipes = REPO_ROOT / "resources" / "default-workspace" / "skills" / "delegate" / "delegate-recipes.md"
+        match = re.search(r"OPENCODE_CONFIG_CONTENT='(\{.*?\})' \\\n", recipes.read_text(encoding="utf-8"))
+        self.assertIsNotNone(match)
+        perm = json.loads(match.group(1))["agent"]["riggverk-delegate"]["permission"]
+        for command in (
+            "git commit --allow-empty --fil=/etc/hosts",
+            "git add --forc .env",
+            "git add -Af .env",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(effective_bash_action(perm, command), "deny")
+
     def test_read_denies_credential_config(self) -> None:
         for path, expected in READ_ACTIONS:
             with self.subTest(path=path):
