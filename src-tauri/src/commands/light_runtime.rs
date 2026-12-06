@@ -954,6 +954,67 @@ mod tests {
         assert!(!cwd.exists(), "the probe folder is removed afterwards");
     }
 
+    /// Like `opencode` and `python3`, a light CLI that another local user could replace (here: a
+    /// folder above it that everyone can write, without the sticky bit) must not be run.
+    #[cfg(unix)]
+    #[test]
+    fn a_cli_on_path_others_can_replace_is_not_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let stub = "echo \"$@\" > \"${0%/*}/args.txt\"\necho 7.8.12";
+
+        let open = temp("untrusted-path");
+        let bin = open.join("bin");
+        fs::create_dir_all(&bin).expect("bin");
+        let program = bin.join("kilo");
+        fs::write(&program, format!("#!/bin/sh\n{stub}\n")).expect("write stub");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).expect("chmod open");
+        assert_eq!(
+            crate::executable_resolver::trusted_executable(&program),
+            None,
+            "the layout is one the opencode and python3 resolvers refuse"
+        );
+        let health = inspect_cli(
+            descriptor(HarnessId::Kilo),
+            &bin.display().to_string(),
+            None,
+            Duration::from_secs(10),
+        );
+        let ran = bin.join("args.txt").exists();
+        let _ = fs::remove_dir_all(&open);
+        assert!(!ran, "the untrusted PATH program ran (health {health:?})");
+        assert_ne!(health.status, "found");
+    }
+
+    /// The nvm fallback, below a home folder everyone can write.
+    #[cfg(unix)]
+    #[test]
+    fn a_cli_in_nvm_others_can_replace_is_not_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let stub = "echo \"$@\" > \"${0%/*}/args.txt\"\necho 7.8.12";
+        let home = temp("untrusted-nvm");
+        let nvm_bin = home.join(".nvm/versions/node/v24.0.0/bin");
+        fs::create_dir_all(&nvm_bin).expect("nvm bin");
+        let program = nvm_bin.join("kilo");
+        fs::write(&program, format!("#!/bin/sh\n{stub}\n")).expect("write stub");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o777)).expect("chmod home");
+        assert_eq!(
+            crate::executable_resolver::trusted_executable(&program),
+            None
+        );
+        let health = inspect_cli(
+            descriptor(HarnessId::Kilo),
+            "/nonexistent-aw-dir",
+            Some(&home),
+            Duration::from_secs(10),
+        );
+        let ran = nvm_bin.join("args.txt").exists();
+        let _ = fs::remove_dir_all(&home);
+        assert!(!ran, "the untrusted nvm program ran (health {health:?})");
+        assert_ne!(health.status, "found");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_cli_without_a_version_is_unknown_and_raw_output_is_dropped() {
