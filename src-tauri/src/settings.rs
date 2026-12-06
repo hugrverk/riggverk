@@ -1359,6 +1359,54 @@ mod tests {
         });
     }
 
+    /// A link planted at the temp name must not redirect the save: neither the file it points to
+    /// is written nor does `settings.json` become that link.
+    #[cfg(unix)]
+    #[test]
+    fn save_does_not_follow_a_link_at_the_temp_name() {
+        with_temp_home(|dir| {
+            let path = settings_path_for_home(dir);
+            fs::create_dir_all(path.parent().expect("app data dir")).expect("app data dir");
+            let sentinel = dir.join("sentinel.txt");
+            fs::write(&sentinel, "untouched").expect("sentinel");
+            std::os::unix::fs::symlink(&sentinel, path.with_extension("json.tmp"))
+                .expect("plant link");
+
+            let _ = save(AppSettings::default());
+
+            assert_eq!(
+                fs::read_to_string(&sentinel).expect("read sentinel"),
+                "untouched",
+                "the save wrote through the planted link"
+            );
+            assert!(
+                !fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()),
+                "settings.json became the planted link"
+            );
+        });
+    }
+
+    /// Like the data and backup folders, an app data folder everyone can write is refused. This
+    /// presumes a fix that refuses the folder (one that only hardens the temp file would not pass).
+    #[cfg(unix)]
+    #[test]
+    fn save_refuses_an_app_data_folder_others_can_write() {
+        use std::os::unix::fs::PermissionsExt;
+        with_temp_home(|dir| {
+            let path = settings_path_for_home(dir);
+            let app_data = path.parent().expect("app data dir").to_path_buf();
+            fs::create_dir_all(&app_data).expect("app data dir");
+            fs::set_permissions(&app_data, fs::Permissions::from_mode(0o777)).expect("chmod");
+
+            let result = save(AppSettings::default());
+
+            assert!(
+                result.is_err(),
+                "saved into an app data folder everyone can write: {result:?}"
+            );
+        });
+    }
+
     #[test]
     fn load_does_not_recover_corrupt_settings_or_consume_warning() {
         with_temp_home(|dir| {
