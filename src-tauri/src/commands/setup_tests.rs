@@ -948,7 +948,8 @@ fn rollback_test_fixture() -> (PathBuf, PathBuf, PathBuf, String) {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let base = std::env::temp_dir().join(format!("aw-rollback-test-{n}"));
+    // The process id keeps two test processes that start in the same clock tick apart.
+    let base = std::env::temp_dir().join(format!("aw-rollback-test-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let home = base.join("home");
     // A workspace folder of its own: the rollback writes state into it, and the bundle is
