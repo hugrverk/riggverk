@@ -730,11 +730,11 @@ pub fn expand_surface<R: SourceRoot + ?Sized>(
 ) -> Result<Vec<ArtifactId>, String> {
     let workspace_root = sources.bundle();
     match surface.canonical() {
-        SetupSurfaceId::OpenCodeConfig => Ok(vec![
-            ArtifactId::OpenCodeConfig,
-            ArtifactId::OpenCodeTui,
-            ArtifactId::OpenCodePlaywrightMcp,
-        ]),
+        // The Playwright config file of earlier versions (`OpenCodePlaywrightMcp`) is no longer
+        // installed: it is retired through the stale files (`earlier_playwright_config`).
+        SetupSurfaceId::OpenCodeConfig => {
+            Ok(vec![ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui])
+        }
         SetupSurfaceId::OpenCodeAgents => expand_agent_surface(
             workspace_root,
             crate::agent_discovery::AgentHarness::OpenCode,
@@ -897,10 +897,9 @@ mod tests {
         let ws = temp_dir("oc-config");
         let artifacts = expand_surface(SetupSurfaceId::OpenCodeConfig, &ws, &SkillScope::all())
             .expect("expand");
-        assert_eq!(artifacts.len(), 3);
+        assert_eq!(artifacts.len(), 2);
         assert!(artifacts.contains(&ArtifactId::OpenCodeConfig));
         assert!(artifacts.contains(&ArtifactId::OpenCodeTui));
-        assert!(artifacts.contains(&ArtifactId::OpenCodePlaywrightMcp));
     }
 
     #[test]

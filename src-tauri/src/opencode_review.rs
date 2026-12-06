@@ -14,7 +14,8 @@
 //!
 //! Each line has the shape the review parses: the update mark `~` (the key changes inside the one
 //! existing file, which is backed up first), the file and key, and a note in parentheses that ends
-//! the line and says whether the value is added, replaced or removed.
+//! the line and says whether the value is added, replaced or removed. A removal of the app's values
+//! marks a permission block it leaves in place with `=`, as the review marks a file it leaves.
 
 use std::path::Path;
 
@@ -60,13 +61,18 @@ pub(crate) fn artifact_lines(
                 )]
             }
         }
+        OperationKind::Remove if *artifact == ArtifactId::OpenCodePlaywrightMcp => vec![format!(
+            "- {} (removed: no config points to it)",
+            display(dest, home)
+        )],
         _ => Vec::new(),
     }
 }
 
 /// The review lines of the removal of the app's values from `opencode.json` or `tui.json`: one per
 /// path the removal takes out or puts back, in path order, never a value. A `permission` block that
-/// goes says that OpenCode's own default rules apply then.
+/// goes says that OpenCode's own default rules apply then. A global `permission` block the removal
+/// leaves, and the agents' blocks the app wrote that stay with it, have a line each as well.
 pub(crate) fn removal_lines(
     artifact: &ArtifactId,
     leaves: &crate::claude_settings::Leaves,
@@ -99,6 +105,20 @@ pub(crate) fn removal_lines(
             };
             (path, format!("~ {file} {path} ({note})"))
         }))
+        .chain(
+            leaves
+                .left_rules
+                .iter()
+                .filter(|_| *artifact == ArtifactId::OpenCodeConfig)
+                .map(|path| {
+                    let note = if path == "permission" {
+                        "edited or not the app's: left in place"
+                    } else {
+                        "left in place while the global permission block stays"
+                    };
+                    (path, format!("= {file} {path} ({note})"))
+                }),
+        )
         .collect();
     lines.sort();
     lines.into_iter().map(|(_, line)| line).collect()
@@ -121,27 +141,64 @@ fn config_file_lines(
         return Vec::new();
     };
     let app = crate::commands::AppRoleModels::load(Some(workspace_root), home);
-    config_lines(&installed, &rendered, &app)
+    let stale = crate::managed_state::opencode_removal::stale_models(
+        Some(workspace_root),
+        home,
+        &installed,
+        &rendered,
+    );
+    let mut lines = config_lines(&installed, &rendered, &app, &stale);
+    // An entry the record proves the app wrote is updated, not taken from the user.
+    if apps_playwright_entry(&installed, workspace_root) {
+        for line in &mut lines {
+            if line == "~ opencode.json mcp.playwright (your entry is replaced by Riggverk's)" {
+                *line = "~ opencode.json mcp.playwright (updated)".to_string();
+            }
+        }
+    }
+    lines
 }
 
-/// One line per managed key on which an install changes `installed`: the keys the plan compares
-/// (the user's own role models left out), with the value now and the one the merge writes.
+/// Whether the record of `opencode.json` owns `mcp.playwright` with the digest of the entry the
+/// file holds: the app wrote it and it is unchanged since.
+fn apps_playwright_entry(installed: &Value, workspace_root: &Path) -> bool {
+    let Some(entry) = installed.get("mcp").and_then(|mcp| mcp.get("playwright")) else {
+        return false;
+    };
+    let identity = crate::managed_state::artifact_identity(&ArtifactId::OpenCodeConfig);
+    crate::managed_state::read_managed_state(workspace_root).is_some_and(|state| {
+        state
+            .artifacts
+            .iter()
+            .find(|record| record.identity == identity)
+            .and_then(|record| record.owned_values.as_ref())
+            .and_then(|owned| owned.get("mcp.playwright"))
+            .is_some_and(|digest| *digest == crate::claude_settings::value_digest(entry))
+    })
+}
+
+/// One line per managed key an install changes in `installed`: the keys the plan compares (the
+/// user's own role models left out), with the value now and the one the merge writes, and the
+/// stale models (`stale`) the install takes out or puts back. An earlier model put back is named
+/// as the removal of the app's values names it, without its value.
 pub(crate) fn config_lines(
     installed: &Value,
     rendered: &Value,
     app: &crate::commands::AppRoleModels,
+    stale: &crate::managed_state::opencode_removal::StaleModels,
 ) -> Vec<String> {
-    use crate::commands::{
-        differing_managed_opencode_keys, managed_opencode_install_projection,
-        merge_managed_opencode_config, without_user_role_models,
-    };
-    let merged = merge_managed_opencode_config(
-        installed,
-        &managed_opencode_install_projection(installed, rendered, app),
-    );
-    differing_managed_opencode_keys(&without_user_role_models(installed, app), rendered)
+    use crate::commands::{opencode_install_changed_keys, opencode_install_merge};
+    // The lines show values of managed keys only, so which empty objects the write drops makes no
+    // difference here.
+    let merged = opencode_install_merge(installed, rendered, app, stale, &Default::default());
+    opencode_install_changed_keys(installed, rendered, app, stale)
         .iter()
         .filter_map(|key| {
+            if stale.restored.contains_key(key) {
+                return Some(format!(
+                    "~ opencode.json {key} (restored: your earlier value)"
+                ));
+            }
             let (name, before, after) = match key.split_once('.') {
                 Some(("mcp", server)) => (
                     key.clone(),
@@ -371,6 +428,28 @@ mod tests {
                 "~ tui.json theme (now \"gruvbox\"; becomes \"system\")",
                 "~ tui.json leader_timeout (not set now; becomes 2000)",
                 "~ tui.json gone (now 1; removed)",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_removal_names_the_permission_blocks_it_leaves_in_place() {
+        let leaves = crate::claude_settings::Leaves {
+            removed: vec!["share".into()],
+            left_rules: vec![
+                "permission".into(),
+                "agent.explore.permission".into(),
+                "agent.plan.permission".into(),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            removal_lines(&ArtifactId::OpenCodeConfig, &leaves),
+            [
+                "= opencode.json agent.explore.permission (left in place while the global permission block stays)",
+                "= opencode.json agent.plan.permission (left in place while the global permission block stays)",
+                "= opencode.json permission (edited or not the app's: left in place)",
+                "~ opencode.json share (removed)",
             ]
         );
     }

@@ -180,8 +180,6 @@ fn restorable_backups(
             !file.objects.contains(*path)
                 && file.values.get(*path) == Some(*owned)
                 && !known.origin_unknown.contains(*path)
-                && !(*artifact == ArtifactId::OpenCodeConfig
-                    && matches!(path.as_str(), "model" | "small_model"))
         })
         .filter_map(|(path, _)| known.replaced.get(path))
         .map(|entry| entry.transaction.as_str())
@@ -210,19 +208,55 @@ fn older_playwright_is_apps(
     let Some(entry) = installed.get("mcp").and_then(|mcp| mcp.get("playwright")) else {
         return false;
     };
-    let artifact = ArtifactId::OpenCodeConfig;
-    let gate_holds = crate::setup_fingerprint::artifact_installed_managed_digest(
-        &artifact,
+    record_gate_holds(workspace_root, home, record)
+        || rendered_playwright_entry(workspace_root, home).is_some_and(|rendered| {
+            let digest = crate::claude_settings::value_digest(entry);
+            crate::claude_settings::value_digest(&rendered) == digest
+                || ArtifactId::OpenCodePlaywrightMcp
+                    .resolve_dest(home, workspace_root)
+                    .ok()
+                    .and_then(|file| with_the_earlier_config_pair(&rendered, &file))
+                    .is_some_and(|earlier| crate::claude_settings::value_digest(&earlier) == digest)
+        })
+}
+
+/// `rendered` as 2026.12.1 and earlier wrote the entry: with `--config <file>` after the package,
+/// where `<file>` is the Playwright config file those versions installed. `None` when the entry
+/// has no package word to place the pair after.
+fn with_the_earlier_config_pair(
+    rendered: &serde_json::Value,
+    file: &Path,
+) -> Option<serde_json::Value> {
+    let mut earlier = rendered.clone();
+    let command = earlier.get_mut("command")?.as_array_mut()?;
+    let package = command.iter().position(|word| {
+        word.as_str()
+            .is_some_and(|word| word.starts_with("@playwright/mcp@"))
+    })?;
+    command.splice(
+        package + 1..package + 1,
+        [
+            serde_json::Value::from("--config"),
+            serde_json::Value::from(file.to_string_lossy().into_owned()),
+        ],
+    );
+    Some(earlier)
+}
+
+/// Whether the planner's gate holds for `record`, the record of `opencode.json`: its `hash` is the
+/// managed projection of the installed file, or [`crate::setup_fingerprint::opencode_record_holds`].
+fn record_gate_holds(
+    workspace_root: &Path,
+    home: &Path,
+    record: &super::ManagedArtifactRecord,
+) -> bool {
+    crate::setup_fingerprint::artifact_installed_managed_digest(
+        &ArtifactId::OpenCodeConfig,
         workspace_root,
         home,
     )
     .is_ok_and(|digest| digest == record.hash)
-        || crate::setup_fingerprint::opencode_record_holds(workspace_root, home, &record.hash);
-    gate_holds
-        || rendered_playwright_entry(workspace_root, home).is_some_and(|rendered| {
-            crate::claude_settings::value_digest(&rendered)
-                == crate::claude_settings::value_digest(entry)
-        })
+        || crate::setup_fingerprint::opencode_record_holds(workspace_root, home, &record.hash)
 }
 
 /// The Playwright entry of `opencode.json` as this version renders it for `home`.
@@ -234,6 +268,106 @@ fn rendered_playwright_entry(workspace_root: &Path, home: &Path) -> Option<serde
         serde_json::from_str(&fs::read_to_string(template).ok()?).ok()?;
     let rendered = crate::commands::render_expected_opencode_config(&template, home)?;
     rendered.get("mcp")?.get("playwright").cloned()
+}
+
+/// What a regular write of `opencode.json` does with the models the app wrote there that no
+/// override sets any more: a main model it takes out, and a main or role model it puts the user's
+/// earlier value back for. The values are file content, read from a backup: kept in memory, never
+/// printed or serialized, so the type has neither `Debug` nor `Serialize`.
+#[derive(Default)]
+pub(crate) struct StaleModels {
+    /// `model` and `small_model`, when the app's value goes and nothing comes back.
+    pub(crate) removed: Vec<String>,
+    /// The path (`model`, `small_model`, `agent.<role>.model`) and the earlier value put back.
+    pub(crate) restored: BTreeMap<String, serde_json::Value>,
+}
+
+impl StaleModels {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.restored.is_empty()
+    }
+
+    /// The paths, as the plan and the manifest of the write keep them.
+    pub(crate) fn leaves(&self) -> Option<crate::claude_settings::Leaves> {
+        (!self.is_empty()).then(|| crate::claude_settings::Leaves {
+            removed: self.removed.clone(),
+            restored: self.restored.keys().cloned().collect(),
+            of_write: true,
+            ..Default::default()
+        })
+    }
+}
+
+/// The stale models of `installed`, the `opencode.json` an install is about to merge `rendered`
+/// into (see [`StaleModels`]). A model path `rendered` does not set, which the record on disk owns
+/// with the digest the file holds, gets the outcome [`opencode_removal`] gives every value: an
+/// earlier value the backup proves comes back; a model of unknown origin, and one whose earlier
+/// value cannot be proven, stay; any other main model goes. A role model that only goes is not
+/// listed: the merge takes out every role model the app wrote, as before. Nothing without a record
+/// with per-path fields, and nothing after a removal of the app's values: the next write is then
+/// planned as a first install. Nothing either while the planner's gate does not hold for the
+/// record (the user changed a managed key since the app wrote the file): a stale model alone
+/// never turns a file that was current into a conflict. A backup is read once per transaction,
+/// and only for an entry that could be put back.
+pub(crate) fn stale_models(
+    workspace_root: Option<&Path>,
+    home: &Path,
+    installed: &serde_json::Value,
+    rendered: &serde_json::Value,
+) -> StaleModels {
+    let artifact = ArtifactId::OpenCodeConfig;
+    let identity = super::artifact_identity(&artifact);
+    let record = workspace_root
+        .and_then(super::read_managed_state)
+        .and_then(|state| {
+            state
+                .artifacts
+                .into_iter()
+                .find(|record| record.identity == identity)
+        })
+        .filter(|record| !record.after_removal);
+    let (Some(workspace_root), Some(installed), Some(mut known)) = (
+        workspace_root,
+        installed.as_object(),
+        record.as_ref().and_then(EarlierValues::of),
+    ) else {
+        return StaleModels::default();
+    };
+    let stale = crate::commands::model_paths_not_set(rendered);
+    known.owned.retain(|path, _| stale.contains(path));
+    known
+        .replaced
+        .retain(|path, _| known.owned.contains_key(path));
+    known
+        .origin_unknown
+        .retain(|path| known.owned.contains_key(path));
+    if known.owned.is_empty()
+        || !record
+            .as_ref()
+            .is_some_and(|record| record_gate_holds(workspace_root, home, record))
+    {
+        return StaleModels::default();
+    }
+    let backups = restorable_backups(&artifact, workspace_root, home, &known, installed);
+    let removal = opencode_removal(&artifact, installed, RecordKnows::PerPath(&known), &backups);
+    let restored = removal
+        .leaves
+        .restored
+        .iter()
+        .filter_map(|path| {
+            managed_value_at(&artifact, &removal.config, path)
+                .map(|value| (path.clone(), value.clone()))
+        })
+        .collect();
+    StaleModels {
+        removed: removal
+            .leaves
+            .removed
+            .into_iter()
+            .filter(|path| crate::commands::is_main_model(path))
+            .collect(),
+        restored,
+    }
 }
 
 /// What a record of `opencode.json` or `tui.json` knows when the app takes its values out.
@@ -252,14 +386,15 @@ pub(crate) enum PathOutcome {
     Removed,
     /// The user's earlier value, read from a transaction backup, goes in place of the app's.
     Restored,
-    /// `model` or `small_model`: never taken out here.
-    LeftModel,
     /// The file holds another value than the app wrote: the user's now.
     LeftChanged,
     /// Whose the value before the app's was is not known.
     LeftUnknown,
     /// The app went over an earlier value that can no longer be read as it was.
     LeftUnproven,
+    /// An agent's permission block of the app's (`agent.plan.permission`), kept because the global
+    /// `permission` block it closes stays in the file.
+    LeftWithGlobal,
 }
 
 /// A file of `opencode.json` or `tui.json` with the app's values taken out. `config` is file
@@ -267,12 +402,12 @@ pub(crate) enum PathOutcome {
 /// `Serialize`.
 pub(crate) struct Removal {
     pub(crate) config: serde_json::Map<String, serde_json::Value>,
-    /// One outcome per managed value path the record lists and the file holds (`model` and
-    /// `small_model` whether the file holds them or not).
+    /// One outcome per managed value path the record lists and the file holds.
     #[allow(dead_code)]
     // The review, the record and the undo use the leaves; the tests read this.
     pub(crate) outcomes: BTreeMap<String, PathOutcome>,
-    /// The paths removed and restored, as the manifest keeps them for the undo.
+    /// The paths removed and restored, as the manifest keeps them for the undo, and the permission
+    /// blocks left with the global one, for the review.
     pub(crate) leaves: crate::claude_settings::Leaves,
 }
 
@@ -286,14 +421,17 @@ impl Removal {
 
 /// `installed`, a file of `artifact` (`opencode.json` or `tui.json`), with the values the record
 /// says are the app's taken out. Pure: no file is read. For each managed value path the record
-/// owns, the first that holds of: `model` or `small_model`: left; absent from the file: nothing;
-/// another digest than the owned one: left changed; of unknown origin: left; an earlier value
-/// that the backup of its transaction (in `backups`, by transaction id) holds with the recorded
-/// digest: restored in place; another earlier value: left unproven; else removed. Then each object
-/// the record owns (the app created it) goes once it is empty, deepest first; one the user created
-/// stays, also when empty. A record of an older version takes out only a Playwright entry proven
-/// the app's, and drops no object. A path that is not a managed path of `artifact` is never
-/// touched, whatever the record lists.
+/// owns, the first that holds of: absent from the file: nothing; another digest than the owned
+/// one: left changed; of unknown origin: left; an earlier value that the backup of its transaction
+/// (in `backups`, by transaction id) holds with the recorded digest: restored in place; another
+/// earlier value: left unproven; else removed. `model`, `small_model` and the role models follow
+/// the same rule as every other value. An agent's permission block that would go or be restored
+/// stays instead while the global `permission` block stays (one the removal neither takes out nor
+/// restores, the app's or not): it closes what that block opens for OpenCode's read-only agents.
+/// Then each object the record owns (the app created it) goes
+/// once it is empty, deepest first; one the user created stays, also when empty. A record of an
+/// older version takes out only a Playwright entry proven the app's, and drops no object. A path
+/// that is not a managed path of `artifact` is never touched, whatever the record lists.
 pub(crate) fn opencode_removal(
     artifact: &ArtifactId,
     installed: &serde_json::Map<String, serde_json::Value>,
@@ -315,50 +453,63 @@ pub(crate) fn opencode_removal(
             }
         }
         RecordKnows::PerPath(known) => {
+            // Every outcome is decided before the file changes: an agent's block depends on the
+            // global `permission` block, which sorts after it.
+            let mut earlier_values = BTreeMap::new();
             for (path, owned) in &known.owned {
                 // An object path is never a value: it goes below, or not at all.
                 if file.objects.contains(path) {
                     continue;
                 }
-                let outcome = if *artifact == ArtifactId::OpenCodeConfig
-                    && matches!(path.as_str(), "model" | "small_model")
-                {
-                    PathOutcome::LeftModel
-                } else {
-                    match file.values.get(path) {
-                        None => continue,
-                        Some(digest) if digest != owned => PathOutcome::LeftChanged,
-                        Some(_) if known.origin_unknown.contains(path) => PathOutcome::LeftUnknown,
-                        Some(_) => match known.replaced.get(path) {
-                            None => {
-                                take_out(artifact, &mut config, path);
-                                PathOutcome::Removed
-                            }
-                            Some(entry) => {
-                                let earlier = backups.get(&entry.transaction).and_then(|backup| {
-                                    managed_value_at(artifact, backup, path).filter(|value| {
-                                        crate::claude_settings::value_digest(value) == entry.digest
-                                    })
-                                });
-                                match earlier {
-                                    // The file holds that value already: nothing to put back.
-                                    Some(value)
-                                        if crate::claude_settings::value_digest(value)
-                                            == *owned =>
-                                    {
-                                        continue
-                                    }
-                                    Some(value) => {
-                                        put_in_place(artifact, &mut config, path, value.clone());
-                                        PathOutcome::Restored
-                                    }
-                                    None => PathOutcome::LeftUnproven,
+                let outcome = match file.values.get(path) {
+                    None => continue,
+                    Some(digest) if digest != owned => PathOutcome::LeftChanged,
+                    Some(_) if known.origin_unknown.contains(path) => PathOutcome::LeftUnknown,
+                    Some(_) => match known.replaced.get(path) {
+                        None => PathOutcome::Removed,
+                        Some(entry) => {
+                            let earlier = backups.get(&entry.transaction).and_then(|backup| {
+                                managed_value_at(artifact, backup, path).filter(|value| {
+                                    crate::claude_settings::value_digest(value) == entry.digest
+                                })
+                            });
+                            match earlier {
+                                // The file holds that value already: nothing to put back.
+                                Some(value)
+                                    if crate::claude_settings::value_digest(value) == *owned =>
+                                {
+                                    continue
                                 }
+                                Some(value) => {
+                                    earlier_values.insert(path.clone(), value.clone());
+                                    PathOutcome::Restored
+                                }
+                                None => PathOutcome::LeftUnproven,
                             }
-                        },
-                    }
+                        }
+                    },
                 };
                 outcomes.insert(path.clone(), outcome);
+            }
+            // The agents' blocks close what the global block opens for OpenCode's read-only
+            // agents, so they stay while a global block stays that is not the user's earlier one.
+            let global_stays = global_permission_stays(artifact, &file, &outcomes);
+            for (path, outcome) in &mut outcomes {
+                if global_stays
+                    && is_agent_permission(path)
+                    && matches!(outcome, PathOutcome::Removed | PathOutcome::Restored)
+                {
+                    *outcome = PathOutcome::LeftWithGlobal;
+                }
+                match outcome {
+                    PathOutcome::Removed => take_out(artifact, &mut config, path),
+                    PathOutcome::Restored => {
+                        if let Some(value) = earlier_values.remove(path) {
+                            put_in_place(artifact, &mut config, path, value);
+                        }
+                    }
+                    _ => {}
+                }
             }
             let mut created: Vec<&String> = known
                 .owned
@@ -383,9 +534,15 @@ pub(crate) fn opencode_removal(
             .map(|(path, _)| path.clone())
             .collect()
     };
+    // The global block is named with the agents' blocks it keeps, for the review.
+    let mut left_rules: Vec<String> = with(PathOutcome::LeftWithGlobal);
+    if !left_rules.is_empty() {
+        left_rules.insert(0, GLOBAL_PERMISSION.to_string());
+    }
     let leaves = crate::claude_settings::Leaves {
         removed: with(PathOutcome::Removed),
         restored: with(PathOutcome::Restored),
+        left_rules,
         ..Default::default()
     };
     Removal {
@@ -393,6 +550,32 @@ pub(crate) fn opencode_removal(
         outcomes,
         leaves,
     }
+}
+
+/// The global permission block of `opencode.json`.
+const GLOBAL_PERMISSION: &str = "permission";
+
+/// Whether `path` is the managed permission block of an agent (`agent.plan.permission`).
+fn is_agent_permission(path: &str) -> bool {
+    path.strip_prefix("agent.")
+        .and_then(|rest| rest.strip_suffix(".permission"))
+        .is_some_and(|name| !name.is_empty() && !name.contains('.'))
+}
+
+/// Whether the file of `artifact` keeps a global `permission` block after the removal: one it
+/// holds that the removal neither takes out nor replaces with the user's earlier block. Its
+/// outcome, if any, is in `outcomes`; a block the record does not own stays as well.
+fn global_permission_stays(
+    artifact: &ArtifactId,
+    file: &super::Paths,
+    outcomes: &BTreeMap<String, PathOutcome>,
+) -> bool {
+    *artifact == ArtifactId::OpenCodeConfig
+        && file.values.contains_key(GLOBAL_PERMISSION)
+        && !matches!(
+            outcomes.get(GLOBAL_PERMISSION),
+            Some(PathOutcome::Removed | PathOutcome::Restored)
+        )
 }
 
 /// The value at the managed value path `path` of `config`, a file of `artifact`.
@@ -469,7 +652,8 @@ fn put_in_place(
 
 /// The bytes a removal writes to `opencode.json`: `config` (see [`opencode_removal`]) through
 /// the apply's writer, which keeps the raw bytes of a `model` or `small_model` the removal leaves
-/// as `current` (the file's text now) holds it.
+/// as `current` (the file's text now) holds it. A model the removal puts back is written as the
+/// writer writes any value: equal in value to the earlier one, not byte for byte.
 pub(crate) fn render_opencode_config_removal(
     current: &str,
     config: &serde_json::Map<String, serde_json::Value>,
@@ -571,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn a_model_path_is_left_whatever_the_record_says() {
+    fn a_model_path_follows_the_rule_of_every_other_value() {
         let installed = json!({"model": "app/large", "small_model": "app/small", "share": "x"});
         let known = knows(
             &[
@@ -587,16 +771,32 @@ mod tests {
         assert_eq!(
             removal.outcomes,
             outcomes(&[
-                ("model", PathOutcome::LeftModel),
-                ("small_model", PathOutcome::LeftModel)
+                ("model", PathOutcome::Restored),
+                ("small_model", PathOutcome::Removed)
             ])
         );
-        assert_eq!(text(&removal.config), text(&object(installed)));
-        assert!(!removal.changes_values());
-        // Also when the file no longer holds it: the model row comes first.
-        let removal = remove(&json!({}), &known, &backup);
-        assert_eq!(removal.outcomes["model"], PathOutcome::LeftModel);
-        assert!(removal.config.is_empty());
+        assert_eq!(
+            text(&removal.config),
+            text(&object(json!({"model": "mine/large", "share": "x"})))
+        );
+        // An earlier model no backup proves stays as the app set it; the other model still goes.
+        let removal = remove(&installed, &known, &BTreeMap::new());
+        assert_eq!(
+            removal.outcomes,
+            outcomes(&[
+                ("model", PathOutcome::LeftUnproven),
+                ("small_model", PathOutcome::Removed)
+            ])
+        );
+        assert_eq!(removal.config["model"], "app/large");
+        // A model the user changed since is theirs, and one the file no longer holds has no outcome.
+        let changed = json!({"model": "mine/other", "share": "x"});
+        let removal = remove(&changed, &known, &backup);
+        assert_eq!(
+            removal.outcomes,
+            outcomes(&[("model", PathOutcome::LeftChanged)])
+        );
+        assert_eq!(text(&removal.config), text(&object(changed)));
     }
 
     #[test]
@@ -706,6 +906,169 @@ mod tests {
     }
 
     #[test]
+    fn a_left_global_permission_keeps_the_plan_and_explore_restrictions() {
+        // The agent blocks exist only to close what the global block re-opens for OpenCode's
+        // read-only agents (`MANAGED_AGENT_PERMISSIONS`). While the global block stays, they stay.
+        let global = json!({"edit": {"*": "ask", "src/**": "allow"}, "task": "allow"});
+        let plan = json!({"edit": {"*": "deny"}});
+        let explore = json!({"*": "deny"});
+        let installed = json!({
+            "permission": global.clone(),
+            "agent": {"plan": {"permission": plan.clone()}, "explore": {"permission": explore.clone()}}
+        });
+        let owned = [
+            ("permission", global.clone()),
+            ("agent.plan.permission", plan),
+            ("agent.explore.permission", explore),
+        ];
+        let edited = json!({
+            "permission": {"edit": {"*": "ask", "src/**": "allow", "lib/**": "allow"}},
+            "agent": installed["agent"].clone()
+        });
+        let mut decoupled = Vec::new();
+        for (case, installed, known) in [
+            (
+                "left unproven",
+                installed.clone(),
+                knows(
+                    &owned,
+                    &[],
+                    &[("permission", json!({"edit": "ask"}), "7")],
+                    &[],
+                ),
+            ),
+            (
+                "left unknown",
+                installed.clone(),
+                knows(&owned, &[], &[], &["permission"]),
+            ),
+            ("left changed", edited, knows(&owned, &[], &[], &[])),
+        ] {
+            let removal = remove(&installed, &known, &BTreeMap::new());
+            assert!(removal.config.contains_key("permission"), "{case}");
+            if removal
+                .leaves
+                .removed
+                .iter()
+                .any(|p| p.starts_with("agent."))
+            {
+                decoupled.push(format!("{case}: removed {:?}", removal.leaves.removed));
+            }
+        }
+        assert!(decoupled.is_empty(), "global block stays, {decoupled:?}");
+    }
+
+    #[test]
+    fn a_global_permission_the_record_no_longer_owns_keeps_the_agent_restrictions() {
+        // A record pass after the user edits the global block ends its ownership, so the next
+        // removal has no outcome for it. The block still stays, and so do the agents' blocks.
+        let plan = json!({"edit": {"*": "deny"}});
+        let explore = json!({"*": "deny"});
+        let installed = json!({
+            "share": "disabled",
+            "permission": {"edit": {"*": "allow"}},
+            "agent": {"plan": {"permission": plan.clone()}, "explore": {"permission": explore.clone()}}
+        });
+        let known = knows(
+            &[
+                ("share", json!("disabled")),
+                ("agent.plan.permission", plan),
+                ("agent.explore.permission", explore),
+            ],
+            &[],
+            &[],
+            &[],
+        );
+        let removal = remove(&installed, &known, &BTreeMap::new());
+        assert_eq!(
+            removal.outcomes,
+            outcomes(&[
+                ("share", PathOutcome::Removed),
+                ("agent.plan.permission", PathOutcome::LeftWithGlobal),
+                ("agent.explore.permission", PathOutcome::LeftWithGlobal),
+            ])
+        );
+        let mut expected = object(installed);
+        expected.shift_remove("share");
+        assert_eq!(text(&removal.config), text(&expected));
+        assert_eq!(removal.leaves.removed, ["share"]);
+        assert_eq!(
+            removal.leaves.left_rules,
+            [
+                "permission",
+                "agent.explore.permission",
+                "agent.plan.permission"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_agent_restriction_with_an_earlier_value_stays_while_the_global_block_stays() {
+        let plan = json!({"edit": {"*": "deny"}});
+        let earlier = json!({"edit": "ask"});
+        let installed = json!({
+            "permission": {"edit": {"*": "allow"}},
+            "agent": {"plan": {"permission": plan.clone()}}
+        });
+        let backups = BTreeMap::from([(
+            "7".to_string(),
+            object(json!({"agent": {"plan": {"permission": earlier.clone()}}})),
+        )]);
+        let known = knows(
+            &[("agent.plan.permission", plan)],
+            &[],
+            &[("agent.plan.permission", earlier, "7")],
+            &[],
+        );
+        let removal = remove(&installed, &known, &backups);
+        assert_eq!(
+            removal.outcomes,
+            outcomes(&[("agent.plan.permission", PathOutcome::LeftWithGlobal)])
+        );
+        assert_eq!(text(&removal.config), text(&object(installed)));
+        assert!(!removal.changes_values());
+    }
+
+    #[test]
+    fn agent_restrictions_go_with_a_global_permission_that_goes_or_is_restored() {
+        let global = json!({"edit": {"*": "ask"}});
+        let earlier = json!({"edit": "ask"});
+        let plan = json!({"edit": {"*": "deny"}});
+        let installed = json!({
+            "permission": global.clone(),
+            "agent": {"plan": {"permission": plan.clone()}}
+        });
+        let owned = [("permission", global), ("agent.plan.permission", plan)];
+        let removed = remove(&installed, &knows(&owned, &[], &[], &[]), &BTreeMap::new());
+        assert_eq!(
+            removed.outcomes,
+            outcomes(&[
+                ("permission", PathOutcome::Removed),
+                ("agent.plan.permission", PathOutcome::Removed),
+            ])
+        );
+        assert!(removed.leaves.left_rules.is_empty());
+        let backups = BTreeMap::from([(
+            "7".to_string(),
+            object(json!({"permission": earlier.clone()})),
+        )]);
+        let restored = remove(
+            &installed,
+            &knows(&owned, &[], &[("permission", earlier.clone(), "7")], &[]),
+            &backups,
+        );
+        assert_eq!(
+            restored.outcomes,
+            outcomes(&[
+                ("permission", PathOutcome::Restored),
+                ("agent.plan.permission", PathOutcome::Removed),
+            ])
+        );
+        assert_eq!(restored.config["permission"], earlier);
+        assert!(restored.leaves.left_rules.is_empty());
+    }
+
+    #[test]
     fn a_value_of_the_apps_alone_is_removed_and_the_others_keep_their_order() {
         let installed = json!({"a": 1, "share": "disabled", "b": 2, "c": 3});
         let known = knows(&[("share", json!("disabled"))], &[], &[], &[]);
@@ -753,6 +1116,54 @@ mod tests {
             outcomes(&[("share", PathOutcome::LeftUnknown)])
         );
         assert_eq!(text(&removal.config), r#"{"share":"disabled"}"#);
+    }
+
+    #[test]
+    fn the_earlier_entry_has_the_config_pair_right_after_the_package() {
+        let entry = |words: &[&str]| {
+            json!({
+                "type": "local",
+                "command": words,
+                "environment": {"PLAYWRIGHT_BROWSERS_PATH": "/b"},
+                "enabled": true,
+            })
+        };
+        let rendered = entry(&[
+            "/bin/sh",
+            "-c",
+            "script",
+            "/prefix",
+            "/output",
+            "@playwright/mcp@0.0.83",
+            "--browser",
+            "chrome",
+            "--isolated",
+            "--no-webmcp",
+        ]);
+        // The words of the entry in `templates/opencode.json` of 2026.12.1, in its order.
+        let as_2026_12_1_wrote_it = entry(&[
+            "/bin/sh",
+            "-c",
+            "script",
+            "/prefix",
+            "/output",
+            "@playwright/mcp@0.0.83",
+            "--config",
+            "/somewhere/.config/playwright-mcp/config.json",
+            "--browser",
+            "chrome",
+            "--isolated",
+            "--no-webmcp",
+        ]);
+        let earlier = with_the_earlier_config_pair(
+            &rendered,
+            Path::new("/somewhere/.config/playwright-mcp/config.json"),
+        )
+        .expect("an entry with a package word");
+        assert_eq!(earlier.to_string(), as_2026_12_1_wrote_it.to_string());
+        assert!(
+            with_the_earlier_config_pair(&json!({"command": ["npx"]}), Path::new("/f")).is_none()
+        );
     }
 
     #[test]
@@ -1117,6 +1528,7 @@ mod tests {
                 &rendered,
                 &crate::commands::AppRoleModels::default(),
             ),
+            &crate::commands::every_opencode_object(),
         );
         crate::commands::serialize_opencode_preserving_models(current, &merged).unwrap()
     }

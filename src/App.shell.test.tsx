@@ -243,7 +243,7 @@ describe("App shell", () => {
     await within(nav()).findByRole("button", { name: "Pi" });
     // Overview, the primary Codex, OpenCode, Claude, the best-effort Cursor, Pi, then History, Library, Settings.
     expect(Array.from(nav().querySelectorAll("button.nav")).map(item => item.getAttribute("aria-label"))).toEqual([
-      "Overview", "Codex", "OpenCode", "Claude", "Cursor", "Pi", "History", "Library", "Settings",
+      "Overview", "Codex", "OpenCode", "Claude", "Grok Build desktop", "Pi", "History", "Library", "Settings",
     ]);
     // Pi has no digit (6 is History); it opens from the sidebar.
     fireEvent.click(within(nav()).getByRole("button", { name: "Pi" }));
@@ -504,7 +504,7 @@ describe("App shell", () => {
     await ready();
     await waitFor(() => expect(backend.statusRequests.length).toBeGreaterThanOrEqual(4));
     await act(async () => {});
-    for (const name of ["Codex", "OpenCode", "Cursor", "Claude"]) {
+    for (const name of ["Codex", "OpenCode", "Grok Build desktop", "Claude"]) {
       const item = within(nav()).getByRole("button", { name });
       expect(item.querySelector(".nb, .mark")).toBeNull();
     }

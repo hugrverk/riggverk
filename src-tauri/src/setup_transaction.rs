@@ -1024,6 +1024,16 @@ pub fn compute_plan_fingerprint_with(
                     crate::stable_digest::bytes(rewrite.content.as_bytes())
                 ));
             }
+            // The managed digest of `opencode.json` leaves out a main model no override sets, and
+            // whether an earlier model comes back depends on a backup: the stale models a write
+            // takes out or puts back are part of what was previewed. Paths only.
+            if let Some(leaves) = op.settings.as_ref().filter(|leaves| leaves.of_write) {
+                parts.push(format!(
+                    "models:{}:{}",
+                    leaves.removed.join(","),
+                    leaves.restored.join(",")
+                ));
+            }
         }
     }
     stable_fingerprint(&parts)
@@ -1822,12 +1832,19 @@ fn detect_config_artifact(
             Some(v) => v,
             None => return (OperationKind::Unavailable, PreviousState::Unavailable),
         };
-        // The user's own role models are theirs: no drift, and an install keeps them.
+        // The user's own role models are theirs: no drift, and an install keeps them. A model the
+        // app wrote that no override sets any more is drift: the install takes it out, or puts
+        // the user's earlier one back.
         let app = crate::commands::AppRoleModels::load(Some(workspace_root), home);
-        if crate::commands::managed_opencode_keys_match(
-            &crate::commands::without_user_role_models(&installed_json, &app),
+        let stale = crate::managed_state::opencode_removal::stale_models(
+            Some(workspace_root),
+            home,
+            &installed_json,
             &rendered,
-        ) {
+        );
+        if crate::commands::opencode_install_changed_keys(&installed_json, &rendered, &app, &stale)
+            .is_empty()
+        {
             (OperationKind::NoChange, PreviousState::MergeableConfigFile)
         } else {
             (OperationKind::Update, PreviousState::MergeableConfigFile)
@@ -2344,6 +2361,36 @@ fn mcp_write_leaves(
     })
 }
 
+/// The stale models a regular write of `opencode.json` takes out or puts back (see
+/// [`crate::managed_state::opencode_removal::stale_models`]), as the plan keeps them: paths only.
+/// `None` for every other artifact, when there is none, and when the file or the template cannot
+/// be read (the write then fails or is a conflict on its own).
+fn opencode_write_leaves<R: SourceRoot + ?Sized>(
+    artifact: &ArtifactId,
+    workspace_root: &Path,
+    home: &Path,
+    sources: &R,
+) -> Option<crate::claude_settings::Leaves> {
+    if *artifact != ArtifactId::OpenCodeConfig {
+        return None;
+    }
+    let dest = artifact.resolve_dest(home, workspace_root).ok()?;
+    let installed: serde_json::Value = serde_json::from_str(
+        &crate::setup_fingerprint::read_user_config(&dest, "OpenCode opencode.json").ok()?,
+    )
+    .ok()?;
+    let template: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(artifact.resolve_source(sources)?).ok()?).ok()?;
+    let rendered = crate::commands::render_expected_opencode_config(&template, home)?;
+    crate::managed_state::opencode_removal::stale_models(
+        Some(workspace_root),
+        home,
+        &installed,
+        &rendered,
+    )
+    .leaves()
+}
+
 /// Whether the next Update still has to take the app's Playwright entry out of the MCP file of
 /// `artifact` while its target is off: the record owns the entry and the file still holds it as
 /// the app wrote it. Such a surface is planned although its target is off; one whose file the app
@@ -2391,7 +2438,7 @@ fn opencode_plan_when_off(
     use crate::managed_state::opencode_removal::{plan_removal, RemovalPlan};
     if !matches!(
         artifact,
-        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui | ArtifactId::OpenCodePlaywrightMcp
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui
     ) {
         return None;
     }
@@ -2418,11 +2465,7 @@ fn opencode_plan_when_off(
     };
     let identity = crate::managed_state::artifact_identity(artifact);
     let record = records.iter().find(|record| record.identity == identity);
-    let (true, Some(record), false) = (
-        harness,
-        record,
-        *artifact == ArtifactId::OpenCodePlaywrightMcp,
-    ) else {
+    let (true, Some(record)) = (harness, record) else {
         return Some(no_change());
     };
     Some(match plan_removal(artifact, workspace_root, home, record) {
@@ -2461,7 +2504,7 @@ fn opencode_plan_when_off(
 pub(crate) fn opencode_planned_while_off(artifact: &ArtifactId) -> bool {
     matches!(
         artifact,
-        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui | ArtifactId::OpenCodePlaywrightMcp
+        ArtifactId::OpenCodeConfig | ArtifactId::OpenCodeTui
     ) && mcp_entry_wanted(artifact).is_some_and(|(wanted, _)| !wanted)
 }
 
@@ -2598,6 +2641,73 @@ fn managed_hash_for_artifact(
             })
             .map(|record| record.hash.clone())
     })
+}
+
+/// What a plan does with the Playwright config file earlier versions installed.
+enum EarlierPlaywrightConfig {
+    /// The app's bytes and no config names the file: removed, with a backup.
+    Remove(PreviousState),
+    /// Left where it is: the user's (changed bytes, a link), or a config still names it.
+    Left,
+    Absent,
+}
+
+/// Decides the Playwright config file of earlier versions: removed only while its bytes are what
+/// the app wrote (the record's hash or a shipped version) and no config the app knows names it.
+/// A file that is not provably the app's is the user's and is no conflict. `rewritten` lists the
+/// artifacts whose file this plan writes with this version's entry (see
+/// [`crate::earlier_playwright_config::still_named`]).
+fn earlier_playwright_config<R: SourceRoot + ?Sized>(
+    workspace_root: &Path,
+    sources: &R,
+    home: &Path,
+    managed_hash: Option<&str>,
+    rewritten: &[ArtifactId],
+) -> EarlierPlaywrightConfig {
+    let artifact = ArtifactId::OpenCodePlaywrightMcp;
+    let (kind, previous_state) =
+        detect_stale_artifact_state(&artifact, workspace_root, sources, home, managed_hash);
+    match kind {
+        OperationKind::Remove => {
+            let named = artifact
+                .resolve_dest(home, workspace_root)
+                .map_or(true, |dest| {
+                    crate::earlier_playwright_config::still_named(
+                        home,
+                        workspace_root,
+                        &dest,
+                        rewritten,
+                    )
+                });
+            if named {
+                EarlierPlaywrightConfig::Left
+            } else {
+                EarlierPlaywrightConfig::Remove(previous_state)
+            }
+        }
+        OperationKind::Conflict => EarlierPlaywrightConfig::Left,
+        _ => EarlierPlaywrightConfig::Absent,
+    }
+}
+
+/// The artifacts among `planned` whose file an install writes with this version's Playwright
+/// entry: `opencode.json` and Cursor's `mcp.json`, written (not a conflict, not left) while their
+/// target is on. A removal of the app's values while a target is off is not one: an entry the user
+/// changed stays there.
+fn playwright_entries_rewritten(planned: &[PlannedArtifact]) -> Vec<ArtifactId> {
+    planned
+        .iter()
+        .filter(|operation| {
+            matches!(
+                operation.artifact,
+                ArtifactId::OpenCodeConfig | ArtifactId::CursorMcp
+            ) && matches!(
+                operation.kind,
+                OperationKind::Create | OperationKind::Update
+            ) && mcp_entry_wanted(&operation.artifact).is_some_and(|(wanted, _)| wanted)
+        })
+        .map(|operation| operation.artifact.clone())
+        .collect()
 }
 
 fn detect_stale_artifact_state<R: SourceRoot + ?Sized>(
@@ -2744,9 +2854,20 @@ pub fn plan_artifacts_for_uninstall(
     // Two skill roots can be one folder (an environment variable names another root); the file is
     // removed once.
     let mut skill_destinations: HashSet<PathBuf> = HashSet::new();
+    let origins = ImportOrigins::of(&sources, home);
     for artifact in artifacts {
         let identity = crate::managed_state::artifact_identity(&artifact);
         seen.insert(identity.clone());
+        // The folder an import was read from is the user's, whatever its bytes.
+        if origins.leaves(&artifact, home) {
+            if artifact
+                .resolve_dest(home, workspace_root)
+                .is_ok_and(|dest| dest.exists())
+            {
+                preserved.push(artifact);
+            }
+            continue;
+        }
         if artifact.is_skill_file()
             && artifact
                 .resolve_dest(home, workspace_root)
@@ -2868,7 +2989,9 @@ pub fn plan_artifacts_for_uninstall(
         // The current source is the bundle every install copies from, never the workspace copy.
         let source =
             crate::setup_fingerprint::artifact_source_digest(&artifact, &sources, home).ok();
-        let managed_hash = managed_hash_for(&identity, &records);
+        // A record in a released origin folder proves nothing (see `ImportOrigins::released`).
+        let managed_hash =
+            managed_hash_for(&identity, &records).filter(|_| !origins.released(&artifact, home));
         let owned = managed_hash.as_deref() == Some(installed.as_str())
             || source.as_deref() == Some(installed.as_str())
             || crate::shipped_digests::is_shipped_version(&artifact, &sources, &installed);
@@ -2921,14 +3044,38 @@ pub fn plan_artifacts_for_uninstall(
         {
             continue;
         }
-        let managed_hash = managed_hash_for(&identity, &records);
-        let (kind, previous_state) = detect_stale_artifact_state(
-            &artifact,
-            workspace_root,
-            &sources,
-            home,
-            managed_hash.as_deref(),
-        );
+        if origins.leaves(&artifact, home) {
+            preserved.push(artifact);
+            continue;
+        }
+        // A record in a released origin folder proves nothing (see `ImportOrigins::released`).
+        let managed_hash =
+            managed_hash_for(&identity, &records).filter(|_| !origins.released(&artifact, home));
+        let (kind, previous_state) = if artifact == ArtifactId::OpenCodePlaywrightMcp {
+            // An uninstall takes entries out but rewrites none, so every mention counts: the file
+            // goes only when the installed configs name it nowhere.
+            match earlier_playwright_config(
+                workspace_root,
+                &sources,
+                home,
+                managed_hash.as_deref(),
+                &[],
+            ) {
+                EarlierPlaywrightConfig::Remove(previous_state) => {
+                    (OperationKind::Remove, previous_state)
+                }
+                EarlierPlaywrightConfig::Left => (OperationKind::Conflict, PreviousState::Conflict),
+                EarlierPlaywrightConfig::Absent => (OperationKind::NoChange, PreviousState::Absent),
+            }
+        } else {
+            detect_stale_artifact_state(
+                &artifact,
+                workspace_root,
+                &sources,
+                home,
+                managed_hash.as_deref(),
+            )
+        };
         match kind {
             OperationKind::Remove => {
                 let surface = artifact.surface();
@@ -3089,6 +3236,134 @@ fn log_skipped_bootstrap(skipped: &[String]) {
     }
 }
 
+/// The folders imports were read from, resolved for one home: a skill file in one is the user's.
+/// The app never writes, adopts or removes it, also where an earlier version recorded it, and also
+/// once the folder is gone (it then gets no copy). See [`SkillSources::import_origins`].
+pub(crate) struct ImportOrigins {
+    /// Each origin folder's comparison key with the name the skill was imported as. A copy is the
+    /// user's original only under that name: an import renamed on the way in (it collided with a
+    /// bundled skill) does not hide another skill that has the folder's name.
+    folders: HashSet<(PathBuf, String)>,
+    /// Older origins of a name the user imported again from another folder: no longer the
+    /// user's by rule, but a record the app wrote there (an earlier version adopted the original)
+    /// proves nothing, so a file there is a conflict unless its bytes are the source's.
+    released: HashSet<(PathBuf, String)>,
+    /// The import record cannot be used, with the bundled skill names: which folders are the
+    /// user's is not known, and every skill but a bundled one may be an import's.
+    unknown: Option<HashSet<String>>,
+}
+
+impl ImportOrigins {
+    pub(crate) fn of<R: SourceRoot + ?Sized>(sources: &R, home: &Path) -> Self {
+        match sources.origins() {
+            Ok(origins) => {
+                let keyed = |released: bool| -> HashSet<(PathBuf, String)> {
+                    origins
+                        .iter()
+                        .filter(|(_, _, is_released)| *is_released == released)
+                        .filter_map(|(shown, name, _)| {
+                            origin_folder_key(&expand_shown(shown, home))
+                                .map(|key| (key, name.clone()))
+                        })
+                        .collect()
+                };
+                Self {
+                    folders: keyed(false),
+                    released: keyed(true),
+                    unknown: None,
+                }
+            }
+            Err(_) => Self {
+                folders: HashSet::new(),
+                released: HashSet::new(),
+                unknown: Some(
+                    sources
+                        .catalog()
+                        .map(|skills| {
+                            skills
+                                .iter()
+                                .filter(|skill| skill.pack.is_none())
+                                .map(|skill| skill.skill.name.clone())
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                ),
+            },
+        }
+    }
+
+    /// Whether `folder`, a skill's own folder named after the skill, is one an import of that
+    /// name was read from.
+    pub(crate) fn covers_folder(&self, folder: &Path) -> bool {
+        let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        origin_folder_key(folder).is_some_and(|key| self.folders.contains(&(key, name.to_string())))
+    }
+
+    /// Whether `artifact` is a skill file in an origin folder the user released by importing its
+    /// name again from elsewhere: a record of it proves nothing.
+    pub(crate) fn released(&self, artifact: &ArtifactId, home: &Path) -> bool {
+        let Some(file) = artifact.as_skill_file() else {
+            return false;
+        };
+        let Ok(root) = file.root.path(home) else {
+            return false;
+        };
+        let folder = root.join(file.skill.as_str());
+        origin_folder_key(&folder).is_some_and(|key| {
+            self.released
+                .contains(&(key, file.skill.as_str().to_string()))
+        })
+    }
+
+    /// Whether `artifact` is a skill file in a folder an import was read from.
+    pub(crate) fn covers(&self, artifact: &ArtifactId, home: &Path) -> bool {
+        let Some(file) = artifact.as_skill_file() else {
+            return false;
+        };
+        let Ok(root) = file.root.path(home) else {
+            return false;
+        };
+        self.covers_folder(&root.join(file.skill.as_str()))
+    }
+
+    /// Whether a removal must leave `artifact`: it is in an origin folder, or the import record
+    /// cannot be used and it is a skill file the bundle does not ship (it may be an import's).
+    pub(crate) fn leaves(&self, artifact: &ArtifactId, home: &Path) -> bool {
+        self.covers(artifact, home)
+            || self.unknown.as_ref().is_some_and(|bundled| {
+                artifact
+                    .as_skill_file()
+                    .is_some_and(|file| !bundled.contains(file.skill.as_str()))
+            })
+    }
+}
+
+/// A path the import record shows (`~/...` or absolute), for `home`.
+fn expand_shown(shown: &str, home: &Path) -> PathBuf {
+    match shown
+        .strip_prefix("~/")
+        .or_else(|| shown.strip_prefix("~\\"))
+    {
+        Some(rest) => home.join(rest),
+        None if shown == "~" => home.to_path_buf(),
+        None => PathBuf::from(shown),
+    }
+}
+
+/// How two folders are compared: the parent resolved where it exists (a home behind a link,
+/// `/var` and `/private/var`), then the platform's comparison. The folder itself may be gone.
+fn origin_folder_key(folder: &Path) -> Option<PathBuf> {
+    let name = folder.file_name()?;
+    let parent = folder.parent()?;
+    let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+    Some(crate::platform_paths::path_comparison_key(
+        &parent.join(name),
+        crate::platform_paths::Platform::current(),
+    ))
+}
+
 /// Plans `surfaces`. The skills surface is planned for the roots the enabled harnesses read
 /// ([`SkillScope::current`]); it fails when the settings cannot be read, so no removal is ever
 /// planned from a guess.
@@ -3168,21 +3443,29 @@ pub fn plan_artifacts_for_surfaces_with(
 
     let artifacts = expand_surfaces_to_artifacts_with(surfaces, workspace_root, scope, sources)?;
     let kept = crate::kept_files::KeptFiles::load(workspace_root);
+    let origins = ImportOrigins::of(sources, home);
     let mut planned = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut users_skills = HashSet::new();
     for artifact in artifacts {
         seen.insert(crate::managed_state::artifact_identity(&artifact));
+        // The folder an import was read from is the user's: no operation at all, so nothing is
+        // written there and nothing adopted.
+        if origins.covers(&artifact, home) {
+            continue;
+        }
         let surface = artifact.surface();
         let identity = crate::managed_state::artifact_identity(&artifact);
         // After the removal of the app's values, the next write of an OpenCode file is planned as
         // for a file without a record: the user may have changed anything meanwhile.
-        let managed_hash = managed_hash_for_artifact(&artifact, &identity, &records).filter(|_| {
-            !(is_opencode_file(&artifact)
-                && records
-                    .iter()
-                    .any(|record| record.identity == identity && record.after_removal))
-        });
+        let managed_hash = managed_hash_for_artifact(&artifact, &identity, &records)
+            .filter(|_| !origins.released(&artifact, home))
+            .filter(|_| {
+                !(is_opencode_file(&artifact)
+                    && records
+                        .iter()
+                        .any(|record| record.identity == identity && record.after_removal))
+            });
         let rules = plan_rules_artifact(
             &artifact,
             workspace_root,
@@ -3299,6 +3582,11 @@ pub fn plan_artifacts_for_surfaces_with(
         if settings.is_none() && matches!(kind, OperationKind::Create | OperationKind::Update) {
             settings = mcp_write_leaves(&artifact, workspace_root, home);
         }
+        // A write of `opencode.json` says which stale models it takes out or puts back, for the
+        // fingerprint, the record and the undo.
+        if settings.is_none() && kind == OperationKind::Update {
+            settings = opencode_write_leaves(&artifact, workspace_root, home, sources);
+        }
         let rollback_action = rollback_action_for(kind, previous_state);
         planned.push(PlannedArtifact {
             artifact,
@@ -3348,6 +3636,10 @@ pub fn plan_artifacts_for_surfaces_with(
         if artifact.is_skill_file() && scope.is_empty() {
             continue;
         }
+        // A copy in the folder an import was read from is the user's original.
+        if origins.leaves(&artifact, home) {
+            continue;
+        }
         let identity = crate::managed_state::artifact_identity(&artifact);
         if seen.contains(&identity)
             || artifact
@@ -3367,14 +3659,32 @@ pub fn plan_artifacts_for_surfaces_with(
             continue;
         }
         seen.insert(identity.clone());
-        let managed_hash = managed_hash_for(&identity, &records);
-        let (kind, previous_state) = detect_stale_artifact_state(
-            &artifact,
-            workspace_root,
-            sources,
-            home,
-            managed_hash.as_deref(),
-        );
+        // A record in a released origin folder proves nothing (see `ImportOrigins::released`).
+        let managed_hash =
+            managed_hash_for(&identity, &records).filter(|_| !origins.released(&artifact, home));
+        let (kind, previous_state) = if artifact == ArtifactId::OpenCodePlaywrightMcp {
+            match earlier_playwright_config(
+                workspace_root,
+                sources,
+                home,
+                managed_hash.as_deref(),
+                &playwright_entries_rewritten(&planned),
+            ) {
+                EarlierPlaywrightConfig::Remove(previous_state) => {
+                    (OperationKind::Remove, previous_state)
+                }
+                // Left without a word: it is the user's, or goes once nothing names it.
+                EarlierPlaywrightConfig::Left | EarlierPlaywrightConfig::Absent => continue,
+            }
+        } else {
+            detect_stale_artifact_state(
+                &artifact,
+                workspace_root,
+                sources,
+                home,
+                managed_hash.as_deref(),
+            )
+        };
         if matches!(kind, OperationKind::NoChange | OperationKind::Unavailable) {
             continue;
         }
@@ -3842,7 +4152,7 @@ pub(crate) fn harness_name(harness: crate::agent_targets::HarnessId) -> &'static
         HarnessId::Claude => "Claude",
         HarnessId::Codex => "Codex",
         HarnessId::OpenCode => "OpenCode",
-        HarnessId::Cursor => "Cursor",
+        HarnessId::Cursor => "Grok Build desktop",
         HarnessId::Copilot
         | HarnessId::Pi
         | HarnessId::Kilo
@@ -5129,10 +5439,24 @@ fn restore_artifact_from_backup_with_mode(
                                 }
                             }
                         }
-                        let merged = crate::commands::merge_managed_opencode_config(
+                        // An object the undone write created goes again once it is empty; one the
+                        // backup held, also an empty one, is the user's and stays.
+                        let mut merged = crate::commands::merge_managed_opencode_config(
                             &installed_json,
                             &projection,
+                            &crate::commands::opencode_objects_absent_from(&backup_json),
                         );
+                        // The merge never takes a main model out. One the undone write added
+                        // goes again here: the backup has none, and an override sets the key, so
+                        // the digest this undo was checked against covers it: the file holds the
+                        // model the write left.
+                        if let Some(object) = merged.as_object_mut() {
+                            for key in ["model", "small_model"] {
+                                if backup_json.get(key).is_none() && expected.get(key).is_some() {
+                                    object.shift_remove(key);
+                                }
+                            }
+                        }
                         crate::safe_filesystem::write_regular_file_atomic(
                             &dest,
                             crate::commands::serialize_opencode_preserving_models(

@@ -238,8 +238,55 @@ fn is_private_group(user: &[u8], group: &[u8], members: &[Vec<u8>]) -> bool {
     group == user && members.iter().all(|member| member.as_slice() == user)
 }
 
-/// The user's primary group when it is the user's private group ([`is_private_group`]), as on
-/// Linux distributions that give every user one; its members can then only be the user. `None`
+/// Whether no account but the user named `user` has the group as its primary group.
+/// `primary_of` lists the accounts that have it as their primary group.
+#[cfg(unix)]
+fn is_sole_primary_group(user: &[u8], primary_of: &[Vec<u8>]) -> bool {
+    primary_of.iter().all(|name| name.as_slice() == user)
+}
+
+/// The most accounts read by [`primary_group_accounts`]; past it, the list counts as unread.
+#[cfg(unix)]
+const MAX_ACCOUNTS: usize = 100_000;
+
+/// The names of the accounts whose primary group is `gid`, from the account database
+/// (`getpwent`); `None` when it lists no account at all or more than [`MAX_ACCOUNTS`]. `getpwent`
+/// walks one process-wide cursor, so the walk holds a lock.
+#[cfg(unix)]
+fn primary_group_accounts(gid: u32) -> Option<Vec<Vec<u8>>> {
+    use std::ffi::CStr;
+    static ACCOUNT_WALK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _walk = ACCOUNT_WALK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut names = Vec::new();
+    let mut complete = false;
+    // SAFETY: setpwent, getpwent and endpwent take no arguments; the lock above keeps any other
+    // walk of this process from moving the cursor meanwhile.
+    unsafe { libc::setpwent() };
+    for accounts in 0..=MAX_ACCOUNTS {
+        // SAFETY: see above; the entry stays valid until the next getpwent or endpwent call.
+        let entry = unsafe { libc::getpwent() };
+        if entry.is_null() {
+            complete = accounts > 0;
+            break;
+        }
+        // SAFETY: a non-null entry points at a valid `passwd`, and its non-null `pw_name` at a
+        // NUL-terminated string; both are copied out before the next call.
+        unsafe {
+            if (*entry).pw_gid == gid && !(*entry).pw_name.is_null() {
+                names.push(CStr::from_ptr((*entry).pw_name).to_bytes().to_vec());
+            }
+        }
+    }
+    // SAFETY: see above.
+    unsafe { libc::endpwent() };
+    complete.then_some(names)
+}
+
+/// The user's primary group when it is the user's private group ([`is_private_group`]) and no
+/// other account has it as its primary group ([`is_sole_primary_group`]), as on Linux
+/// distributions that give every user one; its members can then only be the user. `None`
 /// otherwise, for example for macOS's `staff`, which every user shares. Looked up once.
 #[cfg(unix)]
 pub(crate) fn user_private_gid() -> Option<u32> {
@@ -288,7 +335,11 @@ fn private_gid_of(uid: u32) -> Option<u32> {
         };
         Ok((name, members))
     })?;
-    is_private_group(&user, &group, &members).then_some(gid)
+    if !is_private_group(&user, &group, &members) {
+        return None;
+    }
+    let primary_of = primary_group_accounts(gid)?;
+    is_sole_primary_group(&user, &primary_of).then_some(gid)
 }
 
 /// Runs a reentrant user or group lookup with a buffer of the size `sysconf(size_key)` suggests,
@@ -504,6 +555,29 @@ mod tests {
         assert!(!is_private_group(&user, b"alex", &[b"sam".to_vec()]));
         assert!(!is_private_group(&user, b"staff", &[]));
         assert!(!is_private_group(&user, b"users", &[b"alex".to_vec()]));
+    }
+
+    /// A group named like the user is still shared when another account has it as its primary
+    /// group: that account's files and folders carry it without being listed as a member.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_group_is_the_primary_group_of_no_other_account() {
+        let user = b"alex".to_vec();
+        assert!(is_sole_primary_group(&user, &[b"alex".to_vec()]));
+        assert!(!is_sole_primary_group(
+            &user,
+            &[b"alex".to_vec(), b"sam".to_vec()]
+        ));
+        assert!(!is_sole_primary_group(&user, &[b"sam".to_vec()]));
+        assert!(is_sole_primary_group(&user, &[]));
+    }
+
+    /// The account walk runs and sees root, whose primary group is gid 0 on Linux and macOS.
+    #[cfg(unix)]
+    #[test]
+    fn the_account_walk_lists_root_in_group_zero() {
+        let accounts = primary_group_accounts(0).expect("accounts listed");
+        assert!(accounts.iter().any(|name| name == b"root"), "{accounts:?}");
     }
 
     /// Runs anywhere: a folder writable by its group passes only when that group is the user's

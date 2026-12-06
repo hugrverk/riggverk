@@ -19,13 +19,13 @@ It does not:
 
 - Write anything on launch or without a confirmation.
 - Install what you edit in the data folder. Harnesses always receive the bundled version.
-- Manage Git, GitHub auth, or Claude, Codex, or Cursor settings, logins, and trust.
+- Manage Git, GitHub auth, or Claude, Codex, or Grok Build settings, logins, and trust.
 - Encrypt workspace contents or run agents.
 
 ## First install
 
-1. Start the app. The Overview says `Nothing is set up yet.` on a fresh profile: there is no copy of the bundle to install. The agents are what you install.
-2. Open an agent from the sidebar (`2`, `3`, `4` or `5` for Codex, OpenCode, Cursor or Claude). Each part has a switch, "Let Riggverk manage this", that decides whether it may be written.
+1. Start the app. The Overview says `Nothing is set up yet.` on a fresh profile: there is no copy of the bundle to install. The agents are what you install. Beside **Install everything** it asks which bundled skills you want: **All** (the default), **None**, or **Choose…** to pick them in Library → Skills. The rules, the agents and the skills of your own packs install either way.
+2. Open an agent from the sidebar (`2`, `3`, `4` or `5` for Codex, OpenCode, Antigravity or Claude; `4` does nothing while Antigravity is off, as it is at first, and Cursor opens from the sidebar). Each part has a switch, "Let Riggverk manage this", that decides whether it may be written.
 3. Click **Install** (or press `u`). A plan table lists every file to create. Nothing is written yet.
 4. Press `d` to expand a row. `n`, Escape or **Cancel** cancels.
 5. Click **Apply** (or press `y`). A backup and a transaction are recorded first; a line under the page shows the result, and History keeps it.
@@ -34,13 +34,13 @@ It does not:
 
 If the Workspace folder cell on the Overview says `N old copies to remove`, an earlier release copied the bundle into your data folder. **Update all** (or `:update workspace`) reviews their removal: only copies the app can prove are its own, backed up, and `z` restores them. Edited files stay and are listed.
 
-Fresh settings enable every target except `codex_config`, which rewrites your Codex approval and sandbox settings, and `claude_config`, which sets `attribution.commit` and `attribution.pr` to `""` in `~/.claude/settings.json` to hide Claude Code's `Co-Authored-By` commit line and "Generated with Claude Code" PR line. Turn them on with their switches on the Codex and Claude pages when you want them.
+Fresh settings enable every target of the agents that are on except three: `claude_skill_overrides`, which lists the on-request skills by name only in `~/.claude/settings.json`; `codex_config`, which rewrites your Codex approval and sandbox settings; and `claude_config`, which sets `attribution.commit` and `attribution.pr` to `""` in `~/.claude/settings.json` to hide Claude Code's `Co-Authored-By` commit line and "Generated with Claude Code" PR line. Turn them on with their switches on the Codex and Claude pages when you want them.
 
 ## Essential keys
 
 | Key | Action |
 | --- | --- |
-| `1`-`8` | Go to a page: Overview, Codex, OpenCode, Antigravity, Claude, History, Library, Settings (the digits are fixed; the best-effort agents Cursor, Copilot, Pi, Kilo and Grok have none) |
+| `1`-`8` | Go to a page: Overview, Codex, OpenCode, Antigravity, Claude, History, Library, Settings (the digits are fixed; the best-effort agents Grok Build desktop (formerly Cursor), Copilot, Pi, Kilo and Grok Build CLI have none) |
 | `j` `k` | Move in a list (Library) |
 | `u` | Review and apply an install or update (on the Overview: Update all) |
 | `p` | Preview only |

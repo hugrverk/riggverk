@@ -13,20 +13,24 @@ export function canImport(candidate: ImportCandidate): boolean {
   return candidate.problems.length === 0 && (candidate.status === "new" || candidate.status === "update");
 }
 
-/** The name a bundled-name collision is offered instead. */
-export function suggestedImportName(name: string): string {
-  return `${name}-imported`.slice(0, 64).replace(/-+$/, "");
+/** Whether a bundled skill is named `name`: an import under it stays behind the bundled skill until "Use mine…". */
+export function isBundledName(name: string, skills: readonly SkillSummary[]): boolean {
+  return skills.some(skill => skill.packState === undefined && skill.name === name);
+}
+
+/** Whether the import named `name` is in use in place of the bundled skill of that name ("Use mine…"). */
+export function importInUse(name: string, skills: readonly SkillSummary[]): boolean {
+  return skills.some(skill => skill.group === `pack:${IMPORTED_PACK}` && skill.name === name && skill.packState === "active");
 }
 
 /**
  * Why `name` cannot be the name `candidate` is imported under, or "". The backend's checks, so a refusal shows before
- * Import: the spec's name rule, no bundled skill's name, no other pack's, and no other import's (the candidate's own
- * name is the import it updates). The backend still decides.
+ * Import: the spec's name rule, no other pack's name, and no other import's (the candidate's own name is the import it
+ * updates). A bundled skill's name is allowed. The backend still decides.
  */
 export function importNameProblem(name: string, candidate: ImportCandidate, skills: readonly SkillSummary[]): string {
   if (name === "") return "Give the skill a name.";
   if (name.length > 64 || !SPEC_NAME.test(name)) return "Use 1–64 lowercase letters, digits and single dashes, no dash first or last.";
-  if (skills.some(skill => skill.packState === undefined && skill.name === name)) return `A bundled skill is named ${name}. Choose another name.`;
   const taken = skills.find(skill => skill.packState !== undefined && skill.name === name);
   if (!taken) return "";
   if (taken.group !== `pack:${IMPORTED_PACK}`) return `${taken.group} already has a skill named ${name}.`;

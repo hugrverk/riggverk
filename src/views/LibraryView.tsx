@@ -13,6 +13,8 @@ import type {
   ConfigEditorSourceMeta,
   DecisionStyleChoice,
   DecisionStyleLevel,
+  OwnRulesChoice,
+  OwnRulesSource,
   DocSummary,
   DocumentContent,
   ImportRouting,
@@ -126,6 +128,11 @@ export interface LibraryViewProps {
   packError?: string | null;
   /** Resolves true once the pack is forgotten; its row is then gone and focus moves to the next one. */
   onForgetPack?: (name: string) => void | boolean | Promise<boolean | void>;
+  /**
+   * Uses a pack's skill in place of the bundled skill of its name (`pack` set; asks first), or the bundled one again
+   * (`pack` null). Without it no pack row offers "Use mine…" or "Use bundled".
+   */
+  onPreferPackSkill?: (name: string, pack: string | null) => void | boolean | Promise<boolean | void>;
   /** The disabled skills and which skills name which. */
   skillChoices?: SkillChoices | null;
   /**
@@ -133,6 +140,8 @@ export interface LibraryViewProps {
    * Disable or Enable and there is no `:disable` or `:enable`.
    */
   onSetSkillsEnabled?: (names: string[], enabled: boolean) => Promise<boolean>;
+  /** Turns every bundled skill off or on (`Disable all`, `Enable all`, `:disable --bundled`). */
+  onSetBundledEnabled?: (enabled: boolean) => Promise<boolean>;
   /** How much agents comment code; null while it could not be read (Rules then shows no "Code comments"). */
   commentPolicy?: CommentPolicyChoice | null;
   /** Chooses the comment policy for every harness; resolves true once saved. Without it no level offers Use. */
@@ -145,6 +154,8 @@ export interface LibraryViewProps {
   decisionStyle?: DecisionStyleChoice | null;
   /** Chooses the decision style for every harness; resolves true once saved. Without it no level offers Use. */
   onSetDecisionStyle?: (level: DecisionStyleLevel) => Promise<boolean>;
+  ownRules?: OwnRulesChoice | null;
+  onSetOwnRules?: (source: OwnRulesSource | null) => Promise<boolean>;
   /**
    * Skill import: preview copies the dropped or given paths into private staging; commit publishes the previewed
    * copy into pack:imported and lists the packs again. Without them there is no "Import skill…".
@@ -243,6 +254,7 @@ export function LibraryView(props: LibraryViewProps) {
     canToggleSkills: props.onSetSkillsEnabled !== undefined,
     canCopySkill: props.onCopySkill !== undefined,
     canForgetPack: props.onForgetPack !== undefined,
+    canPreferPackSkill: props.onPreferPackSkill !== undefined,
     canOpenHarness: props.onOpenHarnessView !== undefined,
     canImportSkill: props.onPreviewImport !== undefined && props.onCommitImport !== undefined,
     commentPolicy: props.commentPolicy ?? null,
@@ -251,6 +263,8 @@ export function LibraryView(props: LibraryViewProps) {
     canSetAnswerStyle: props.onSetAnswerStyle !== undefined,
     decisionStyle: props.decisionStyle ?? null,
     canSetDecisionStyle: props.onSetDecisionStyle !== undefined,
+    ownRules: props.ownRules ?? null,
+    canSetOwnRules: props.onSetOwnRules !== undefined,
   };
 
   const topics = LIBRARY_TOPICS.filter(topic => topic.id !== "configs" || showConfigs);
@@ -491,7 +505,12 @@ export function LibraryView(props: LibraryViewProps) {
       .filter(skill => skill.packState === undefined || skill.packState === "active")
       .map(skill => skill.name)
       .filter(name => !disabled.has(name));
-    return { disableable: [...new Set(disableable)].sort(), enableable: [...disabled].sort(), set: onSet };
+    return {
+      disableable: [...new Set(disableable)].sort(),
+      enableable: [...disabled].sort(),
+      set: onSet,
+      setBundled: props.onSetBundledEnabled,
+    };
   }
 
   const { onRootKeyDown } = useLibraryKeys({
@@ -525,6 +544,11 @@ export function LibraryView(props: LibraryViewProps) {
           if (saved) notify(`Answer style: ${row.name} · the next Update changes your rules`, { tone: "ok" });
         });
         break;
+      case "own-rules":
+        void props.onSetOwnRules?.(action.source).then(saved => {
+          if (saved) notify(`Your own rules: ${row.name} · the next Update changes your rules`, { tone: "ok" });
+        });
+        break;
       case "decision-style":
         void props.onSetDecisionStyle?.(action.level).then(saved => {
           if (saved) notify(`Decisions: ${row.name} · the next Update changes your rules`, { tone: "ok" });
@@ -542,6 +566,9 @@ export function LibraryView(props: LibraryViewProps) {
       case "routing":
         openRouting(action.name);
         break;
+      case "reimport":
+        openImport({ paths: [action.source], seq: ++dropSeq.current });
+        break;
       case "remove-import": {
         const name = action.name;
         runImportVerb(props.onRemoveImport && (() => props.onRemoveImport!(name)));
@@ -549,6 +576,12 @@ export function LibraryView(props: LibraryViewProps) {
       }
       case "undo-import":
         runImportVerb(props.onUndoImport);
+        break;
+      case "prefer":
+        void props.onPreferPackSkill?.(action.name, action.pack);
+        break;
+      case "unprefer":
+        void props.onPreferPackSkill?.(action.name, null);
         break;
       case "forget": {
         const rows = Array.from(rootRef.current?.querySelectorAll<HTMLElement>("[data-row-key]") ?? []);
@@ -677,7 +710,11 @@ export function LibraryView(props: LibraryViewProps) {
                 group={group}
                 scope={topicId}
                 onVerb={runVerb(topicId)}
-                onGroupAction={id => (id === "import-skill" ? openImport() : void openNewDoc())}
+                onGroupAction={id => {
+                  if (id === "import-skill") openImport();
+                  else if (id === "disable-bundled" || id === "enable-bundled") void props.onSetBundledEnabled?.(id === "enable-bundled");
+                  else void openNewDoc();
+                }}
               />
             ))
           )}

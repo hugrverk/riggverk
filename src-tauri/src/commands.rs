@@ -22,12 +22,17 @@ pub(crate) use codex_runtime::{
     LEGACY_TOP_LEVEL_PROFILE_VALUES,
 };
 pub(crate) use content::personal_doc_count;
+#[cfg(test)]
 pub(crate) use opencode_runtime::{
-    differing_managed_opencode_keys, extract_managed_opencode_config,
-    managed_opencode_install_projection, managed_opencode_keys_match, managed_opencode_paths,
-    merge_managed_opencode_config, pinned_role_models, render_expected_opencode_config,
-    serialize_opencode_preserving_models, with_recorded_role_models, without_user_role_models,
-    AppRoleModels,
+    compute_health as compute_opencode_health, every_opencode_object,
+    managed_opencode_install_projection, managed_opencode_keys_match,
+};
+pub(crate) use opencode_runtime::{
+    extract_managed_opencode_config, is_main_model, managed_opencode_paths,
+    merge_managed_opencode_config, model_paths_not_set, opencode_install_changed_keys,
+    opencode_install_merge, opencode_objects_absent_from, pinned_role_models,
+    render_expected_opencode_config, serialize_opencode_preserving_models,
+    with_recorded_role_models, without_user_role_models, AppRoleModels,
 };
 pub(crate) use status::file_eq;
 pub(crate) use workspace::configured_workspace_path;
@@ -65,11 +70,13 @@ pub use opencode_runtime::{
     get_opencode_runtime_health, list_available_opencode_models, read_opencode_model_selection,
     reset_opencode_model_selection, update_opencode_model_selection,
 };
-pub use packs::{copy_skill_to_pack, forget_pack, list_pack_skills, save_pack_skill};
+pub use packs::{
+    copy_skill_to_pack, forget_pack, list_pack_skills, prefer_pack_skill, save_pack_skill,
+};
 pub use rules::{
     apply_rules_conversion, get_answer_style, get_comment_policy, get_decision_style,
-    preview_rules_conversion, preview_rules_diff, set_answer_style, set_comment_policy,
-    set_decision_style, set_rules_user_managed,
+    get_own_rules, preview_rules_conversion, preview_rules_diff, set_answer_style,
+    set_comment_policy, set_decision_style, set_own_rules, set_rules_user_managed,
 };
 pub use rules_refinements::{
     list_rules_files, open_rules_file, read_rules_file, save_rules_refinements,
@@ -80,6 +87,7 @@ pub use setup::{
     apply_setup, apply_uninstall, get_installation_status, preview_setup, preview_uninstall,
     rollback_setup_transaction,
 };
+pub(crate) use skill_import::import_origins;
 #[cfg(test)]
 pub(crate) use skill_import::renamed_skill_md;
 pub use skill_import::{

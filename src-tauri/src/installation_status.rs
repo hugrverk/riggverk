@@ -60,6 +60,10 @@ pub struct SurfaceInstallationStatus {
     /// The data folder, for the workspace surface only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_folder: Option<DataFolderStatus>,
+    /// The surface wants no file and the app has none there (every skill off and no pack skill):
+    /// current, and no sign that anything was ever installed. Absent (false) otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub empty: bool,
 }
 
 /// What the workspace row tells about the data folder. Counts and a flag, never file contents.
@@ -244,7 +248,9 @@ fn surface_status(
         .iter()
         .filter(|p| p.kind == OperationKind::NoChange)
         .count();
+    let empty = state == InstallationState::Current && own.is_empty();
     let detail = match state {
+        InstallationState::Current if empty => "nothing to install".to_string(),
         InstallationState::Current => {
             if current_count == 1 {
                 "installed and current".to_string()
@@ -346,6 +352,7 @@ fn surface_status(
         files,
         codex_config,
         data_folder,
+        empty,
     }
 }
 
@@ -691,9 +698,9 @@ pub(crate) fn artifact_label(artifact: &crate::artifact_registry::ArtifactId) ->
         ArtifactId::ClaudeSettings => "Claude settings".into(),
         ArtifactId::ClaudeAgent(name) => format!("Claude agent {}", name.as_str()),
         ArtifactId::ClaudeSkill(name) => format!("Claude skill {}", name.as_str()),
-        ArtifactId::CursorAgent(name) => format!("Cursor agent {}", name.as_str()),
-        ArtifactId::CursorSkill(name) => format!("Cursor skill {}", name.as_str()),
-        ArtifactId::CursorMcp => "Cursor Playwright configuration".into(),
+        ArtifactId::CursorAgent(name) => format!("Grok Build desktop agent {}", name.as_str()),
+        ArtifactId::CursorSkill(name) => format!("Grok Build desktop skill {}", name.as_str()),
+        ArtifactId::CursorMcp => "Grok Build desktop Playwright configuration".into(),
         ArtifactId::CodexLegacySkill(name) => format!("Legacy Codex skill {}", name.as_str()),
         ArtifactId::SkillFile(file) => format!(
             "Skill {}/{} in {}",

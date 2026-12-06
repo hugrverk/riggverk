@@ -13,6 +13,8 @@ export interface SkillSummary {
   category: string; risk: string; targets: string[]; related: string[];
   /** Set on a skill from a pack: its state and why it is not active. */
   packState?: PackSkillState; packReason?: string;
+  /** Set on a skill from a pack: the pack, and whether the bundle ships a skill of the same name. */
+  packName?: string; bundledName?: boolean;
   /** Set on a skill from a pack: the frontmatter keys the harness acts on by itself. */
   privileged?: PrivilegedSkillKey[];
   /** Set on a skill of the imported pack: where it was imported from. */
@@ -101,6 +103,8 @@ export interface SurfaceInstallationStatus {
   files?: FilesStatus;
   /** The enforced config keys the user keeps or could keep; present for the Codex config surface while there are some. */
   codex_config?: CodexConfigStatus;
+  /** The surface wants no file and the app has none there (every skill off, no pack skill). */
+  empty?: boolean;
   /** The data folder; present for the workspace surface only. */
   data_folder?: DataFolderStatus;
 }
@@ -1055,6 +1059,8 @@ export interface PackSkillEntry {
   privileged?: PrivilegedSkillKey[];
   /** For a skill of the imported pack: where it was imported from. */
   provenance?: ImportProvenance;
+  /** The bundle ships a skill of this name: a shadowed one can be used in its place, an active one is. */
+  bundled_name?: boolean;
 }
 
 export interface PackEntry {
@@ -1068,7 +1074,7 @@ export interface PackEntry {
   routing?: string[];
   /** Why its `routing.md` is not used, as a whole (a fixed phrase); null when it is used or there is none. */
   routing_problem?: string | null;
-  /** Valid lines of its `routing.md` left out of the rules block because they name a disabled skill. */
+  /** Valid lines of its `routing.md` left out of the rules block because they name a disabled skill or one a bundled skill shadows. */
   routing_left_out?: number;
 }
 
@@ -1094,6 +1100,23 @@ export interface SkillChoices {
 export type CommentPolicyLevel = "harness_default" | "minimal" | "off";
 
 /** The comment policy (`get_comment_policy`). */
+/** The agents whose rules file can be the source of the user's own rules. */
+export type OwnRulesSource = "claude" | "codex" | "opencode" | "copilot" | "pi" | "kilo" | "antigravity";
+
+/** `get_own_rules`: the user's own rules from one agent's rules file in every other one. */
+export interface OwnRulesChoice {
+  /** The source agent; null while off or while `own-rules.json` cannot be used. */
+  source: OwnRulesSource | null;
+  /** The source rules file, as `~/...`. */
+  from: string | null;
+  /** Non-blank lines of the user's own text there. */
+  lines: number;
+  /** Why `own-rules.json` or the source file cannot be used; set, the rules files are unavailable. */
+  problem: string | null;
+  /** The agents whose rules file can be the source. */
+  sources: OwnRulesSource[];
+}
+
 export interface CommentPolicyChoice {
   /** Null while `comment-policy.json` cannot be used. */
   level: CommentPolicyLevel | null;
@@ -1130,6 +1153,11 @@ export interface PackLibrary {
   packs: PackEntry[];
   skills: PackSkillEntry[];
   ignored: { name: string; reason: string }[];
+  /**
+   * Every stored choice of a pack skill over the bundled skill of its name. `in_use` is false when the choice changes
+   * nothing now (the pack has no such skill and none of it is installed): it is listed so it can be cleared.
+   */
+  choices?: { name: string; pack: string; in_use: boolean }[];
   /** What "Undo import" would take back; null or absent when there is nothing to undo. */
   undo_import?: UndoImport | null;
 }
@@ -1180,6 +1208,8 @@ export type ImportSourceKind = "folder" | "file" | "collection";
 
 /** Where an imported skill came from (`imported_at` in Unix seconds). */
 export interface ImportProvenance {
+  /** The source is an agent's own skills folder: the original stays there, and only the other folders get a copy. */
+  original_kept?: boolean;
   source: string;
   kind: ImportSourceKind;
   imported_at: number;

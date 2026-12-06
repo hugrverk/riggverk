@@ -757,7 +757,7 @@ fn compute_health(
 
     let next_action = match status.as_str() {
         "synced" => {
-            "Cursor setup is synced. Select Auto Review in Cursor Settings > Agents > Run Mode. Riggverk cannot verify the active run mode."
+            "Grok Build desktop setup is synced. Select Auto Review in Grok Build Settings > Agents > Run Mode. Riggverk cannot verify the active run mode."
                 .into()
         }
         "missing" => {
@@ -767,11 +767,11 @@ fn compute_health(
             )
         }
         "unsafe" => format!(
-            "Fix unsafe Cursor setup surfaces before applying setup to {}.",
+            "Fix unsafe Grok Build desktop setup surfaces before applying setup to {}.",
             profile_root
         ),
         "diverged" => "Review the managed differences, then run Install or Update.".into(),
-        _ => "Review the Cursor setup, then run Install or Update.".into(),
+        _ => "Review the Grok Build desktop setup, then run Install or Update.".into(),
     };
 
     CursorProfileHealth {

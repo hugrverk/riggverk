@@ -100,7 +100,7 @@ function summaryRow(summary: HarnessLoadSummary): KvItem {
     const parts = [
       ...(flagged.length > 0 ? [flaggedSummary(flagged)] : []),
       // What Cursor does with a duplicate is documented nowhere; say so once, not on every row.
-      ...(flagged.some((skill) => skill.flags.includes("possible_duplicate")) ? ["not verified for your Cursor version"] : []),
+      ...(flagged.some((skill) => skill.flags.includes("possible_duplicate")) ? ["not verified for your Grok Build desktop version"] : []),
       ...(foreign.length > 0 ? [`${plural(foreign.length, "name")} of yours with several copies`] : []),
     ];
     return { label, value: parts.join(" · "), tone: "warn", wrap: true };

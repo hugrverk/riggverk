@@ -9,6 +9,7 @@ import type {
   AnswerStyleChoice,
   CommentPolicyChoice,
   DecisionStyleChoice,
+  OwnRulesChoice,
   DocumentContent,
   InstallAgent,
   PackLibrary,
@@ -61,6 +62,7 @@ interface Fixture {
   decisionStyle: DecisionStyleChoice;
   /** When set, set_decision_style refuses with this reason, and the file reads as unusable from then on. */
   refuseDecisionStyle: string | null;
+  ownRules: OwnRulesChoice;
 }
 
 function skill(id: string, description: string, extra: Partial<SkillSummary> = {}): SkillSummary {
@@ -121,7 +123,7 @@ function freshFixture(): Fixture {
       ],
       skills: [
         { id: "pack:mine/my-checklist", name: "my-checklist", description: "A checklist of mine.", pack: "mine", state: "active", reason: "", path: "my-checklist/SKILL.md" },
-        { id: "pack:mine/tdd", name: "tdd", description: "Named like a bundled skill.", pack: "mine", state: "shadowed", reason: "the bundle wins", path: "tdd/SKILL.md" },
+        { id: "pack:mine/tdd", name: "tdd", description: "Named like a bundled skill.", pack: "mine", state: "shadowed", reason: "the bundle wins", path: "tdd/SKILL.md", bundled_name: true },
         { id: "pack:personal/my-notes", name: "my-notes", description: "Notes of my own.", pack: "personal", state: "active", reason: "", path: "skills/my-notes/SKILL.md" },
       ],
       ignored: [],
@@ -139,6 +141,7 @@ function freshFixture(): Fixture {
     refuseAnswerStyle: null,
     decisionStyle: { level: "harness_default", problem: null },
     refuseDecisionStyle: null,
+    ownRules: { source: null, from: null, lines: 0, problem: null, sources: ["claude", "codex", "opencode"] },
   };
 }
 
@@ -249,9 +252,29 @@ function installBackend() {
         }
         fixture.decisionStyle = { level: args!.level as DecisionStyleChoice["level"], problem: null };
         return Promise.resolve(null);
+      case "get_own_rules":
+        return Promise.resolve(fixture.ownRules);
+      case "set_own_rules": {
+        const source = (args!.source ?? null) as OwnRulesChoice["source"];
+        fixture.ownRules = { ...fixture.ownRules, source, from: source === "claude" ? "~/.claude/CLAUDE.md" : null, lines: source === "claude" ? 3 : 0 };
+        return Promise.resolve(null);
+      }
       case "forget_pack":
         fixture.packs = { ...fixture.packs, packs: fixture.packs.packs.filter(pack => pack.name !== args!.name) };
         return Promise.resolve(1);
+      case "prefer_pack_skill":
+        fixture.packs = {
+          ...fixture.packs,
+          skills: fixture.packs.skills.map(skill =>
+            skill.name === args!.name && skill.bundled_name
+              ? { ...skill, state: args!.pack === skill.pack ? ("active" as const) : ("shadowed" as const) }
+              : skill),
+          choices: [
+            ...(fixture.packs.choices ?? []).filter(choice => choice.name !== args!.name),
+            ...(args!.pack ? [{ name: args!.name as string, pack: args!.pack as string, in_use: true }] : []),
+          ],
+        };
+        return Promise.resolve(null);
       case "list_agent_metadata":
         return Promise.resolve({ agents: AGENTS, warnings: [] });
       case "read_agent_source":
@@ -356,14 +379,18 @@ function Harness({ showConfigs = true, onOpenHarnessView, withoutCopy = false, t
       packLibrary={lib.packLibrary}
       packError={lib.packError}
       onForgetPack={lib.forgetPack}
+      onPreferPackSkill={lib.preferPackSkill}
       skillChoices={lib.skillChoices}
       onSetSkillsEnabled={lib.setSkillsEnabled}
+      onSetBundledEnabled={lib.setBundledEnabled}
       commentPolicy={lib.commentPolicy}
       onSetCommentPolicy={lib.setCommentPolicy}
       answerStyle={lib.answerStyle}
       onSetAnswerStyle={lib.setAnswerStyle}
       decisionStyle={lib.decisionStyle}
       onSetDecisionStyle={lib.setDecisionStyle}
+      ownRules={lib.ownRules}
+      onSetOwnRules={lib.setOwnRules}
       agentSources={lib.agentSources}
       activeAgentContent={lib.activeAgentContent}
       onSelectAgent={lib.selectAgent}
@@ -521,7 +548,7 @@ describe("Library topics", () => {
     expect(within(mine).getByText("A checklist of mine.")).toBeTruthy();
     const shadowed = within(screen.getByRole("heading", { name: "Yours" }).closest("section")!).getAllByRole("listitem")[1]!;
     expect(within(shadowed).getByText("shadowed · bundle wins")).toBeTruthy();
-    expect(within(shadowed).getByText(/bundle wins\. Rename it in the pack/)).toBeTruthy();
+    expect(within(shadowed).getByText(/bundle wins\. Use mine installs yours in its place/)).toBeTruthy();
     const bundled = within(screen.getByRole("heading", { name: "Bundled" }).closest("section")!);
     expect(bundled.getAllByRole("button", { name: "Read" })).toHaveLength(BUNDLED_SKILLS.length);
   });
@@ -1083,6 +1110,72 @@ describe("Library packs", () => {
   });
 });
 
+describe("Library pack skill named like a bundled one", () => {
+  const yoursTdd = (): HTMLElement => {
+    const section = within(screen.getByRole("heading", { name: "Yours" }).closest("section")!);
+    const row = section.getAllByRole("listitem").find(item => item.querySelector("b")?.textContent === "tdd");
+    if (!row) throw new Error("no pack row named tdd");
+    return row;
+  };
+
+  it("asks before it uses the pack's skill in place of the bundled one, and goes back without asking", async () => {
+    await renderLibrary({ topic: "skills" });
+    fireEvent.click(within(yoursTdd()).getByRole("button", { name: "Use mine…" }));
+    let dialog = await screen.findByRole("dialog", { name: "Use your tdd from mine?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(callsTo("prefer_pack_skill")).toEqual([]);
+
+    fireEvent.click(within(yoursTdd()).getByRole("button", { name: "Use mine…" }));
+    dialog = await screen.findByRole("dialog", { name: "Use your tdd from mine?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use mine" }));
+    await waitFor(() => expect(callsTo("prefer_pack_skill")).toEqual([{ name: "tdd", pack: "mine" }]));
+    await waitFor(() => expect(within(yoursTdd()).getByText("used in place of the bundled skill")).toBeTruthy());
+    expect(within(yoursTdd()).queryByRole("button", { name: "Use mine…" })).toBeNull();
+    // The bundled row says what stands in for it and offers the way back too.
+    const bundledTdd = screen.getAllByRole("listitem").find(item => item.querySelector("b")?.textContent === "tdd" && item !== yoursTdd())!;
+    expect(within(bundledTdd).getByText("replaced by your tdd from mine")).toBeTruthy();
+    expect(within(bundledTdd).getByText("Replaced")).toBeTruthy();
+    expect(within(bundledTdd).getByRole("button", { name: "Use bundled" })).toBeTruthy();
+
+    fireEvent.click(within(yoursTdd()).getByRole("button", { name: "Use bundled" }));
+    await waitFor(() => expect(callsTo("prefer_pack_skill")).toEqual([{ name: "tdd", pack: "mine" }, { name: "tdd", pack: null }]));
+    await waitFor(() => expect(within(yoursTdd()).getByRole("button", { name: "Use mine…" })).toBeTruthy());
+  });
+
+  it("shows a choice whose pack is gone on the bundled row and clears it there", async () => {
+    fixture.packs = { ...fixture.packs, choices: [{ name: "diagnose", pack: "gone", in_use: false }] };
+    await renderLibrary({ topic: "skills" });
+    const row = rowOf("diagnose");
+    expect(within(row).getByText("chosen from gone, which has no such skill now · the bundled skill is used")).toBeTruthy();
+    expect(within(row).queryByText("Replaced")).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Clear choice" }));
+    await waitFor(() => expect(callsTo("prefer_pack_skill")).toEqual([{ name: "diagnose", pack: null }]));
+    await waitFor(() => expect(within(rowOf("diagnose")).queryByRole("button", { name: "Clear choice" })).toBeNull());
+  });
+
+  it("says on an import from an agent's own folder that the original stays there", async () => {
+    fixture.packs.skills.push({
+      id: "pack:imported/foo",
+      name: "foo",
+      description: "Mine.",
+      pack: "imported",
+      state: "active",
+      reason: "",
+      path: "foo/SKILL.md",
+      provenance: { source: "~/.claude/skills/foo", kind: "folder", imported_at: 1, digest: "sha256:0", original_kept: true },
+    });
+    await renderLibrary({ topic: "skills" });
+    expect(rowOf("foo").textContent).toContain("from ~/.claude/skills/foo (your original stays there as it is)");
+  });
+
+  it("offers neither verb on a pack skill whose name the bundle does not ship", async () => {
+    await renderLibrary({ topic: "skills" });
+    expect(within(rowOf("my-checklist")).queryByRole("button", { name: "Use mine…" })).toBeNull();
+    expect(within(rowOf("my-checklist")).queryByRole("button", { name: "Use bundled" })).toBeNull();
+  });
+});
+
 describe("Library disabled skills", () => {
   const bundledSection = () => within(screen.getByRole("heading", { name: "Bundled" }).closest("section")!);
   const bundledRow = (name: string) =>
@@ -1156,6 +1249,35 @@ describe("Library disabled skills", () => {
     await waitFor(() => expect(within(bundledRow("tdd")).getByRole("button", { name: "Disable" })).toBeTruthy());
   });
 
+  it("Disable all asks once, leaves a name a pack skill stands in for, and Enable all goes back without asking", async () => {
+    fixture.packs = { ...fixture.packs, choices: [{ name: "tdd", pack: "mine", in_use: true }] };
+    await renderLibrary({ topic: "skills" });
+    const all = await waitFor(() => bundledSection().getByRole("button", { name: "Disable all" }));
+    expect(bundledSection().queryByRole("button", { name: "Enable all" })).toBeNull();
+    fireEvent.click(all);
+    const dialog = await screen.findByRole("dialog", { name: "Disable the bundled skill?" });
+    expect(dialog.textContent).toContain("The skills of your packs stay. Enable all brings them back.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disable all" }));
+    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([{ names: ["diagnose"], enabled: false }]));
+    const enable = await waitFor(() => bundledSection().getByRole("button", { name: "Enable all" }));
+    expect(bundledSection().queryByRole("button", { name: "Disable all" })).toBeNull();
+    fireEvent.click(enable);
+    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([
+      { names: ["diagnose"], enabled: false },
+      { names: ["diagnose"], enabled: true },
+    ]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("`:disable --bundled` turns every bundled skill off after one question", async () => {
+    await renderLibrary({ topic: "skills" });
+    await waitFor(() => expect(bundledSection().getByRole("button", { name: "Disable all" })).toBeTruthy());
+    run("disable --bundled");
+    const dialog = await screen.findByRole("dialog", { name: "Disable all 2 bundled skills?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disable all" }));
+    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([{ names: ["diagnose", "tdd"], enabled: false }]));
+  });
+
   it("`:disable a b` disables both", async () => {
     await renderLibrary({ topic: "skills" });
     await waitFor(() => expect(within(bundledRow("tdd")).getByRole("button", { name: "Disable" })).toBeTruthy());
@@ -1204,7 +1326,7 @@ describe("Library disabled skills", () => {
     fixture.packs.packs[0] = { ...fixture.packs.packs[0]!, routing: ["- Checklists: `my-checklist`."], routing_left_out: 1 };
     await renderLibrary();
     await goToTopic("Packs");
-    expect(within(rowOf("routing.md")).getByText("- Checklists: `my-checklist`. · 1 routing line left out: they name a disabled skill")).toBeTruthy();
+    expect(within(rowOf("routing.md")).getByText("- Checklists: `my-checklist`. · 1 routing line left out: they name a disabled skill or one the bundle shadows")).toBeTruthy();
   });
 });
 
@@ -1411,6 +1533,47 @@ describe("Library decisions", () => {
     const results = await screen.findByRole("region", { name: "Search results" });
     expect(within(results).getByText("As questions")).toBeTruthy();
     expect(within(results).queryByText("Plain")).toBeNull();
+  });
+});
+
+describe("Library own rules", () => {
+  function ownGroup() {
+    return within(screen.getByRole("heading", { name: "Your own rules" }).closest("section")!);
+  }
+
+  function ownRow(name: string): HTMLElement {
+    const row = ownGroup().getAllByRole("listitem").find(item => item.querySelector("b")?.textContent === name);
+    if (!row) throw new Error(`no own rules row named ${name}`);
+    return row;
+  }
+
+  it("is off by default, offers each source agent, and Use copies from it until Off", async () => {
+    await renderLibrary();
+    await screen.findByRole("heading", { name: "Your own rules" });
+    const headings = screen.getAllByRole("heading").map(heading => heading.textContent);
+    expect(headings.indexOf("Your own rules")).toBe(headings.indexOf("Decisions") + 1);
+    expect(ownGroup().getByText("in every agent · the next Update changes the rules")).toBeTruthy();
+    expect(within(ownRow("Off")).getByText("In use")).toBeTruthy();
+    for (const name of ["From Claude Code", "From Codex", "From OpenCode"]) {
+      expect(within(ownRow(name)).getByRole("button", { name: "Use" })).toBeTruthy();
+    }
+    fireEvent.click(within(ownRow("From Claude Code")).getByRole("button", { name: "Use" }));
+    await waitFor(() => expect(callsTo("set_own_rules")).toEqual([{ source: "claude" }]));
+    await waitFor(() => expect(within(ownRow("From Claude Code")).getByText("In use")).toBeTruthy());
+    expect(within(ownRow("From Claude Code")).getByText(/^~\/\.claude\/CLAUDE\.md · 3 lines · /)).toBeTruthy();
+    fireEvent.click(within(ownRow("Off")).getByRole("button", { name: "Use" }));
+    await waitFor(() => expect(callsTo("set_own_rules")).toEqual([{ source: "claude" }, { source: null }]));
+    await waitFor(() => expect(within(ownRow("Off")).getByText("In use")).toBeTruthy());
+  });
+
+  it("says why a source cannot be used, and keeps the choice it holds", async () => {
+    fixture.ownRules = { source: "claude", from: "~/.claude/CLAUDE.md", lines: 0, problem: "~/.claude/CLAUDE.md is a link; links are not followed", sources: ["claude", "codex"] };
+    await renderLibrary();
+    await screen.findByRole("heading", { name: "Your own rules" });
+    expect(within(ownRow("From Claude Code")).getByText("Cannot be read")).toBeTruthy();
+    const problem = await screen.findByRole("group", { name: "Own rules problem" });
+    expect(problem.textContent).toContain("unavailable: ~/.claude/CLAUDE.md is a link; links are not followed");
+    expect(within(ownRow("Off")).getByRole("button", { name: "Use" })).toBeTruthy();
   });
 });
 

@@ -36,7 +36,6 @@ REQUIRED_SCRIPTS = (
 REQUIRED_TEMPLATES = (
     "templates/opencode.base.json",
     "templates/opencode.policy.json",
-    "templates/playwright-mcp.config.json",
     "templates/cursor/manifest.json",
     "templates/cursor/global-profile.json",
     "templates/cursor/mcp/playwright.mcp.json",

@@ -163,6 +163,33 @@ fn normalize_identities(mut state: ManagedState) -> ManagedState {
 }
 
 /// Atomic write with backup of the previous state file when present.
+/// Drops the records of skill files in a folder an import was read from (see
+/// [`crate::setup_transaction::ImportOrigins`]): the file there is the user's original, so a record
+/// of it (an earlier version adopted copies equal to the source) grants nothing and would only make
+/// the original read as installed by the app. Released origins keep theirs: a plan ignores those
+/// already. Best effort: a state that cannot be read or written is left as it is.
+pub(crate) fn drop_import_origin_records(
+    workspace_root: &Path,
+    home: &Path,
+    sources: &crate::skill_sources::SkillSources,
+) {
+    let origins = crate::setup_transaction::ImportOrigins::of(sources, home);
+    let Some(mut state) = read_managed_state(workspace_root) else {
+        return;
+    };
+    let before = state.artifacts.len();
+    state.artifacts.retain(|record| {
+        crate::managed_bootstrap::artifact_from_identity(&record.identity)
+            .map(|artifact| !origins.covers(&artifact, home))
+            .unwrap_or(true)
+    });
+    if state.artifacts.len() != before {
+        if let Err(error) = write_managed_state_atomic(workspace_root, &state) {
+            eprintln!("riggverk: kept the records of imported originals: {error}");
+        }
+    }
+}
+
 pub fn write_managed_state_atomic(
     workspace_root: &Path,
     state: &ManagedState,
@@ -940,6 +967,26 @@ pub fn end_opencode_ownership_the_files_lack(
     serde_json::to_vec_pretty(&state).ok()
 }
 
+/// The state `raw` with the `hash` of its record of `opencode.json` set to `hash` and every other
+/// field as it is. `None` when the state cannot be read or has no such record.
+pub fn with_opencode_config_hash(raw: &[u8], hash: &str) -> Option<Vec<u8>> {
+    let mut state: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let entry = state
+        .get_mut("artifacts")?
+        .as_array_mut()?
+        .iter_mut()
+        .find(|entry| {
+            serde_json::from_value::<ManagedArtifactRecord>((*entry).clone()).is_ok_and(|record| {
+                crate::managed_bootstrap::artifact_from_identity(&record.identity)
+                    .is_ok_and(|artifact| artifact == ArtifactId::OpenCodeConfig)
+            })
+        })?;
+    entry
+        .as_object_mut()?
+        .insert("hash".into(), serde_json::Value::String(hash.to_string()));
+    serde_json::to_vec_pretty(&state).ok()
+}
+
 fn is_opencode_file(artifact: &ArtifactId) -> bool {
     matches!(
         artifact,
@@ -988,6 +1035,31 @@ fn kept_by_undo(
 pub(crate) struct Paths {
     values: crate::claude_settings::Owned,
     objects: BTreeSet<String>,
+}
+
+/// The objects of `opencode.json` (`mcp`, `agent`, `agent.<name>`) the record kept in
+/// `workspace_root` says the app created: a write may drop only those once it leaves them empty.
+/// None without a record, and for a record of an older version, which never said who created an
+/// object.
+pub(crate) fn opencode_created_objects(workspace_root: &Path) -> BTreeSet<String> {
+    let identity = artifact_identity(&ArtifactId::OpenCodeConfig);
+    read_managed_state(workspace_root)
+        .and_then(|state| {
+            state
+                .artifacts
+                .into_iter()
+                .find(|record| record.identity == identity)
+        })
+        .and_then(|record| record.owned_values)
+        .map(|owned| {
+            let created = created_object_digest();
+            owned
+                .into_iter()
+                .filter(|(_, digest)| *digest == created)
+                .map(|(path, _)| path)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The paths of `config`, a file of `artifact` (`opencode.json` or `tui.json`).
@@ -1077,12 +1149,27 @@ fn after_write(
     after: &Paths,
     transaction: &str,
 ) -> EarlierValues {
+    after_write_putting_back(previous, before, after, transaction, &[])
+}
+
+/// [`after_write`] for a write that also put the user's earlier value back at the paths in
+/// `restored` (stale models, see [`opencode_removal::stale_models`]): the value there is the
+/// user's, so the write does not make it the app's, and the ownership of the path ends with the
+/// app's value. A listed path the write left as it was stays as the record had it.
+fn after_write_putting_back(
+    previous: Option<EarlierValues>,
+    before: &Paths,
+    after: &Paths,
+    transaction: &str,
+    restored: &[String],
+) -> EarlierValues {
     let mut values = previous.unwrap_or_default();
     end_changed_paths(&mut values, before);
     for (path, digest) in &after.values {
         let owned_before = values.owned.contains_key(path);
         match before.values.get(path) {
             None => {}
+            Some(_) if owned_before && restored.contains(path) => continue,
             Some(_) if owned_before => {}
             Some(earlier) if earlier == digest || after.objects.contains(path) => continue,
             Some(earlier) => {
@@ -1253,9 +1340,18 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
         // by the file as the removal left it. A record without per-path fields keeps none. The
         // role models stay the record's proof of what the app wrote: a role model the removal left
         // (of unknown origin, or not provable) is still the app's. Only that removal gives these
-        // files leaves (`setup_transaction::opencode_plan_when_off`, and the same removal on
-        // uninstall); a write that ever carries leaves of its own needs another mark here.
-        if operation.settings_leaves.is_some() {
+        // files leaves of its own (`setup_transaction::opencode_plan_when_off`, and the same
+        // removal on uninstall); the leaves of a regular write, the stale models it took out or
+        // put back, are marked as such and recorded with the write below.
+        let restored: &[String] = match &operation.settings_leaves {
+            Some(leaves) if leaves.of_write => &leaves.restored,
+            _ => &[],
+        };
+        if operation
+            .settings_leaves
+            .as_ref()
+            .is_some_and(|leaves| !leaves.of_write)
+        {
             if let Some(mut known) = known {
                 let file = artifact
                     .resolve_dest(home, runtime_root)
@@ -1305,7 +1401,13 @@ fn record_opencode_values<R: SourceRoot + ?Sized>(
                     let set = opencode_written_paths(&artifact, bundled_root, home)?;
                     after_older_write(&file_before, &file_after, &set)
                 }
-                (_, known) => after_write(known, &file_before, &file_after, transaction.id),
+                (_, known) => after_write_putting_back(
+                    known,
+                    &file_before,
+                    &file_after,
+                    transaction.id,
+                    restored,
+                ),
             })
         });
         // A write the pass could not read leaves the record knowing nothing per path (the older
@@ -1328,8 +1430,9 @@ fn is_plain_relative(rel: &str) -> bool {
 
 /// The paths the undo of a write of `opencode.json` or `tui.json` (`artifact`) puts back: the ones
 /// the write's backup (`backup_rel` in `backup_dir`; none for a write that created the file) holds
-/// and the file lacks now. A write never takes `model` or `small_model` out, so an undo never puts
-/// them back. Decided before the undo writes; nothing when either file cannot be read strictly.
+/// and the file lacks now, a `model` or `small_model` the write took out among them. Decided before
+/// the undo writes, so a path the undo then leaves out is not the app's afterwards either (see
+/// [`end_opencode_ownership_the_files_lack`]); nothing when either file cannot be read strictly.
 pub(crate) fn opencode_put_back_by_undo(
     artifact: &ArtifactId,
     backup_rel: Option<&str>,
@@ -1356,10 +1459,6 @@ pub(crate) fn opencode_put_back_by_undo(
         .values
         .into_keys()
         .filter(|path| !current.values.contains_key(path))
-        .filter(|path| {
-            *artifact != ArtifactId::OpenCodeConfig
-                || !matches!(path.as_str(), "model" | "small_model")
-        })
         .collect()
 }
 
@@ -2079,7 +2178,7 @@ mod tests {
     }
 
     #[test]
-    fn the_undo_of_a_write_never_puts_back_a_model_it_did_not_take_out() {
+    fn the_undo_of_a_write_puts_back_every_path_the_backup_holds_and_the_file_lacks() {
         let base = temp_dir("put-back");
         let backups = base.join("backups");
         fs::create_dir_all(backups.join("artifacts")).unwrap();
@@ -2117,9 +2216,17 @@ mod tests {
             &base,
             &home,
         );
+        // The main models too: a write can take them out since a cleared override does.
         assert_eq!(
             put_back,
-            ["agent", "agent.inspector", "agent.inspector.model", "lsp"]
+            [
+                "agent",
+                "agent.inspector",
+                "agent.inspector.model",
+                "lsp",
+                "model",
+                "small_model"
+            ]
         );
         let _ = fs::remove_dir_all(base);
     }

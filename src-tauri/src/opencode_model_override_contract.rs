@@ -267,6 +267,7 @@ fn saving_only_a_subagent_model_leaves_the_main_models_following_the_bundled_def
             crate::commands::merge_managed_opencode_config(
                 installed,
                 &crate::commands::extract_managed_opencode_config(&rendered),
+                &crate::commands::every_opencode_object(),
             )
         };
         let first = install(
@@ -537,6 +538,7 @@ fn critic_precedence_clearing_and_repeated_merges_preserve_user_keys_and_order()
             let merged = crate::commands::merge_managed_opencode_config(
                 installed,
                 &crate::commands::extract_managed_opencode_config(&expected),
+                &crate::commands::every_opencode_object(),
             );
             assert!(crate::commands::managed_opencode_keys_match(
                 &merged, &expected
@@ -648,6 +650,7 @@ fn install_merge_pins_exactly_the_five_roles_keeps_user_agent_keys_and_clearing_
             crate::commands::merge_managed_opencode_config(
                 installed,
                 &crate::commands::extract_managed_opencode_config(&rendered),
+                &crate::commands::every_opencode_object(),
             )
         };
 
@@ -900,7 +903,9 @@ fn a_real_install_pins_the_roles_and_the_next_one_removes_them_after_a_reset() {
 
         crate::commands::reset_opencode_model_selection().expect("reset");
         let cleared = install();
-        assert_eq!(cleared["model"], "main/large");
+        // The file held no model before the override: the app's goes with it.
+        assert!(cleared.get("model").is_none(), "{cleared}");
+        assert!(cleared.get("small_model").is_none(), "{cleared}");
         assert!(!cleared.to_string().contains("cheap/fast"), "{cleared}");
         assert!(!cleared.to_string().contains("strong/critic"), "{cleared}");
         assert_eq!(
@@ -1009,11 +1014,15 @@ fn pins_from_a_record_without_role_models_stay_after_a_reset_and_are_no_conflict
         .expect("save override");
         install_config(&config_path);
 
-        // A record as an older version kept it: no role models, so nothing is proven.
+        // A record as an older version kept it: no role models and no per-path fields, so
+        // nothing is proven.
         let workspace = home.join("workspace");
         let mut state = crate::managed_state::read_managed_state(&workspace).expect("record");
         for record in &mut state.artifacts {
             record.role_models.clear();
+            record.owned_values = None;
+            record.replaced.clear();
+            record.origin_unknown.clear();
         }
         crate::managed_state::write_managed_state_atomic(&workspace, &state).expect("write");
 
@@ -1419,13 +1428,23 @@ pub(crate) mod replaced_values {
             crate::managed_state::write_managed_state_atomic(&self.ws, &state).expect("write");
         }
 
-        /// Makes the next apply of the surface do something (the Playwright sidecar is created
-        /// again) without touching `opencode.json` or `tui.json`.
-        pub(super) fn remove_playwright_sidecar(&self) {
-            fs::remove_file(
-                crate::commands::cursor_profile::default_playwright_mcp_config_path(&self.home),
+        /// Makes the next apply recreate tui.json without changing opencode.json.
+        pub(super) fn remove_tui_config(&self) {
+            fs::remove_file(self.home.join(".config/opencode/tui.json")).expect("remove tui.json");
+        }
+
+        /// Makes the next apply of the surface do something without touching `opencode.json` or
+        /// `tui.json`: it removes the Playwright config file an earlier version left, written
+        /// here as every version shipped it.
+        pub(super) fn leave_an_earlier_playwright_config(&self) {
+            let file =
+                crate::commands::cursor_profile::default_playwright_mcp_config_path(&self.home);
+            fs::create_dir_all(file.parent().unwrap()).expect("folder");
+            fs::write(
+                file,
+                "{\n  \"browser\": {\n    \"browserName\": \"chromium\",\n    \"isolated\": true\n  }\n}\n",
             )
-            .expect("remove sidecar");
+            .expect("earlier file");
         }
 
         /// What a preview of the surface shows, without its one-time fingerprint and token.
@@ -1681,7 +1700,7 @@ pub(crate) mod replaced_values {
     }
 
     #[test]
-    fn a_role_model_taken_out_after_the_override_keeps_its_earlier_value() {
+    fn a_cleared_override_gives_the_users_models_back_and_ends_their_entries() {
         let env = Env::new("override");
         env.write_config(&json!({
             "model": "mine/main",
@@ -1707,23 +1726,17 @@ pub(crate) mod replaced_values {
         crate::commands::reset_opencode_model_selection().expect("reset");
         env.apply();
         let installed = env.read_config();
-        // The merge takes the critic model out and puts nothing back.
-        assert!(
-            at(&installed, "agent.inspector.model").is_none(),
-            "{installed}"
-        );
+        // The write puts the user's models back where the override's were, and the app's
+        // `small_model`, which went over nothing, goes.
+        assert_eq!(installed["agent"]["inspector"]["model"], "mine/pin");
+        assert_eq!(installed["model"], "mine/main");
+        assert!(installed.get("small_model").is_none(), "{installed}");
         let record = env.record();
         let owned = record.owned_values.clone().unwrap();
-        assert!(!owned.contains_key("agent.inspector.model"));
-        assert_eq!(
-            record.replaced["agent.inspector.model"].transaction,
-            set.transaction_id
-        );
-        // `model` is never taken out by the merge: the override's value stays, and so does its
-        // ownership.
-        assert_eq!(installed["model"], "main/large");
-        assert_eq!(owned["model"], digest(&json!("main/large")));
-        assert_eq!(record.replaced["model"].digest, digest(&json!("mine/main")));
+        for path in ["model", "small_model", "agent.inspector.model"] {
+            assert!(!owned.contains_key(path), "{path}");
+            assert!(!record.replaced.contains_key(path), "{path}");
+        }
         env.assert_invariant();
     }
 
@@ -1863,8 +1876,8 @@ pub(crate) mod replaced_values {
         env.make_records_older();
         let older = env.record_text(&ArtifactId::OpenCodeConfig);
         let older_tui = env.record_text(&ArtifactId::OpenCodeTui);
-        // A NoChange plan of both files, beside a write of the sidecar.
-        env.remove_playwright_sidecar();
+        // A NoChange plan of both files, beside the removal of an earlier file of the surface.
+        env.leave_an_earlier_playwright_config();
         let planned = crate::setup_transaction::plan_artifacts_for_surfaces(
             &[crate::setup_lifecycle::SetupSurfaceId::OpenCodeConfig],
             &env.ws,
@@ -2064,6 +2077,83 @@ pub(crate) mod replaced_values {
     }
 
     #[test]
+    fn a_reset_drops_the_role_entries_the_app_created_and_keeps_an_empty_one_of_the_users() {
+        let env = Env::new("reset-objects");
+        env.write_config(&json!({"agent": {"inspector": {}}, "provider": {"mine": {}}}));
+        crate::commands::update_opencode_model_selection(
+            String::new(),
+            String::new(),
+            Some("cheap/fast".into()),
+            None,
+        )
+        .expect("override");
+        env.apply();
+        assert_eq!(
+            env.read_config()["agent"]["inspector"]["model"],
+            "cheap/fast"
+        );
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        env.apply();
+        let config = env.read_config();
+        assert_eq!(config["agent"]["inspector"], json!({}), "{config}");
+        for role in ["repo-scout", "sentinel", "verifier", "scribe"] {
+            assert!(config["agent"].get(role).is_none(), "{role}: {config}");
+        }
+        assert_owns_only_what_the_file_holds(&env);
+    }
+
+    #[test]
+    fn under_a_record_without_per_path_fields_a_reset_leaves_the_emptied_role_entries() {
+        let env = Env::new("reset-objects-older");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        crate::commands::update_opencode_model_selection(
+            String::new(),
+            String::new(),
+            Some("cheap/fast".into()),
+            None,
+        )
+        .expect("override");
+        env.apply();
+        // As 2026.11.15 kept the record: it never said who created an object.
+        env.make_records_older();
+        crate::commands::reset_opencode_model_selection().expect("reset");
+        env.apply();
+        let config = env.read_config();
+        for role in super::ROLES {
+            assert_eq!(config["agent"][role], json!({}), "{role}: {config}");
+        }
+    }
+
+    #[test]
+    fn the_undo_of_a_first_write_beside_an_edit_keeps_the_users_empty_objects() {
+        let env = Env::new("undo-objects");
+        let users = json!({"mcp": {}, "agent": {"plan": {}}, "provider": {"mine": {}}});
+        env.write_config(&users);
+        let first = env.apply();
+        // An edit of a key the app does not manage: the undo merges instead of copying the backup.
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        undo(&env, &first);
+        let mut expected = users;
+        expected["provider"]["mine"] = json!({"later": 1});
+        assert_eq!(env.read_config(), expected);
+        drop(env);
+        // The same undo over a file without those objects takes out the ones the write created.
+        let env = Env::new("undo-objects-created");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        let first = env.apply();
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        undo(&env, &first);
+        assert_eq!(
+            env.read_config(),
+            json!({"provider": {"mine": {"later": 1}}})
+        );
+    }
+
+    #[test]
     fn the_undo_of_a_write_that_took_a_value_out_owns_it_again() {
         let env = Env::new("undo-removal");
         env.write_config(&json!({"agent": {"inspector": {"model": "mine/pin"}}}));
@@ -2129,7 +2219,7 @@ pub(crate) mod replaced_values {
         let mut state = read_managed_state(&env.ws).unwrap();
         state.artifacts.retain(|record| record.identity != identity);
         crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
-        env.remove_playwright_sidecar();
+        env.remove_tui_config();
         env.apply();
         let record = env.record();
         assert_eq!(record.owned_values, Some(Default::default()));
@@ -2388,9 +2478,17 @@ pub(crate) mod replaced_values {
         };
         critic("strong/one");
         let first = env.apply();
+        // The backup is away: the earlier pin cannot be proven, so the reset takes the app's pin
+        // out and puts nothing back.
+        let backups = crate::commands::backups::backup_root().unwrap();
+        let away = env.base.join("backups-away");
+        fs::rename(&backups, &away).unwrap();
         crate::commands::reset_opencode_model_selection().expect("reset");
         env.apply();
         assert!(at(&env.read_config(), "agent.inspector.model").is_none());
+        let later = env.base.join("backups-later");
+        fs::rename(&backups, &later).unwrap();
+        fs::rename(&away, &backups).unwrap();
         critic("strong/two");
         env.apply();
         let record = env.record();
@@ -2435,8 +2533,19 @@ pub(crate) mod replaced_values {
         )
         .expect("override");
         let set = env.apply();
+        // The backup of that write is gone: the reset takes the app's pin out and puts nothing
+        // back, so the path is absent with its entry.
+        fs::remove_dir_all(
+            env.backup(&set.transaction_id)
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap(),
+        )
+        .unwrap();
         crate::commands::reset_opencode_model_selection().expect("reset");
         env.apply();
+        assert!(at(&env.read_config(), "agent.inspector.model").is_none());
         let other = env.apply_surfaces(&["open_code_rules"]);
         undo(&env, &other);
         let record = env.record();
@@ -3631,7 +3740,6 @@ mod removal {
         let before = (
             fs::read(env.config()).unwrap(),
             fs::read(tui(&env)).unwrap(),
-            fs::read(sidecar(&env)).unwrap(),
         );
         set_target(false);
         let plan = preview();
@@ -3642,16 +3750,12 @@ mod removal {
         expected.extend(TUI_KEYS.iter().map(|key| removed_line("tui.json", key)));
         assert_eq!(review(&plan), expected);
         assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
-        assert_eq!(
-            kind_of(&env, &ArtifactId::OpenCodePlaywrightMcp),
-            OperationKind::NoChange
-        );
+        assert!(!sidecar(&env).exists());
         // A preview writes nothing.
         assert_eq!(
             (
                 fs::read(env.config()).unwrap(),
                 fs::read(tui(&env)).unwrap(),
-                fs::read(sidecar(&env)).unwrap(),
             ),
             before
         );
@@ -3737,11 +3841,31 @@ mod removal {
         env.write_config(&config);
         set_target(false);
         let lines = review(&preview());
+        // The global block stays, and so do the agents' blocks that close what it opens.
         assert!(
-            !lines.iter().any(|line| line.contains(" permission ")),
+            !lines
+                .iter()
+                .any(|line| line.starts_with('~') && line.contains("permission ")),
+            "{lines:?}"
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.starts_with("= opencode.json "))
+                .collect::<Vec<_>>(),
+            left_rules_lines(),
             "{lines:?}"
         );
         assert!(lines.contains(&removed_line("opencode.json", "share")));
+    }
+
+    /// The lines of a removal that leaves the global permission block and the agents' blocks.
+    pub(super) fn left_rules_lines() -> [&'static str; 3] {
+        [
+            "= opencode.json agent.explore.permission (left in place while the global permission block stays)",
+            "= opencode.json agent.plan.permission (left in place while the global permission block stays)",
+            "= opencode.json permission (edited or not the app's: left in place)",
+        ]
     }
 
     /// A first write over the user's `share`; its transaction id.
@@ -3918,18 +4042,14 @@ mod removal {
                 if files == "absent" {
                     fs::remove_file(env.config()).unwrap();
                     fs::remove_file(tui(&env)).unwrap();
-                    fs::remove_file(sidecar(&env)).unwrap();
+                    assert!(!sidecar(&env).exists());
                 }
                 set_target(false);
                 let artifacts: Vec<ArtifactId> =
                     planned(&env).into_iter().map(|p| p.artifact).collect();
                 assert_eq!(
                     artifacts,
-                    [
-                        ArtifactId::OpenCodeConfig,
-                        ArtifactId::OpenCodeTui,
-                        ArtifactId::OpenCodePlaywrightMcp
-                    ],
+                    [ArtifactId::OpenCodeConfig, ArtifactId::OpenCodeTui],
                     "{form} {files}"
                 );
                 for p in planned(&env) {
@@ -3942,9 +4062,6 @@ mod removal {
                         p.artifact,
                         p.kind
                     );
-                    if p.artifact == ArtifactId::OpenCodePlaywrightMcp {
-                        assert_eq!(p.kind, OperationKind::NoChange, "{form} {files}");
-                    }
                 }
             }
         }
@@ -3992,7 +4109,7 @@ mod removal {
     fn target_off_after_a_fresh_install_takes_out_everything_the_app_added() {
         let env = Env::new("off-fresh-apply");
         env.apply();
-        let sidecar_bytes = fs::read(sidecar(&env)).unwrap();
+        assert!(!sidecar(&env).exists());
         set_target(false);
         env.apply();
         assert_eq!(
@@ -4001,7 +4118,7 @@ mod removal {
         );
         let tui: Value = serde_json::from_slice(&fs::read(tui(&env)).unwrap()).unwrap();
         assert_eq!(tui, json!({"$schema": "https://opencode.ai/tui.json"}));
-        assert_eq!(fs::read(sidecar(&env)).unwrap(), sidecar_bytes);
+        assert!(!sidecar(&env).exists());
         // Nothing is left to take out.
         assert!(preview().operations.is_empty());
     }
@@ -4193,11 +4310,11 @@ mod removal {
         set_target(false);
         env.apply();
         assert_eq!(env.record().role_models, role_models);
-        // The role models the app pinned went with the removal; the main models stay (6a leaves
-        // `model` and `small_model` alone).
+        // The role models the app pinned went with the removal, and so did the main models.
         let after = env.read_config();
         assert!(after.get("agent").is_none(), "{after}");
-        assert_eq!(after["model"], "main/large");
+        assert!(after.get("model").is_none(), "{after}");
+        assert!(after.get("small_model").is_none(), "{after}");
     }
 
     #[test]
@@ -4701,7 +4818,10 @@ mod removal {
             state.artifacts.retain(|record| record.identity != identity);
             crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
             match case {
-                "sidecar" => fs::write(&path, "{\n  \"mine\": true\n}\n").unwrap(),
+                "sidecar" => {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(&path, "{\n  \"mine\": true\n}\n").unwrap();
+                }
                 "user's tui.json" => fs::write(&path, "{\n  \"theme\": \"mine\"\n}\n").unwrap(),
                 _ => fs::remove_file(&path).unwrap(),
             }
@@ -4961,7 +5081,7 @@ mod removal {
     }
 
     #[test]
-    fn no_backup_is_looked_up_for_a_model_or_a_path_of_unknown_origin() {
+    fn no_backup_is_looked_up_for_a_path_of_unknown_origin() {
         let env = Env::new("off-no-lookup");
         let id = write_over_users_share(&env);
         let mut config = env.read_config();
@@ -4986,13 +5106,25 @@ mod removal {
                 transaction: id.clone(),
             },
         );
-        // By hand: a path both of unknown origin and with an earlier value.
+        // By hand: paths both of unknown origin and with an earlier value.
         record.origin_unknown.insert("share".into());
+        record.origin_unknown.insert("model".into());
         crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
         set_target(false);
         let start = lookups();
         planned(&env);
         assert_eq!(lookups() - start, 0);
+        // A model with an earlier value is looked up like every other value.
+        let record = state
+            .artifacts
+            .iter_mut()
+            .find(|record| record.identity == identity)
+            .unwrap();
+        record.origin_unknown.remove("model");
+        crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+        let start = lookups();
+        planned(&env);
+        assert_eq!(lookups() - start, 1);
     }
 
     #[test]
@@ -5650,7 +5782,6 @@ mod uninstall {
         let before = (
             fs::read(env.config()).unwrap(),
             fs::read(tui(&env)).unwrap(),
-            fs::read(sidecar(&env)).unwrap(),
         );
         // The target is on, as at most uninstalls.
         let view = preview_uninstall().expect("uninstall preview");
@@ -5664,13 +5795,16 @@ mod uninstall {
             .collect();
         assert_eq!(lines(&view, &env.config()), config_lines);
         assert_eq!(lines(&view, &tui(&env)), tui_lines);
-        // A file the uninstall edits is listed as edited only; the Playwright config both
-        // entries point to stays, listed as left.
+        // A file the uninstall edits is listed as edited only.
         for path in [env.config(), tui(&env)] {
             assert!(!listed(&view.merged, &path), "{}", path.display());
             assert!(!listed(&view.removable, &path), "{}", path.display());
         }
-        assert!(listed(&view.merged, &sidecar(&env)));
+        assert!(!listed(&view.merged, &sidecar(&env)));
+        assert!(!listed(&view.removable, &sidecar(&env)));
+        assert!(!listed(&view.edited, &sidecar(&env)));
+        assert!(!listed(&view.preserved, &sidecar(&env)));
+        assert!(!sidecar(&env).exists());
         assert!(
             view.summary.contains("taken out of 2 file(s)"),
             "{}",
@@ -5681,7 +5815,6 @@ mod uninstall {
             (
                 fs::read(env.config()).unwrap(),
                 fs::read(tui(&env)).unwrap(),
-                fs::read(sidecar(&env)).unwrap(),
             ),
             before
         );
@@ -5691,7 +5824,7 @@ mod uninstall {
         assert_eq!(env.read_config(), only_schema("config"));
         let after: Value = serde_json::from_slice(&fs::read(tui(&env)).unwrap()).unwrap();
         assert_eq!(after, only_schema("tui"));
-        assert_eq!(fs::read(sidecar(&env)).unwrap(), before.2);
+        assert!(!sidecar(&env).exists());
         // Nothing is left to take out: the files are left in place from now on.
         assert!(edits(&env).is_empty());
         let again = preview_uninstall().expect("second preview");
@@ -5811,11 +5944,13 @@ mod uninstall {
         let view = preview_uninstall().expect("uninstall preview");
         let shown = lines(&view, &env.config());
         assert!(
-            !shown
-                .iter()
-                .any(|line| line.contains(" share ") || line.contains(" permission ")),
+            !shown.iter().any(|line| line.contains(" share ")
+                || (line.starts_with('~') && line.contains("permission "))),
             "{shown:?}"
         );
+        for line in super::removal::left_rules_lines() {
+            assert!(shown.iter().any(|shown| shown == line), "{shown:?}");
+        }
         assert!(shown.contains(&removed_line("opencode.json", "snapshot")));
         let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
         assert!(result.success, "{}", result.message);
@@ -5824,6 +5959,15 @@ mod uninstall {
         assert_eq!(
             serde_json::to_string(&after["permission"]).unwrap(),
             serde_json::to_string(&config["permission"]).unwrap()
+        );
+        // The agents' blocks stay with the global block they close.
+        assert_eq!(
+            after["agent"]["plan"]["permission"],
+            config["agent"]["plan"]["permission"]
+        );
+        assert_eq!(
+            after["agent"]["explore"]["permission"],
+            config["agent"]["explore"]["permission"]
         );
         assert!(after.get("snapshot").is_none(), "{after}");
     }
@@ -5906,7 +6050,7 @@ mod uninstall {
     }
 
     #[test]
-    fn a_model_the_app_wrote_over_is_left_as_the_app_set_it() {
+    fn a_model_the_app_wrote_over_comes_back_and_one_it_added_goes() {
         let env = Env::new("uninstall-users-model");
         env.write_config(&json!({"model": "mine/large", "share": "manual"}));
         crate::commands::update_opencode_model_selection(
@@ -5917,14 +6061,68 @@ mod uninstall {
         )
         .expect("override");
         env.apply();
-        let entry = env.record().replaced["model"].clone();
-        uninstall();
-        // The main models are never taken out or put back here, whatever the record points to.
+        assert!(env.record().replaced.contains_key("model"));
+        let view = preview_uninstall().expect("uninstall preview");
+        let shown = lines(&view, &env.config());
+        assert!(shown.contains(&restored_line("model")), "{shown:?}");
+        assert!(
+            shown.contains(&removed_line("opencode.json", "small_model")),
+            "{shown:?}"
+        );
+        let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+        assert!(result.success, "{}", result.message);
+        // The main models follow the rule of every other value.
+        assert_eq!(
+            env.read_config(),
+            json!({
+                "model": "mine/large",
+                "share": "manual",
+                "$schema": "https://opencode.ai/config.json",
+            })
+        );
+        let record = env.record();
+        assert!(record.replaced.is_empty(), "{:?}", record.replaced);
+        assert_eq!(record.owned_values, Some(Default::default()));
+        // The undo puts the app's models back, and they are the app's again.
+        let undone = undo(&result);
+        assert!(undone.success, "{}", undone.message);
         let after = env.read_config();
         assert_eq!(after["model"], "main/large");
         assert_eq!(after["small_model"], "main/small");
-        assert_eq!(after["share"], "manual");
-        assert_eq!(env.record().replaced["model"], entry);
+        let record = env.record();
+        let owned = record.owned_values.clone().unwrap();
+        assert!(owned.contains_key("model") && owned.contains_key("small_model"));
+        assert!(record.replaced.contains_key("model"));
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn an_earlier_model_that_cannot_be_proven_is_left_as_the_app_set_it() {
+        let env = Env::new("uninstall-users-model-unproven");
+        env.write_config(&json!({"model": "mine/large", "share": "manual"}));
+        crate::commands::update_opencode_model_selection(
+            "main/large".into(),
+            "main/small".into(),
+            None,
+            None,
+        )
+        .expect("override");
+        let write = env.apply();
+        let entry = env.record().replaced["model"].clone();
+        fs::remove_dir_all(
+            crate::commands::backups::backup_root()
+                .unwrap()
+                .join("setup")
+                .join(&write.transaction_id),
+        )
+        .unwrap();
+        uninstall();
+        let after = env.read_config();
+        assert_eq!(after["model"], "main/large");
+        assert!(after.get("small_model").is_none(), "{after}");
+        let record = env.record();
+        assert_eq!(record.replaced["model"], entry);
+        assert!(record.owned_values.unwrap().contains_key("model"));
     }
 
     #[test]
@@ -6056,7 +6254,7 @@ mod uninstall {
     }
 
     #[test]
-    fn uninstall_leaves_the_models_and_the_schema() {
+    fn uninstall_takes_the_apps_models_out_and_leaves_the_schema() {
         let env = Env::new("uninstall-models");
         crate::commands::update_opencode_model_selection(
             "main/large".into(),
@@ -6069,11 +6267,7 @@ mod uninstall {
         uninstall();
         assert_eq!(
             env.read_config(),
-            json!({
-                "$schema": "https://opencode.ai/config.json",
-                "model": "main/large",
-                "small_model": "main/small",
-            })
+            json!({"$schema": "https://opencode.ai/config.json"})
         );
     }
 
@@ -6232,5 +6426,681 @@ mod uninstall {
                 assert!(!text.contains(dummy), "{dummy} in {text}");
             }
         }
+    }
+}
+
+/// What a regular write does with a model the app wrote once no override sets it any more: the
+/// app's model goes, or the user's earlier one comes back, by the rule of the removal of the app's
+/// values. Real previews, applies and undos against a temp HOME.
+mod stale_models {
+    use std::fs;
+
+    use serde_json::{json, Value};
+
+    use super::removal::{preview, restored_line, review, set_target, undo};
+    use super::replaced_values::{crash_and_recover, digest, Crash, Env};
+    use crate::artifact_registry::ArtifactId;
+    use crate::commands::setup::{apply_setup, apply_uninstall, preview_uninstall};
+
+    const SURFACE: &str = "open_code_config";
+
+    fn set_override(main: &str, small: &str, subagent: Option<&str>) {
+        crate::commands::update_opencode_model_selection(
+            main.into(),
+            small.into(),
+            subagent.map(String::from),
+            None,
+        )
+        .expect("override");
+    }
+
+    fn reset() {
+        crate::commands::reset_opencode_model_selection().expect("reset");
+    }
+
+    /// The line of a model the write takes out, as the review of an update words a removed key.
+    fn taken_out(path: &str, model: &str) -> String {
+        format!("~ opencode.json {path} (now \"{model}\"; removed)")
+    }
+
+    fn keys(config: &Value) -> Vec<String> {
+        config.as_object().unwrap().keys().cloned().collect()
+    }
+
+    fn rollback(id: &str) -> crate::commands::setup::SetupResult {
+        crate::commands::setup::rollback_setup_transaction(id.to_string(), false).expect("undo")
+    }
+
+    fn transaction_folder(id: &str) -> std::path::PathBuf {
+        crate::commands::backups::backup_root()
+            .unwrap()
+            .join("setup")
+            .join(id)
+    }
+
+    /// A user's file with their own main models and a role model, an override over all of them,
+    /// and the first install: the record points to each earlier model.
+    fn override_over_the_users_models(label: &str) -> (Env, String) {
+        let env = Env::new(label);
+        env.write_config(&json!({
+            "model": "mine/large",
+            "provider": {"mine": {}},
+            "agent": {"inspector": {"model": "mine/pin", "description": "mine"}},
+            "small_model": "mine/small",
+        }));
+        set_override("main/large", "main/small", Some("cheap/fast"));
+        let write = env.apply();
+        let record = env.record();
+        for path in ["model", "small_model", "agent.inspector.model"] {
+            assert!(record.replaced.contains_key(path), "{path}");
+        }
+        (env, write.transaction_id)
+    }
+
+    #[test]
+    fn a_cleared_override_takes_the_apps_models_out_and_a_new_override_is_no_conflict() {
+        let env = Env::new("stale-added");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        set_override("main/large", "main/small", Some("cheap/fast"));
+        env.apply();
+        reset();
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        let lines = review(&plan);
+        for line in [
+            taken_out("model", "main/large"),
+            taken_out("small_model", "main/small"),
+            taken_out("agent.inspector.model", "cheap/fast"),
+        ] {
+            assert!(lines.contains(&line), "{line}: {lines:?}");
+        }
+        env.apply();
+        let config = env.read_config();
+        assert!(config.get("model").is_none(), "{config}");
+        assert!(config.get("small_model").is_none(), "{config}");
+        for role in super::ROLES {
+            assert!(config["agent"].get(role).is_none(), "{role}: {config}");
+        }
+        let owned = env.owned();
+        assert!(
+            !owned.iter().any(|path| path.contains("model")),
+            "{owned:?}"
+        );
+        assert!(env.record().role_models.is_empty());
+        super::assert_config_synced();
+        // The cleared override is no trap: the next one is an update, not a conflict.
+        set_override("other/large", "other/small", None);
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        env.apply();
+        let config = env.read_config();
+        assert_eq!(config["model"], "other/large");
+        assert_eq!(config["small_model"], "other/small");
+        super::assert_config_synced();
+    }
+
+    #[test]
+    fn a_cleared_override_puts_the_users_earlier_models_back_in_place() {
+        let (env, _) = override_over_the_users_models("stale-restored");
+        let installed = env.read_config();
+        reset();
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        let lines = review(&plan);
+        for path in ["model", "small_model", "agent.inspector.model"] {
+            assert!(lines.contains(&restored_line(path)), "{path}: {lines:?}");
+        }
+        // The line of an earlier value never shows it.
+        assert!(!lines.join("\n").contains("mine/"), "{lines:?}");
+        env.apply();
+        let config = env.read_config();
+        assert_eq!(config["model"], "mine/large");
+        assert_eq!(config["small_model"], "mine/small");
+        assert_eq!(
+            config["agent"]["inspector"],
+            json!({"model": "mine/pin", "description": "mine"})
+        );
+        assert_eq!(
+            keys(&config),
+            keys(&installed),
+            "the keys keep their places"
+        );
+        assert_eq!(
+            keys(&config["agent"]["inspector"]),
+            keys(&installed["agent"]["inspector"])
+        );
+        for role in ["repo-scout", "sentinel", "verifier", "scribe"] {
+            assert!(config["agent"].get(role).is_none(), "{role}: {config}");
+        }
+        let record = env.record();
+        let owned = record.owned_values.clone().unwrap();
+        for path in ["model", "small_model", "agent.inspector.model"] {
+            assert!(!owned.contains_key(path), "{path} is the user's again");
+            assert!(!record.replaced.contains_key(path), "{path}");
+        }
+        assert!(record.role_models.is_empty(), "{:?}", record.role_models);
+        super::assert_config_synced();
+        // A model of the user's is theirs like any other: a new override over it is the
+        // conflict it was before the app ever wrote there.
+        set_override("other/large", "other/small", None);
+        assert!(!preview().conflicts.is_empty());
+    }
+
+    #[test]
+    fn an_earlier_model_that_cannot_be_proven_is_left_and_the_role_model_goes_as_before() {
+        let (env, write) = override_over_the_users_models("stale-unproven");
+        fs::remove_dir_all(transaction_folder(&write)).unwrap();
+        reset();
+        let lines = review(&preview());
+        assert!(
+            !lines.iter().any(|line| line.contains(" model (")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&taken_out("agent.inspector.model", "cheap/fast")),
+            "{lines:?}"
+        );
+        env.apply();
+        let config = env.read_config();
+        assert_eq!(config["model"], "main/large");
+        assert_eq!(config["small_model"], "main/small");
+        assert_eq!(config["agent"]["inspector"], json!({"description": "mine"}));
+        let record = env.record();
+        let owned = record.owned_values.clone().unwrap();
+        assert_eq!(owned["model"], digest(&json!("main/large")));
+        assert_eq!(
+            record.replaced["model"].digest,
+            digest(&json!("mine/large"))
+        );
+        super::assert_config_synced();
+        // The app's model is still in the file with no override behind it: a new override is a
+        // conflict, as it was for every cleared override before.
+        set_override("other/large", "other/small", None);
+        assert!(!preview().conflicts.is_empty());
+    }
+
+    #[test]
+    fn a_model_of_unknown_origin_stays_after_the_override_is_cleared() {
+        let mut env = Env::new("stale-unknown");
+        env.write_config(&json!({}));
+        set_override("main/one", "main/small", None);
+        env.apply();
+        // As a record of 2026.11.15: the first write of this version over it cannot tell whose
+        // the model it goes over was.
+        env.make_records_older();
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("auto"));
+        });
+        set_override("main/two", "main/small", None);
+        env.apply();
+        assert!(env.record().origin_unknown.contains("model"));
+        reset();
+        super::assert_config_synced();
+        assert_eq!(env.read_config()["model"], "main/two");
+        // The next write records the file without the model, which stays: a new override after
+        // it is the conflict a cleared override always led to.
+        env.ship_template(|template| {
+            template.insert("share".into(), json!("manual"));
+        });
+        env.apply();
+        assert_eq!(env.read_config()["model"], "main/two");
+        assert!(env.record().origin_unknown.contains("model"));
+        set_override("main/three", "main/small", None);
+        assert!(!preview().conflicts.is_empty());
+    }
+
+    #[test]
+    fn under_a_record_without_per_path_fields_a_cleared_override_leaves_the_models() {
+        let env = Env::new("stale-older");
+        env.write_config(&json!({}));
+        set_override("main/large", "main/small", None);
+        env.apply();
+        env.make_records_older();
+        reset();
+        super::assert_config_synced();
+        assert_eq!(env.read_config()["model"], "main/large");
+    }
+
+    #[test]
+    fn a_model_the_user_changed_after_the_reset_is_no_conflict_and_nothing_is_taken_out() {
+        let env = Env::new("stale-changed");
+        env.write_config(&json!({}));
+        set_override("main/large", "main/small", None);
+        env.apply();
+        reset();
+        // The user's edit of a key the record's hash covers: the record no longer proves the
+        // file, so the app takes nothing out of it, and a stale model alone is no conflict.
+        let edited = env.read_config_with(|config| config["model"] = json!("mine/later"));
+        env.write_config(&edited);
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        super::assert_config_synced();
+        let config = env.read_config();
+        assert_eq!(config["model"], "mine/later");
+        assert_eq!(config["small_model"], "main/small");
+        let health =
+            crate::commands::compute_opencode_health(&env.home, Some(&env.ws), None, [true; 3]);
+        assert!(
+            health.config_diverged_keys.is_empty(),
+            "{:?}",
+            health.config_diverged_keys
+        );
+    }
+
+    #[test]
+    fn a_role_model_the_user_changed_after_the_reset_leaves_the_step_for_the_others() {
+        let (env, _) = override_over_the_users_models("stale-role-changed");
+        reset();
+        // A role model the override no longer pins is the user's to change.
+        let edited = env
+            .read_config_with(|config| config["agent"]["inspector"]["model"] = json!("mine/later"));
+        env.write_config(&edited);
+        let lines = review(&preview());
+        assert!(lines.contains(&restored_line("model")), "{lines:?}");
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains("agent.inspector.model")),
+            "{lines:?}"
+        );
+        env.apply();
+        let config = env.read_config();
+        assert_eq!(config["model"], "mine/large");
+        assert_eq!(config["agent"]["inspector"]["model"], "mine/later");
+        super::assert_config_synced();
+    }
+
+    #[test]
+    fn the_undo_puts_the_apps_models_back_and_owns_them_again() {
+        // A model the write took out.
+        let env = Env::new("stale-undo-added");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        set_override("main/large", "main/small", Some("cheap/fast"));
+        env.apply();
+        let installed = fs::read(env.config()).unwrap();
+        let before = env.record();
+        reset();
+        let cleared = env.apply();
+        let undone = undo(&cleared);
+        assert!(undone.success, "{}", undone.message);
+        assert_eq!(fs::read(env.config()).unwrap(), installed);
+        let record = env.record();
+        assert_eq!(record.owned_values, before.owned_values);
+        assert_eq!(record.replaced, before.replaced);
+        env.assert_invariant();
+        assert!(preview().conflicts.is_empty());
+        drop(env);
+        // A model the write put the user's earlier one back for.
+        let (env, _) = override_over_the_users_models("stale-undo-restored");
+        let installed = fs::read(env.config()).unwrap();
+        let before = env.record();
+        reset();
+        let cleared = env.apply();
+        assert_eq!(env.read_config()["model"], "mine/large");
+        let undone = undo(&cleared);
+        assert!(undone.success, "{}", undone.message);
+        assert_eq!(fs::read(env.config()).unwrap(), installed);
+        let record = env.record();
+        assert_eq!(record.owned_values, before.owned_values);
+        assert_eq!(record.replaced, before.replaced);
+        env.assert_invariant();
+    }
+
+    #[test]
+    fn the_undo_beside_an_edit_leaves_the_main_models_and_the_record_owns_none() {
+        let (env, _) = override_over_the_users_models("stale-undo-merge");
+        reset();
+        let cleared = env.apply();
+        // An edit of a key the app does not manage: the undo merges instead of copying the backup.
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        let undone = undo(&cleared);
+        assert!(undone.success, "{}", undone.message);
+        let config = env.read_config();
+        // The merge never writes a main model no override sets: the user's stay as they are.
+        assert_eq!(config["model"], "mine/large");
+        assert_eq!(config["small_model"], "mine/small");
+        // A role model is put back as the backup held it, as before.
+        assert_eq!(config["agent"]["inspector"]["model"], "cheap/fast");
+        assert_eq!(config["provider"]["mine"], json!({"later": 1}));
+        let record = env.record();
+        let owned = record.owned_values.clone().unwrap();
+        assert!(!owned.contains_key("model") && !owned.contains_key("small_model"));
+        assert!(!record.replaced.contains_key("model"));
+        assert_eq!(owned["agent.inspector.model"], digest(&json!("cheap/fast")));
+        assert!(record.replaced.contains_key("agent.inspector.model"));
+        env.assert_invariant();
+        // The record the undo put back describes the file as the undo left it: the next plan is
+        // the update that clears the role models again, not a conflict over the app's own undo.
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        let lines = review(&plan);
+        assert!(
+            lines.contains(&restored_line("agent.inspector.model")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains(" model (")),
+            "{lines:?}"
+        );
+        env.apply();
+        let config = env.read_config();
+        assert_eq!(config["model"], "mine/large");
+        assert_eq!(config["agent"]["inspector"]["model"], "mine/pin");
+        super::assert_config_synced();
+    }
+
+    #[test]
+    fn the_undo_of_a_removal_beside_an_edit_puts_the_models_back_and_is_no_conflict_after() {
+        let (env, _) = override_over_the_users_models("stale-removal-undo-merge");
+        set_target(false);
+        let removal = env.apply();
+        assert_eq!(env.read_config()["model"], "mine/large");
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        let undone = undo(&removal);
+        assert!(undone.success, "{}", undone.message);
+        let config = env.read_config();
+        // The override still sets the models, so the merge puts the app's back.
+        assert_eq!(config["model"], "main/large");
+        assert_eq!(config["small_model"], "main/small");
+        let owned = env.record().owned_values.unwrap();
+        assert!(owned.contains_key("model") && owned.contains_key("small_model"));
+        env.assert_invariant();
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        set_target(true);
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+    }
+
+    #[test]
+    fn the_undo_of_a_removal_keeps_the_conflict_over_a_key_the_user_changed() {
+        let env = Env::new("stale-removal-undo-users-key");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        set_override("main/large", "main/small", None);
+        env.apply();
+        let edited = env.read_config_with(|config| config["share"] = json!("mine-later"));
+        env.write_config(&edited);
+        reset();
+        // With the target on, the user's edit of a managed key is theirs to resolve.
+        assert!(!preview().conflicts.is_empty());
+        set_target(false);
+        let removal = env.apply();
+        assert!(env.read_config().get("model").is_none());
+        let undone = undo(&removal);
+        assert!(undone.success, "{}", undone.message);
+        let config = env.read_config();
+        assert_eq!(config["share"], "mine-later");
+        assert_eq!(config["model"], "main/large");
+        // The undo gave the record back as it was: it does not describe the user's edit, and
+        // nothing makes that edit the app's.
+        set_target(true);
+        assert!(!preview().conflicts.is_empty());
+    }
+
+    #[test]
+    fn a_backup_that_goes_between_the_preview_and_the_apply_refuses_the_apply() {
+        let (env, write) = override_over_the_users_models("stale-fingerprint");
+        reset();
+        let plan = preview();
+        assert!(review(&plan).contains(&restored_line("model")));
+        fs::remove_dir_all(transaction_folder(&write)).unwrap();
+        let bytes = fs::read(env.config()).unwrap();
+        let error = apply_setup(
+            vec![SURFACE.to_string()],
+            false,
+            plan.plan_fingerprint,
+            plan.preview_token,
+        )
+        .expect_err("refused");
+        assert!(error.contains("changed after preview"), "{error}");
+        assert_eq!(fs::read(env.config()).unwrap(), bytes);
+    }
+
+    #[test]
+    fn the_health_names_a_stale_model_as_the_plan_does() {
+        let env = Env::new("stale-health");
+        env.write_config(&json!({}));
+        set_override("main/large", "main/small", None);
+        env.apply();
+        let health = || {
+            crate::commands::compute_opencode_health(&env.home, Some(&env.ws), None, [true; 3])
+                .config_diverged_keys
+        };
+        assert!(health().is_empty(), "{:?}", health());
+        reset();
+        assert_eq!(health(), ["model", "small_model"]);
+        env.apply();
+        assert!(health().is_empty(), "{:?}", health());
+    }
+
+    #[test]
+    fn after_a_removal_the_next_write_leaves_a_model_the_removal_left() {
+        let (env, _) = override_over_the_users_models("stale-after-removal");
+        // The backups are away while the target goes off: the earlier models cannot be proven.
+        let backups = crate::commands::backups::backup_root().unwrap();
+        let away = env.base.join("backups-away");
+        fs::rename(&backups, &away).unwrap();
+        set_target(false);
+        env.apply();
+        assert_eq!(env.read_config()["model"], "main/large");
+        assert!(env.record().after_removal);
+        // They are back when the target goes on again, with the override cleared.
+        let later = env.base.join("backups-later");
+        fs::rename(&backups, &later).unwrap();
+        fs::rename(&away, &backups).unwrap();
+        reset();
+        set_target(true);
+        env.apply();
+        // Planned as a first install, which takes no stale model out: the model stays, and the
+        // record keeps it as the removal left it, with its earlier value.
+        let config = env.read_config();
+        assert_eq!(config["model"], "main/large");
+        let record = env.record();
+        assert!(!record.after_removal);
+        assert!(record.owned_values.clone().unwrap().contains_key("model"));
+        assert_eq!(
+            record.replaced["model"].digest,
+            digest(&json!("mine/large"))
+        );
+        env.assert_invariant();
+        // The backup proves the earlier model again: the next update puts it back.
+        let lines = review(&preview());
+        assert!(lines.contains(&restored_line("model")), "{lines:?}");
+        env.apply();
+        assert_eq!(env.read_config()["model"], "mine/large");
+        super::assert_config_synced();
+    }
+
+    #[test]
+    fn the_undo_of_a_first_write_takes_the_model_out_also_after_the_override_changed() {
+        let env = Env::new("stale-route-undo");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        set_override("main/one", "main/small", None);
+        let first = env.apply();
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        set_override("main/two", "main/small", None);
+        let undone = undo(&first);
+        assert!(undone.success, "{}: {:?}", undone.message, undone.failed);
+        assert_eq!(
+            env.read_config(),
+            json!({"provider": {"mine": {"later": 1}}})
+        );
+        assert!(env.record_of(&ArtifactId::OpenCodeConfig).is_none());
+        // So the next write finds no model of the app's to record as the user's earlier one.
+        env.apply();
+        assert_eq!(env.read_config()["model"], "main/two");
+        assert!(!env.record().replaced.contains_key("model"));
+    }
+
+    #[test]
+    fn the_undo_of_a_first_write_beside_an_edit_takes_the_models_it_added_out_again() {
+        let env = Env::new("stale-undo-first");
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        set_override("main/one", "main/small", Some("cheap/fast"));
+        let first = env.apply();
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        let undone = undo(&first);
+        assert!(undone.success, "{}: {:?}", undone.message, undone.failed);
+        assert_eq!(
+            env.read_config(),
+            json!({"provider": {"mine": {"later": 1}}})
+        );
+        assert!(env.record_of(&ArtifactId::OpenCodeConfig).is_none());
+        drop(env);
+        // A model of the user's that the write went over comes back.
+        let (env, write) = override_over_the_users_models("stale-undo-first-users");
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        let undone = rollback(&write);
+        assert!(undone.success, "{}: {:?}", undone.message, undone.failed);
+        let config = env.read_config();
+        assert_eq!(config["model"], "mine/large");
+        assert_eq!(config["small_model"], "mine/small");
+        assert_eq!(config["agent"]["inspector"]["model"], "mine/pin");
+    }
+
+    #[test]
+    fn the_recovery_of_an_interrupted_first_write_takes_the_model_it_added_out() {
+        let env = Env::new("stale-undo-unrecorded");
+        // Another surface first, so the snapshot is a state without the record.
+        env.apply_surfaces(&["open_code_rules"]);
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        set_override("main/one", "main/small", None);
+        let first = env.apply();
+        let edited =
+            env.read_config_with(|config| config["provider"]["mine"] = json!({"later": 1}));
+        env.write_config(&edited);
+        // As a crash right after the write of `opencode.json`: no digest of its output was saved,
+        // and the state is the one from before the transaction.
+        let path = super::replaced_values::manifest_path_of(&first.transaction_id);
+        let mut manifest: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        manifest["transaction_status"] = json!("applying");
+        fs::write(
+            crate::managed_state::managed_state_path(&env.ws),
+            fs::read(path.with_file_name("managed-state.previous.json")).unwrap(),
+        )
+        .unwrap();
+        let wanted = serde_json::to_value(ArtifactId::OpenCodeConfig).unwrap();
+        for op in manifest["operations"].as_array_mut().unwrap() {
+            if op["artifact"] == wanted {
+                let op = op.as_object_mut().unwrap();
+                op.insert("apply_status".into(), json!("in_flight"));
+                op.insert("validation_status".into(), json!("pending"));
+                op.remove("post_apply_digest");
+                op.remove("post_apply_full_digest");
+                op.remove("post_apply_ordered_digest");
+            }
+        }
+        fs::write(&path, manifest.to_string()).unwrap();
+        let _ = apply_setup(vec![SURFACE.to_string()], false, None, None);
+        let manifest: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let op = manifest["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["artifact"] == wanted)
+            .unwrap();
+        assert_eq!(op["rollback_status"], "restored", "{manifest}");
+        assert_eq!(
+            env.read_config(),
+            json!({"provider": {"mine": {"later": 1}}})
+        );
+    }
+
+    #[test]
+    fn a_role_model_only_the_per_path_record_proves_comes_back_and_every_reader_agrees() {
+        let (env, _) = override_over_the_users_models("stale-role-disagree");
+        // The record loses its role models: by them the pins are the user's, by the per-path
+        // fields the app's.
+        let mut state = crate::managed_state::read_managed_state(&env.ws).unwrap();
+        for record in &mut state.artifacts {
+            record.role_models.clear();
+        }
+        crate::managed_state::write_managed_state_atomic(&env.ws, &state).unwrap();
+        reset();
+        let plan = preview();
+        assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+        let lines = review(&plan);
+        for path in ["model", "small_model", "agent.inspector.model"] {
+            assert!(lines.contains(&restored_line(path)), "{path}: {lines:?}");
+        }
+        let health =
+            crate::commands::compute_opencode_health(&env.home, Some(&env.ws), None, [true; 3]);
+        assert_eq!(
+            health.config_diverged_keys,
+            ["agent.inspector.model", "model", "small_model"]
+        );
+        env.apply();
+        let config = env.read_config();
+        assert_eq!(config["agent"]["inspector"]["model"], "mine/pin");
+        // The other pins are not proven the app's by the role models: they stay.
+        assert_eq!(config["agent"]["scribe"]["model"], "cheap/fast");
+        super::assert_config_synced();
+        let health =
+            crate::commands::compute_opencode_health(&env.home, Some(&env.ws), None, [true; 3]);
+        assert!(
+            health.config_diverged_keys.is_empty(),
+            "{:?}",
+            health.config_diverged_keys
+        );
+    }
+
+    #[test]
+    fn a_stale_model_equal_to_the_users_earlier_one_stays_and_is_no_change() {
+        let env = Env::new("stale-equal");
+        env.write_config(&json!({"model": "mine/large"}));
+        set_override("main/large", "", None);
+        env.apply();
+        assert!(env.record().replaced.contains_key("model"));
+        // The override now names the model the user had.
+        set_override("mine/large", "", None);
+        env.apply();
+        reset();
+        super::assert_config_synced();
+        assert_eq!(env.read_config()["model"], "mine/large");
+    }
+
+    /// The one way an earlier override of the app's ends up recorded as the user's earlier
+    /// model: a first write whose rollback kept the file leaves no record, and the next write
+    /// goes over the model without one. An uninstall then puts that model back. Pinned as it
+    /// is; the release notes say so.
+    #[test]
+    fn an_override_left_by_a_kept_first_write_is_recorded_as_the_users_model() {
+        let env = Env::new("stale-route-kept");
+        // Another surface first, so the snapshot is a state without the record.
+        env.apply_surfaces(&["open_code_rules"]);
+        env.write_config(&json!({"provider": {"mine": {}}}));
+        set_override("main/one", "main/small", None);
+        let first = env.apply();
+        let edited = env.read_config_with(|config| config["snapshot"] = json!(false));
+        env.write_config(&edited);
+        crash_and_recover(
+            &env,
+            &first,
+            Crash::AfterStateWrite,
+            &ArtifactId::OpenCodeConfig,
+        );
+        assert!(env.record_of(&ArtifactId::OpenCodeConfig).is_none());
+        assert_eq!(env.read_config()["model"], "main/one");
+        set_override("main/two", "main/small", None);
+        env.apply();
+        assert_eq!(
+            env.record().replaced["model"].digest,
+            digest(&json!("main/one"))
+        );
+        let view = preview_uninstall().expect("uninstall preview");
+        let result = apply_uninstall(view.plan_fingerprint, view.preview_token).expect("uninstall");
+        assert!(result.success, "{}", result.message);
+        assert_eq!(env.read_config()["model"], "main/one");
     }
 }

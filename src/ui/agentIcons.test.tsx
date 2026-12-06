@@ -50,7 +50,7 @@ describe("AgentIcon", () => {
 
   it("says the decision in words and gives it its own badge", () => {
     render(<AgentIcon harness="cursor" state="decide" />);
-    expect(screen.getByRole("img", { name: "Cursor, Needs your decision" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Grok Build desktop, Needs your decision" })).toBeTruthy();
   });
 
   it("can be decorative when the name and the state stand beside it, or carry its own name", () => {

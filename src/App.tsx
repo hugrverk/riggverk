@@ -103,14 +103,18 @@ function AppShell() {
     packLibrary,
     packError,
     forgetPack,
+    preferPackSkill,
     skillChoices,
     setSkillsEnabled,
+    setBundledEnabled,
     commentPolicy,
     setCommentPolicy,
     answerStyle,
     setAnswerStyle,
     decisionStyle,
     setDecisionStyle,
+    ownRules,
+    setOwnRules,
     activeSkillId,
     activeSkillContent,
     readSkill,
@@ -821,6 +825,11 @@ function AppShell() {
             onOpenFolder={openDefaultWorkspaceFolder}
             backupCount={backups.length}
             onOpenBackupsFolder={openBackupsFolder}
+            onSetBundledEnabled={setBundledEnabled}
+            onChooseSkills={() => {
+              void setGuardedLibrarySourceType("skills");
+              void switchView("library");
+            }}
           />
         )}
 
@@ -925,14 +934,18 @@ function AppShell() {
             packLibrary={packLibrary}
             packError={packError}
             onForgetPack={forgetPack}
+            onPreferPackSkill={preferPackSkill}
             skillChoices={skillChoices}
             onSetSkillsEnabled={setSkillsEnabled}
+            onSetBundledEnabled={setBundledEnabled}
             commentPolicy={commentPolicy}
             onSetCommentPolicy={setCommentPolicy}
             answerStyle={answerStyle}
             onSetAnswerStyle={setAnswerStyle}
             decisionStyle={decisionStyle}
             onSetDecisionStyle={setDecisionStyle}
+            ownRules={ownRules}
+            onSetOwnRules={setOwnRules}
             onPreviewImport={previewSkillImport}
             onCommitImport={commitSkillImport}
             onSetImportedRouting={setImportedSkillRouting}

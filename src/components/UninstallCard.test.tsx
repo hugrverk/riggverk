@@ -116,7 +116,7 @@ describe("UninstallCard", () => {
       preserved: [],
       merged: [],
       edited: [
-        { label: "Cursor Playwright configuration", path: "/home/u/.cursor/mcp.json" },
+        { label: "Grok Build desktop Playwright configuration", path: "/home/u/.cursor/mcp.json" },
         { label: "Grok Playwright MCP entry", path: "/home/u/.grok/config.toml" },
       ],
     } satisfies UninstallPlanView);

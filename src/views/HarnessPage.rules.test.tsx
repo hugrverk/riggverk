@@ -885,7 +885,7 @@ describe("Cursor", () => {
     });
     renderInFrame(<CursorView {...p} runtimeHealth={null} />);
     expect(screen.queryByLabelText("Rules file")).toBeNull();
-    act(() => screen.getByRole("region", { name: "Cursor" }).focus());
+    act(() => screen.getByRole("region", { name: "Grok Build desktop" }).focus());
     expect(keyHints().queryByRole("button", { name: /diff|convert|leave/ })).toBeNull();
   });
 });
