@@ -791,7 +791,7 @@ check_linux() {
 }
 
 cmd_publish() {
-  local allow_newer=0 no_linux=0
+  local allow_newer=0 no_linux=0 ignored
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) dry_run=1 ;;
@@ -815,6 +815,11 @@ cmd_publish() {
     problem "node_modules is not what package-lock.json locks (npm ci)"
   fi
   require_clean_main
+  # The build bundles resources/default-workspace from disk, so a file git ignores there would ship in the app.
+  ignored="$(git ls-files --others --ignored --exclude-standard -- resources/default-workspace)" ||
+    fail "git ls-files failed in resources/default-workspace"
+  [ -z "$ignored" ] ||
+    problem "resources/default-workspace holds files git ignores, which the build would bundle: ${ignored//$'\n'/, }"
 
   step "version and notes"
   check_version_and_notes "$allow_newer"
@@ -964,7 +969,7 @@ build_linux_for_ci() {
   trap 'exit 130' INT TERM
 
   step "build"
-  scripts/linux-build.sh --out "$tmp_dir/build"
+  scripts/linux-build.sh --out "$tmp_dir/build" --no-cache-volumes
 
   step "release files"
   stage_linux_packages "$tmp_dir/build" "$out" "$commit"
@@ -1029,7 +1034,7 @@ cmd_build_linux() {
 
   if [ "$dry_run" -eq 1 ]; then
     step "build"
-    would "build: scripts/linux-build.sh (AppImage, deb and rpm of $commit in the Ubuntu 22.04 image)"
+    would "build: scripts/linux-build.sh --no-cache-volumes (AppImage, deb and rpm of $commit in the Ubuntu 22.04 image)"
     would "name them Riggverk-v${version:-VERSION}-linux-x86_64.AppImage, Riggverk-v${version:-VERSION}-linux-amd64.deb and Riggverk-v${version:-VERSION}-linux-x86_64.rpm in a temporary folder, and write linux-build.json (version, commit, SHA-256) next to them"
     would "sign that linux-build.json with $key (ssh-keygen -Y sign -n $linux_namespace) and check the signature against $linux_signers"
     would "replace $linux_dir with the signed files once the signature verifies, so $linux_dir/linux-build.json is the new stamp"
@@ -1044,7 +1049,7 @@ cmd_build_linux() {
   build_dir="$tmp_dir/build"
 
   step "build"
-  scripts/linux-build.sh --out "$build_dir"
+  scripts/linux-build.sh --out "$build_dir" --no-cache-volumes
 
   # Assembled and signed in $staging; release/linux is replaced only once the signature verifies, so a failed or
   # cancelled signing keeps the build that was there.

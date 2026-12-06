@@ -386,8 +386,9 @@ fn prune_empty_tables(value: &mut toml::Value) -> bool {
 const LEGACY_PROFILE_PATHS: [&str; 2] = ["profiles.safe", "profiles.workspace-write"];
 
 /// The config without any key the render may touch, and without empty tables: what must come out
-/// of the render exactly as it went in.
-fn user_part(config: &toml::Value) -> toml::Value {
+/// of the render exactly as it went in. The render itself checks this too
+/// (`render_codex_config_managed_projection`).
+pub(crate) fn user_part(config: &toml::Value) -> toml::Value {
     let mut rest = config.clone();
     for path in CODEX_KEEPABLE_PATHS
         .iter()

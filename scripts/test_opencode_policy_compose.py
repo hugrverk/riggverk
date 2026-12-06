@@ -533,15 +533,16 @@ class TestArchitect(unittest.TestCase):
             ("git status", "allow"),
             ("git diff", "allow"),
             ("git diff --stat", "allow"),
-            ("git add src/a.ts", "allow"),
-            ("git commit -m x", "allow"),
             ("npm test", "allow"),
+            # The delegate never stages or commits on this route; the lead commits in Collect.
+            ("git add src/a.ts", "deny"),
+            ("git commit -m x", "deny"),
             ("git add -f .env", "deny"),
             ("git add --force .env", "deny"),
             ("git add src/a.ts -f", "deny"),
             ("git commit --allow-empty --file=.env", "deny"),
             ("git commit --allow-empty -F .env", "deny"),
-            ("git add -''f .env", "allow"),  # residual: quoting hides the option from any literal deny
+            ("git add -''f .env", "deny"),
             ("export GIT_CONFIG_COUNT=0; git status", "allow"),  # residual: `export` is not checked
             ("git diff --output=x", "deny"),
             ("git diff --out''put=x", "deny"),
@@ -556,6 +557,23 @@ class TestArchitect(unittest.TestCase):
         for command, expected in cases:
             with self.subTest(command=command):
                 self.assertEqual(effective_bash_action(perm, command), expected)
+
+    def test_delegate_recipe_opencode_agent_denies_other_option_spellings(self) -> None:
+        # git 2.54 accepts each of these as the denied option: a unique long-option prefix
+        # (`--fil=` for `--file=`, `--forc` for `--force`) and a bundled short flag (`-Af`).
+        import re
+
+        recipes = REPO_ROOT / "resources" / "default-workspace" / "skills" / "delegate" / "delegate-recipes.md"
+        match = re.search(r"OPENCODE_CONFIG_CONTENT='(\{.*?\})' \\\n", recipes.read_text(encoding="utf-8"))
+        self.assertIsNotNone(match)
+        perm = json.loads(match.group(1))["agent"]["riggverk-delegate"]["permission"]
+        for command in (
+            "git commit --allow-empty --fil=/etc/hosts",
+            "git add --forc .env",
+            "git add -Af .env",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(effective_bash_action(perm, command), "deny")
 
     def test_read_denies_credential_config(self) -> None:
         for path, expected in READ_ACTIONS:
