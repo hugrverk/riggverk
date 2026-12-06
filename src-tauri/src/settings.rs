@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
-use std::io::Write;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 static SETTINGS_WRITE_MUTEX: Mutex<()> = Mutex::new(());
@@ -425,6 +424,19 @@ fn settings_file() -> Result<PathBuf, String> {
     )
 }
 
+/// Refuses the app data folder that holds `settings` when another user could change it
+/// ([`crate::path_safety::check_private_folder`]). A missing folder passes: there is nothing to
+/// read yet, and a save creates it owner-only.
+fn check_settings_folder(settings: &Path) -> Result<(), String> {
+    let Some(folder) = settings.parent() else {
+        return Ok(());
+    };
+    match fs::symlink_metadata(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => crate::path_safety::check_private_folder(folder, "app data folder"),
+    }
+}
+
 fn backup_corrupt_settings_file(path: &PathBuf) -> Result<(), String> {
     if !path.is_file() {
         return Ok(());
@@ -439,6 +451,8 @@ fn backup_corrupt_settings_file(path: &PathBuf) -> Result<(), String> {
 }
 
 fn read_settings_from_path(path: &PathBuf, recover_corrupt: bool) -> Result<DiskLoad, String> {
+    // A file in a folder another user could change is not trusted: read as an unreadable file.
+    check_settings_folder(path).map_err(|error| format!("read settings: {error}"))?;
     let json = match fs::read_to_string(path) {
         Ok(json) => json,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -498,6 +512,7 @@ pub fn load() -> AppSettings {
 /// "which harnesses are enabled" is never answered from a fallback.
 pub fn try_load() -> Result<AppSettings, String> {
     let path = settings_file()?;
+    check_settings_folder(&path).map_err(|error| format!("read settings: {error}"))?;
     let json = match fs::read_to_string(&path) {
         Ok(json) => json,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -605,24 +620,23 @@ pub fn save_with_revision_check(
     })
 }
 
+/// Writes `settings.json` with [`crate::safe_filesystem::write_regular_file_atomic`]: a unique
+/// temporary file created new, never through a link. The app data folder is created owner-only
+/// when missing, and a save is refused when another user could change it.
 fn save_inner(settings: &mut AppSettings) -> Result<AppSettings, String> {
     normalize_for_save(settings)?;
 
     let path = settings_file()?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("cannot create settings dir: {}", e))?;
-    }
+    let folder = path
+        .parent()
+        .ok_or_else(|| format!("settings file has no folder: {}", path.display()))?;
+    crate::safe_filesystem::create_private_leaf_directory(folder)
+        .map_err(|e| format!("cannot create settings dir: {e}"))?;
+    crate::path_safety::check_private_folder(folder, "app data folder")
+        .map_err(|e| format!("write settings: {e}"))?;
     let json = serde_json::to_string_pretty(settings).map_err(|e| format!("serialize: {}", e))?;
-    let temp_path = path.with_extension("json.tmp");
-    {
-        let mut file =
-            File::create(&temp_path).map_err(|e| format!("write settings temp: {}", e))?;
-        file.write_all(json.as_bytes())
-            .map_err(|e| format!("write settings temp: {}", e))?;
-        file.sync_all()
-            .map_err(|e| format!("sync settings temp: {}", e))?;
-    }
-    fs::rename(&temp_path, &path).map_err(|e| format!("write settings: {}", e))?;
+    crate::safe_filesystem::write_regular_file_atomic(&path, json.as_bytes(), folder)
+        .map_err(|e| format!("write settings: {e}"))?;
     Ok(settings.clone())
 }
 
@@ -1404,6 +1418,25 @@ mod tests {
                 result.is_err(),
                 "saved into an app data folder everyone can write: {result:?}"
             );
+        });
+    }
+
+    /// A settings file in an app data folder everyone can write is read as an unreadable file:
+    /// `load` gives the defaults, `try_load` and the snapshot fail, and nothing is renamed.
+    #[cfg(unix)]
+    #[test]
+    fn load_does_not_trust_a_file_in_an_app_data_folder_others_can_write() {
+        use std::os::unix::fs::PermissionsExt;
+        with_temp_home(|dir| {
+            write_settings_file(dir, r#"{"appearance":"light","workspace_path":null}"#);
+            let path = settings_path_for_home(dir);
+            let app_data = path.parent().expect("app data dir").to_path_buf();
+            fs::set_permissions(&app_data, fs::Permissions::from_mode(0o777)).expect("chmod");
+
+            assert_eq!(load(), AppSettings::default());
+            assert!(super::try_load().is_err());
+            assert!(get_settings_snapshot().is_err());
+            assert!(path.is_file(), "the file stays where it is");
         });
     }
 
