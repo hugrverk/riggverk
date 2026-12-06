@@ -40,7 +40,7 @@ Before proposing a direction, inspect repository reality:
 - screenshots or live UI when available
 - existing motion, density, and state handling
 
-Preserve a mature product design system when one exists. Do not fall back to generic AI SaaS styling (purple gradients, interchangeable card stacks, stock dashboard chrome) unless the task explicitly requests a redesign. Other signs of generic AI-made design, to avoid unless the product already uses them: gradient text, same-size icon-heading-text cards as the page structure, a big number over a small label as the hero, glass or blur as decoration, a colored stripe down one side of a rounded box, emoji or text glyphs standing in for icons.
+Preserve a mature product design system when one exists. For each visible choice (color, type, layout, components, copy, motion), ask which option is this product's own, taken from its subject, tokens or existing screens. A default nobody chose is the tell: gradient text, identical icon cards, a big-number hero, decorative glass, a stripe down one side of a box, emoji as icons, everything centered, the same spacing and radius everywhere, invented content (fake testimonials, round numbers, placeholder names), and missing empty, error and loading states. The brief and a mature product language win over this list. One such choice alone is not a defect; a cluster is.
 
 ## Design thesis
 
