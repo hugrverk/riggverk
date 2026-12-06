@@ -29,7 +29,7 @@ Releases are on [GitHub Releases](https://github.com/hugrverk/riggverk/releases/
 
 **Linux** (x86_64, glibc 2.35 or newer, such as Ubuntu 22.04 and Fedora 36 or later; needs WebKitGTK 4.1): an AppImage, a deb and an rpm of the same build.
 
-- AppImage: `chmod +x Riggverk-v<version>-linux-x86_64.AppImage` and run it. Keep it in a folder you can write to (such as `~/Applications`): it updates itself in place.
+- AppImage: `chmod +x Riggverk-v<version>-linux-x86_64.AppImage` and run it. Keep it in a folder of your own that only you can write to (such as `~/Applications`, not `/tmp`): it updates itself in place.
 - deb: `sudo apt install ./Riggverk-v<version>-linux-amd64.deb`. rpm: `sudo dnf install ./Riggverk-v<version>-linux-x86_64.rpm`. Both install `riggverk` and pull in WebKitGTK. A package install tells you when a new version is out, but never asks for an administrator password: install the next package the same way.
 
 ## Command line

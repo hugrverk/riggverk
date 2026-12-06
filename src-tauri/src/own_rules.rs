@@ -258,26 +258,45 @@ fn read_own_text(artifact: &ArtifactId, path: &Path) -> Result<String, &'static 
     Ok(own)
 }
 
-/// Refuses a control character (but tab) or an invisible format character in the user's own text:
-/// a diff shows nothing for it, so the review that copies it into every other agent would too. A
-/// zero-width joiner, which emoji sequences use, is allowed.
+/// Refuses a control character (but tab) or a character that shows as nothing in the user's own
+/// text (the set the routing reader refuses, [`crate::pack_routing::is_invisible_in_routing`]): a diff
+/// shows nothing for it, so the review that copies it into every other agent would too. Two emoji
+/// characters are allowed: the zero-width joiner, and a text or emoji presentation selector (U+FE0E,
+/// U+FE0F) right after a visible character that is not ASCII, as in U+2764 U+FE0F.
 fn hidden_characters(text: &str) -> Result<(), &'static str> {
-    let hidden = |c: char| {
-        (c.is_control() && c != '\t' && c != '\n')
-            || (c != '\u{200D}' && crate::pack_routing::is_invisible_format(c))
-    };
-    if text.chars().any(hidden) {
-        return Err(
-            "holds a control or invisible character a diff would not show; remove it there",
-        );
+    let invisible = |c: char| c != '\u{200D}' && crate::pack_routing::is_invisible_in_routing(c);
+    let mut previous: Option<char> = None;
+    for c in text.chars() {
+        let presentation_of_visible = matches!(c, '\u{FE0E}' | '\u{FE0F}')
+            && previous.is_some_and(|p| {
+                !p.is_ascii()
+                    && !p.is_control()
+                    && !p.is_whitespace()
+                    && p != '\u{200D}'
+                    && !crate::pack_routing::is_invisible_in_routing(p)
+            });
+        if (c.is_control() && c != '\t' && c != '\n') || (invisible(c) && !presentation_of_visible)
+        {
+            return Err(
+                "holds a control or invisible character a diff would not show; remove it there",
+            );
+        }
+        previous = Some(c);
     }
     Ok(())
 }
 
 /// The first line (1-based) of `text` with an `@` that Claude Code reads as a file import: one at the
-/// start of a word, outside code fences and code spans.
+/// start of a word, outside code fences and code spans. Code spans follow CommonMark within a line: a
+/// run of N backticks opens a span only when a later run of exactly N closes it, an unclosed run is
+/// literal text, and a backslash outside a span makes the punctuation after it literal. A closed span
+/// counts as a word break, since the text after it starts anew for a Markdown reader. A span may also
+/// close on a later line of the same paragraph, so after a line that leaves a run unclosed every `@`
+/// at a word start or right after a backtick, inside a span or not, counts until a blank line or a
+/// fence.
 fn claude_import_line(text: &str) -> Option<usize> {
     let mut fence: Option<crate::rules_block::Fence> = None;
+    let mut dangling = false;
     for (index, line) in text.lines().enumerate() {
         if let Some(open) = &fence {
             if open.closed_by(line) {
@@ -287,20 +306,94 @@ fn claude_import_line(text: &str) -> Option<usize> {
         }
         if let Some(opened) = crate::rules_block::Fence::opened_by(line) {
             fence = Some(opened);
+            dangling = false;
             continue;
         }
-        let mut in_code = false;
-        let mut previous = ' ';
-        for c in line.chars() {
-            if c == '`' {
-                in_code = !in_code;
-            } else if c == '@' && !in_code && previous.is_whitespace() {
-                return Some(index + 1);
-            }
-            previous = c;
+        if line.trim().is_empty() {
+            dangling = false;
+            continue;
         }
+        let scan = scan_line(line);
+        if scan.import_outside_code || (dangling && at_word_or_backtick(line)) {
+            return Some(index + 1);
+        }
+        dangling |= scan.unclosed_run;
     }
     None
+}
+
+/// Whether `line` holds an `@` at its start or after whitespace or a backtick, code spans included.
+fn at_word_or_backtick(line: &str) -> bool {
+    let mut previous = ' ';
+    line.chars().any(|c| {
+        let found = c == '@' && (previous.is_whitespace() || previous == '`');
+        previous = c;
+        found
+    })
+}
+
+/// What [`claude_import_line`] reads from one line outside a fence.
+struct LineScan {
+    /// A word-start `@` outside every code span of the line.
+    import_outside_code: bool,
+    /// A backtick run outside a span that no later run of the line closes.
+    unclosed_run: bool,
+}
+
+fn scan_line(line: &str) -> LineScan {
+    let chars: Vec<char> = line.chars().collect();
+    let run_at = |start: usize| chars[start..].iter().take_while(|&&c| c == '`').count();
+    let mut scan = LineScan {
+        import_outside_code: false,
+        unclosed_run: false,
+    };
+    let mut previous = ' ';
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && chars.get(i + 1).is_some_and(char::is_ascii_punctuation) {
+            previous = chars[i + 1];
+            i += 2;
+            continue;
+        }
+        if c != '`' {
+            if c == '@' && previous.is_whitespace() {
+                scan.import_outside_code = true;
+            }
+            previous = c;
+            i += 1;
+            continue;
+        }
+        let n = run_at(i);
+        // The span closes at the next maximal run of exactly n backticks.
+        let mut j = i + n;
+        let close = loop {
+            if j >= chars.len() {
+                break None;
+            }
+            if chars[j] != '`' {
+                j += 1;
+                continue;
+            }
+            let m = run_at(j);
+            if m == n {
+                break Some(j);
+            }
+            j += m;
+        };
+        match close {
+            Some(close) => {
+                previous = ' ';
+                i = close + n;
+            }
+            None => {
+                scan.unclosed_run = true;
+                previous = '`';
+                i += n;
+            }
+        }
+    }
+    scan
 }
 
 #[cfg(unix)]
@@ -477,6 +570,20 @@ mod tests {
             ("- Mail me at a@b.se.", None),
             ("- Use `@decorators` sparingly.", None),
             ("```\n@inside a fence\n```", None),
+            // A span closes only at a run of as many backticks as opened it.
+            ("- Run `git log @x` first.", None),
+            ("- Write `` ` @x `` there.", None),
+            ("- \\\\`code @x` here.", None),
+            ("- `a` @x `b`", Some(1)),
+            ("- `` a ` @x", Some(1)),
+            ("- `a\\` @x", Some(1)),
+            ("- `x`@notes/today.md", Some(1)),
+            // A run left open may close on a later line of the paragraph, but not past a blank line.
+            ("a `\nb ` @x `", Some(2)),
+            ("a `\nb `@x` c", Some(2)),
+            ("a `\nb`@x", Some(2)),
+            ("a `\nb \\`@x", Some(2)),
+            ("a `\n\nUse `@x` here.", None),
         ] {
             assert_eq!(claude_import_line(text), line, "{text}");
             codex.text = Ok(text.to_string());
@@ -493,6 +600,29 @@ mod tests {
             )
             .is_ok());
         }
+        // CommonMark leaves each `@` below outside any code span: an unmatched backtick, a
+        // backslash-escaped backtick and a double-backtick span that holds a single backtick.
+        let mut missed = Vec::new();
+        for text in [
+            "Use ` for code @notes/today.md",
+            "\\` @notes/today.md",
+            "``a`b`` @notes/today.md",
+        ] {
+            codex.text = Ok(text.to_string());
+            let claude = compose_for(
+                Some(&ArtifactId::ClaudeRules),
+                "# Base\n".into(),
+                Some(&codex),
+            );
+            if claude_import_line(text) != Some(1) || claude.is_ok() {
+                missed.push(format!(
+                    "{text:?}: line {:?}, written {:?}",
+                    claude_import_line(text),
+                    claude.map(|out| out.contains("@notes/today.md"))
+                ));
+            }
+        }
+        assert!(missed.is_empty(), "imports not refused: {missed:#?}");
     }
 
     #[test]
@@ -508,6 +638,35 @@ mod tests {
         }
         for text in ["tab\there", "emoji \u{1F468}\u{200D}\u{1F4BB}", "åäö"] {
             assert!(hidden_characters(text).is_ok(), "{text:?}");
+        }
+        // Default-ignorables the routing reader refuses (is_invisible_in_routing) show as nothing too.
+        let missed: Vec<&str> = ["a\u{E0100}b", "a\u{FE0F}b", "\u{3164}", "a\u{034F}b"]
+            .into_iter()
+            .filter(|text| hidden_characters(text).is_ok())
+            .collect();
+        assert!(missed.is_empty(), "hidden characters allowed: {missed:?}");
+        // A presentation selector right after a visible non-ASCII character is part of an emoji.
+        for text in [
+            "love \u{2764}\u{FE0F}",
+            "text \u{2764}\u{FE0E}",
+            "eye \u{1F441}\u{FE0F}\u{200D}\u{1F5E8}\u{FE0F}",
+        ] {
+            assert!(hidden_characters(text).is_ok(), "{text:?}");
+        }
+        // Anywhere else it shows as nothing: after ASCII, at a start, after a joiner or a selector.
+        for text in [
+            "a\u{FE0E}b",
+            "1\u{FE0F}\u{20E3}",
+            " \u{FE0F}",
+            "\u{FE0F}",
+            "x\n\u{FE0F}",
+            "a\u{200D}\u{FE0F}",
+            "\u{2764}\u{FE0F}\u{FE0E}\u{FE0F}",
+            "\u{2764}\u{FE00}",
+            "\u{00A0}\u{FE0F}",
+            "\u{3000}\u{FE0F}",
+        ] {
+            assert!(hidden_characters(text).is_err(), "{text:?}");
         }
     }
 

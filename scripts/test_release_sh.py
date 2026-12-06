@@ -4,6 +4,7 @@
 The repository gets a bare local origin, a few merged pull requests, and stand-ins for gh, npm, cargo, rustup,
 codesign, ditto, hdiutil, lipo, security (the Keychain), uname, podman and scripts/linux-build.sh, so nothing real is
 built, pushed, uploaded or read from the Keychain. A dry run must also leave the repository untouched.
+LinuxBuildInputTests runs a copy of the real scripts/linux-build.sh with stand-ins for podman and uname.
 """
 
 from __future__ import annotations
@@ -139,6 +140,32 @@ for name in "Riggverk_${version}_amd64.AppImage" "Riggverk_${version}_amd64.deb"
   printf 'package %s\\n' "$name" >"$2/$name"
 done
 echo "linux-build stub ran" >>"$LINUX_BUILD_STUB_LOG"
+printf '%s\\n' "$*" >>"$LINUX_BUILD_STUB_ARGS"
+"""
+
+# podman for scripts/linux-build.sh: rootless, builds no image, and `run` records its arguments, takes the commit
+# on stdin and leaves the three packages in the folder mounted at /out.
+PODMAN_STUB = """#!/usr/bin/env bash
+case "$1" in
+  info) echo true ;;
+  build) ;;
+  run)
+    printf '%s\\n' "$@" >"$PODMAN_STUB_LOG"
+    cat >/dev/null
+    out=""
+    previous=""
+    for arg in "$@"; do
+      if [ "$previous" = "--volume" ]; then
+        case "$arg" in *:/out:Z) out="${arg%:/out:Z}" ;; esac
+      fi
+      previous="$arg"
+    done
+    for name in Riggverk_2026.1.1_amd64.AppImage Riggverk_2026.1.1_amd64.deb Riggverk-2026.1.1-1.x86_64.rpm; do
+      : >"$out/$name"
+    done
+    ;;
+  *) echo "podman stub: unexpected call: $*" >&2; exit 3 ;;
+esac
 """
 
 today = datetime.date.today()
@@ -168,6 +195,7 @@ class ReleaseShTests(unittest.TestCase):
         self.security_log = base / "security.log"
         self.stub(bin_dir / "uname", UNAME_STUB)
         self.linux_build_log = base / "linux-build.log"
+        self.linux_build_args = base / "linux-build-args.log"
         # publish finds Linux packages of HEAD in release/linux unless a test turns this off.
         self.linux_packages = True
         # Throwaway SSH keys: the builder is listed in scripts/linux-build-signers, the outsider is not.
@@ -185,6 +213,7 @@ class ReleaseShTests(unittest.TestCase):
             "SECURITY_STUB_LOG": str(self.security_log),
             "NPM_STUB_LOG": str(self.npm_log),
             "LINUX_BUILD_STUB_LOG": str(self.linux_build_log),
+            "LINUX_BUILD_STUB_ARGS": str(self.linux_build_args),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_SYSTEM": os.devnull,
             "GIT_AUTHOR_NAME": "t",
@@ -649,6 +678,27 @@ class ReleaseShTests(unittest.TestCase):
         self.assertEqual(missing.returncode, 1)
         self.assertIn("node_modules has no .package-lock.json", missing.stderr)
 
+    def test_publish_refuses_ignored_files_in_the_bundle(self) -> None:
+        # Tauri bundles resources/default-workspace from disk; a file git ignores there ships in the signed app.
+        bundle = self.repo / "resources/default-workspace/templates"
+        bundle.mkdir(parents=True)
+        (bundle / "tracked.md").write_text("tracked\n")
+        self.git("add", "resources")
+        self.git("commit", "-q", "-m", "add a bundled template")
+        self.merge_release_pr(NEXT)
+        exclude = self.repo / ".git/info/exclude"
+        exclude.write_text(exclude.read_text() + "*.pem\n")
+        (bundle / "visible.txt").write_text("not ignored\n")
+        untracked = self.release("publish", "--dry-run")
+        (bundle / "visible.txt").unlink()
+        (bundle / "x.pem").write_text("ignored\n")
+
+        ignored = self.release("publish", "--dry-run")
+
+        self.assertEqual(untracked.returncode, 1, "control: an untracked, not ignored file is refused")
+        self.assertEqual(ignored.returncode, 1, ignored.stdout)
+        self.assertIn("x.pem", ignored.stderr)
+
     def test_publish_refuses_stale_bundled_notes(self) -> None:
         self.merge_release_pr(NEXT)
         notes = self.repo / f"release-notes/{NEXT}.md"
@@ -719,6 +769,7 @@ class ReleaseShTests(unittest.TestCase):
 
         self.assertEqual(built.returncode, 0, built.stderr)
         self.assertEqual(self.linux_build_log.read_text(), "linux-build stub ran\n")
+        self.assertIn("--no-cache-volumes", self.linux_build_args.read_text().split())
         stamp = json.loads((self.repo / "release/linux/linux-build.json").read_text())
         self.assertEqual(stamp["version"], NEXT)
         self.assertEqual(stamp["commit"], self.git("rev-parse", "HEAD").strip())
@@ -941,6 +992,7 @@ class ReleaseShTests(unittest.TestCase):
         )
         stamp = json.loads((out / "linux-build.json").read_text())
         self.assertEqual((stamp["version"], stamp["commit"]), (NEXT, self.git("rev-parse", "HEAD").strip()))
+        self.assertIn("--no-cache-volumes", self.linux_build_args.read_text().split())
         self.assertFalse(self.gh_log.exists())
         self.assertFalse((self.repo / "release").exists())
 
@@ -1046,6 +1098,63 @@ class ReleaseShTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("is missing or empty", result.stderr)
         self.assertEqual(self.release("build-linux", "--nope").returncode, 1)
+
+
+class LinuxBuildInputTests(unittest.TestCase):
+    """What reaches the Linux packages publish signs for the updater: no state from earlier builds."""
+
+    def run_linux_build(self, *args: str) -> list[str]:
+        """The --volume values scripts/linux-build.sh hands `podman run` in a throwaway repository with stub podman."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        bin_dir, repo = base / "bin", base / "repo"
+        bin_dir.mkdir()
+        for name, text in (("podman", PODMAN_STUB), ("uname", UNAME_STUB)):
+            ReleaseShTests.stub(bin_dir / name, text)
+        (bin_dir / "python3").symlink_to(sys.executable)
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "src-tauri").mkdir()
+        shutil.copy(ROOT / "scripts/linux-build.sh", repo / "scripts/linux-build.sh")
+        (repo / "src-tauri/tauri.conf.json").write_text('{"version": "2026.1.1"}\n')
+        env = {
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "PODMAN_STUB_LOG": str(base / "podman-run.log"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.invalid",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        }
+        for command in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "root"]):
+            subprocess.run(["git", *command], cwd=repo, env=env, check=True, capture_output=True)
+        result = subprocess.run(
+            ["bash", "scripts/linux-build.sh", "--out", str(base / "out"), *args],
+            cwd=repo, env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run_args = (base / "podman-run.log").read_text().splitlines()
+        return [value for flag, value in zip(run_args, run_args[1:]) if flag == "--volume"]
+
+    def test_build_linux_uses_fresh_cache_volumes(self) -> None:
+        # build-linux runs scripts/linux-build.sh --no-cache-volumes (ReleaseShTests checks it passes the switch); a
+        # fixed-name volume mounted writable would let one build leave crate sources or bundler tools for the next,
+        # signed one. A plain run keeps its caches.
+        def persistent(volumes: list[str]) -> list[str]:
+            """Named volumes (not host paths) mounted without `ro`."""
+            return [v for v in volumes if not v.startswith("/") and "ro" not in (v.split(":") + [""])[2].split(",")]
+
+        release = self.run_linux_build("--no-cache-volumes")
+        plain = self.run_linux_build()
+
+        self.assertEqual(persistent(release), [], "fixed-name volumes mounted writable into the release build")
+        self.assertEqual([v.split(":")[1] for v in release], ["/out"])
+        self.assertEqual(
+            [v.split(":")[0] for v in persistent(plain)],
+            ["riggverk-linux-cargo-registry", "riggverk-linux-npm-cache", "riggverk-linux-tauri-cache"],
+        )
 
 
 if __name__ == "__main__":
