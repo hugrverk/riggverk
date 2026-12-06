@@ -532,6 +532,17 @@ mod tests {
         for text in ["tab\there", "emoji \u{1F468}\u{200D}\u{1F4BB}", "åäö"] {
             assert!(hidden_characters(text).is_ok(), "{text:?}");
         }
+        // Default-ignorables the routing reader refuses (is_invisible_in_routing) show as nothing too.
+        let missed: Vec<&str> = [
+            "a\u{E0100}b",
+            "a\u{FE0F}b",
+            "\u{3164}",
+            "a\u{034F}b",
+        ]
+        .into_iter()
+        .filter(|text| hidden_characters(text).is_ok())
+        .collect();
+        assert!(missed.is_empty(), "hidden characters allowed: {missed:?}");
     }
 
     #[test]
