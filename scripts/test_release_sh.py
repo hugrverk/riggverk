@@ -1066,5 +1066,37 @@ class ReleaseShTests(unittest.TestCase):
         self.assertEqual(self.release("build-linux", "--nope").returncode, 1)
 
 
+def shell_commands(relative: str) -> str:
+    """A shell-like script of the repository without its comment lines."""
+    text = (ROOT / relative).read_text(encoding="utf-8")
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+
+class LinuxBuildInputTests(unittest.TestCase):
+    """What reaches the Linux packages publish signs for the updater: pinned inputs, no state from earlier builds."""
+
+    def test_build_linux_uses_fresh_cache_volumes(self) -> None:
+        # build-linux runs scripts/linux-build.sh, which also builds any clean HEAD; a fixed-name volume mounted
+        # writable lets one build leave crate sources or bundler tools for the next, signed one.
+        mounts = re.findall(r'--volume\s+"?([^\s"]+?)"?:(/[^\s:"]+)(?::([^\s"]+))?', shell_commands("scripts/linux-build.sh"))
+        persistent = [
+            f"{source}:{target}"
+            for source, target, options in mounts
+            if "/" not in source and "$" not in source and "ro" not in options.split(",")
+        ]
+
+        self.assertEqual(persistent, [], "fixed-name volumes mounted writable into the release build")
+
+    def test_linux_build_pins_appimage_tools(self) -> None:
+        # Fix guard: the Tauri bundler fetches these from a `continuous` tag; each needs a SHA-256 pin like Node's.
+        commands = shell_commands("scripts/linux-build.Containerfile")
+        for tool in ("AppRun", "linuxdeploy", "linuxdeploy-plugin-appimage"):
+            key = re.sub(r"[^A-Z0-9]", "_", tool.upper())
+            with self.subTest(tool=tool):
+                self.assertIsNotNone(
+                    re.search(rf"{key}_SHA256=[0-9a-f]{{64}}", commands), f"no {key}_SHA256 pin in the Containerfile"
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
