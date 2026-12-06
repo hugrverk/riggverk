@@ -290,8 +290,9 @@ fn hidden_characters(text: &str) -> Result<(), &'static str> {
 /// run of N backticks opens a span only when a later run of exactly N closes it, an unclosed run is
 /// literal text, and a backslash outside a span makes the punctuation after it literal. A closed span
 /// counts as a word break, since the text after it starts anew for a Markdown reader. A span may also
-/// close on a later line of the same paragraph, so after a line that leaves a run unclosed every
-/// word-start `@`, inside a span or not, counts until a blank line or a fence.
+/// close on a later line of the same paragraph, so after a line that leaves a run unclosed every `@`
+/// at a word start or right after a backtick, inside a span or not, counts until a blank line or a
+/// fence.
 fn claude_import_line(text: &str) -> Option<usize> {
     let mut fence: Option<crate::rules_block::Fence> = None;
     let mut dangling = false;
@@ -312,7 +313,7 @@ fn claude_import_line(text: &str) -> Option<usize> {
             continue;
         }
         let scan = scan_line(line);
-        if scan.import_outside_code || (dangling && scan.word_start_at) {
+        if scan.import_outside_code || (dangling && at_word_or_backtick(line)) {
             return Some(index + 1);
         }
         dangling |= scan.unclosed_run;
@@ -320,12 +321,20 @@ fn claude_import_line(text: &str) -> Option<usize> {
     None
 }
 
+/// Whether `line` holds an `@` at its start or after whitespace or a backtick, code spans included.
+fn at_word_or_backtick(line: &str) -> bool {
+    let mut previous = ' ';
+    line.chars().any(|c| {
+        let found = c == '@' && (previous.is_whitespace() || previous == '`');
+        previous = c;
+        found
+    })
+}
+
 /// What [`claude_import_line`] reads from one line outside a fence.
 struct LineScan {
     /// A word-start `@` outside every code span of the line.
     import_outside_code: bool,
-    /// A word-start `@` anywhere on the line, code spans included.
-    word_start_at: bool,
     /// A backtick run outside a span that no later run of the line closes.
     unclosed_run: bool,
 }
@@ -335,7 +344,6 @@ fn scan_line(line: &str) -> LineScan {
     let run_at = |start: usize| chars[start..].iter().take_while(|&&c| c == '`').count();
     let mut scan = LineScan {
         import_outside_code: false,
-        word_start_at: false,
         unclosed_run: false,
     };
     let mut previous = ' ';
@@ -350,7 +358,6 @@ fn scan_line(line: &str) -> LineScan {
         if c != '`' {
             if c == '@' && previous.is_whitespace() {
                 scan.import_outside_code = true;
-                scan.word_start_at = true;
             }
             previous = c;
             i += 1;
@@ -375,11 +382,6 @@ fn scan_line(line: &str) -> LineScan {
         };
         match close {
             Some(close) => {
-                let mut inner_previous = ' ';
-                for &inner in &chars[i + n..close] {
-                    scan.word_start_at |= inner == '@' && inner_previous.is_whitespace();
-                    inner_previous = inner;
-                }
                 previous = ' ';
                 i = close + n;
             }
@@ -578,6 +580,8 @@ mod tests {
             // A run left open may close on a later line of the paragraph, but not past a blank line.
             ("a `\nb ` @x `", Some(2)),
             ("a `\nb `@x` c", Some(2)),
+            ("a `\nb`@x", Some(2)),
+            ("a `\nb \\`@x", Some(2)),
             ("a `\n\nUse `@x` here.", None),
         ] {
             assert_eq!(claude_import_line(text), line, "{text}");
