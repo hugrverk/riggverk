@@ -649,6 +649,24 @@ class ReleaseShTests(unittest.TestCase):
         self.assertEqual(missing.returncode, 1)
         self.assertIn("node_modules has no .package-lock.json", missing.stderr)
 
+    def test_publish_refuses_ignored_files_in_the_bundle(self) -> None:
+        # Tauri bundles resources/default-workspace from disk; a file git ignores there ships in the signed app.
+        self.merge_release_pr(NEXT)
+        bundle = self.repo / "resources/default-workspace/templates"
+        bundle.mkdir(parents=True)
+        exclude = self.repo / ".git/info/exclude"
+        exclude.write_text(exclude.read_text() + "*.pem\n")
+        (bundle / "visible.txt").write_text("not ignored\n")
+        untracked = self.release("publish", "--dry-run")
+        (bundle / "visible.txt").unlink()
+        (bundle / "x.pem").write_text("ignored\n")
+
+        ignored = self.release("publish", "--dry-run")
+
+        self.assertEqual(untracked.returncode, 1, "control: an untracked, not ignored file is refused")
+        self.assertEqual(ignored.returncode, 1, ignored.stdout)
+        self.assertIn("x.pem", ignored.stderr)
+
     def test_publish_refuses_stale_bundled_notes(self) -> None:
         self.merge_release_pr(NEXT)
         notes = self.repo / f"release-notes/{NEXT}.md"
