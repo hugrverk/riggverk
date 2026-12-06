@@ -3119,6 +3119,19 @@ fn test_validate_model_id_rejects_invalid_patterns() {
 }
 
 #[test]
+fn test_model_ids_reject_config_substitution_tokens() {
+    // OpenCode may expand `{env:NAME}` and `{file:PATH}` in config text (not verified here). A
+    // catalog id that carries one must not reach `opencode.json` as a model value.
+    for id in ["prov/{env:RIGGVERK_MARKER}", "prov/{file:./f}"] {
+        assert!(
+            parse_opencode_models_output(&format!("{id}\n")).is_empty(),
+            "catalog kept {id}"
+        );
+        assert!(validate_model_id(id).is_err(), "validator accepted {id}");
+    }
+}
+
+#[test]
 fn test_update_opencode_model_selection_writes_override_not_template() {
     // Verify that update_opencode_model_selection writes the override file
     // and does NOT mutate workspace templates.
