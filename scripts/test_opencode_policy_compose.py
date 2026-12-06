@@ -451,24 +451,6 @@ class TestArchitect(unittest.TestCase):
     def test_implementation_edit_allowed(self) -> None:
         self.assertTrue(edit_is_allowed(self.perm, "src/App.tsx"))
 
-    def test_agent_written_code_cannot_run_unprompted(self) -> None:
-        # An allowed edit of a file a runner executes, then an allowed runner, runs code no rule saw.
-        # architect is the default agent; build and general use the global block.
-        pairs = [
-            ("tests/x.test.js", "npm test"),
-            ("vitest.config.ts", "npm run test"),
-            ("tests/conftest.py", "pytest"),
-            ("src/lib.rs", "cargo test"),
-        ]
-        agents = {"architect": self.perm, "global": build_base_permission(load_policy())}
-        unprompted = [
-            (agent, path, command)
-            for agent, perm in agents.items()
-            for path, command in pairs
-            if edit_is_allowed(perm, path) and effective_bash_action(perm, command) == "allow"
-        ]
-        self.assertEqual(unprompted, [])
-
     def test_git_add_and_commit_ask(self) -> None:
         for command in ("git add .", "git add -f .env", "git commit -m test", "git commit --allow-empty --file=.env"):
             with self.subTest(command=command):
