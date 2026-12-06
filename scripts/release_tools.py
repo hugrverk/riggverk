@@ -247,7 +247,8 @@ def check_node_modules(root: Path = ROOT) -> None:
     """Refuse a node_modules that is not what package-lock.json locks.
 
     npm records what it installed in node_modules/.package-lock.json. Every locked package must be there at
-    its locked version, except optional ones npm skips on this platform, and nothing else may be.
+    its locked version, from its locked tarball (`resolved` and `integrity`, where the lock has them), except
+    optional ones npm skips on this platform, and nothing else may be.
     """
     hidden_path = root / "node_modules" / ".package-lock.json"
     if not hidden_path.is_file():
@@ -269,6 +270,11 @@ def check_node_modules(root: Path = ROOT) -> None:
                 problems.append(f"{name} is missing")
         elif installed[name].get("version") != entry.get("version"):
             problems.append(f"{name} is {installed[name].get('version')}, locked {entry.get('version')}")
+        else:
+            # The same version from another tarball is another package; the values stay out of the message.
+            differ = [key for key in ("resolved", "integrity") if key in entry and installed[name].get(key) != entry[key]]
+            if differ:
+                problems.append(f"{name} has another {' and '.join(differ)} than the lock")
     problems.extend(f"{name} is not in the lock" for name in sorted(set(installed) - set(locked)))
     if problems:
         shown = "; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
