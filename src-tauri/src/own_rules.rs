@@ -493,6 +493,29 @@ mod tests {
             )
             .is_ok());
         }
+        // CommonMark leaves each `@` below outside any code span: an unmatched backtick, a
+        // backslash-escaped backtick and a double-backtick span that holds a single backtick.
+        let mut missed = Vec::new();
+        for text in [
+            "Use ` for code @notes/today.md",
+            "\\` @notes/today.md",
+            "``a`b`` @notes/today.md",
+        ] {
+            codex.text = Ok(text.to_string());
+            let claude = compose_for(
+                Some(&ArtifactId::ClaudeRules),
+                "# Base\n".into(),
+                Some(&codex),
+            );
+            if claude_import_line(text) != Some(1) || claude.is_ok() {
+                missed.push(format!(
+                    "{text:?}: line {:?}, written {:?}",
+                    claude_import_line(text),
+                    claude.map(|out| out.contains("@notes/today.md"))
+                ));
+            }
+        }
+        assert!(missed.is_empty(), "imports not refused: {missed:#?}");
     }
 
     #[test]
