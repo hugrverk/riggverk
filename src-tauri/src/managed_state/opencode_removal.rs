@@ -1003,6 +1003,33 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_restriction_with_an_earlier_value_stays_while_the_global_block_stays() {
+        let plan = json!({"edit": {"*": "deny"}});
+        let earlier = json!({"edit": "ask"});
+        let installed = json!({
+            "permission": {"edit": {"*": "allow"}},
+            "agent": {"plan": {"permission": plan.clone()}}
+        });
+        let backups = BTreeMap::from([(
+            "7".to_string(),
+            object(json!({"agent": {"plan": {"permission": earlier.clone()}}})),
+        )]);
+        let known = knows(
+            &[("agent.plan.permission", plan)],
+            &[],
+            &[("agent.plan.permission", earlier, "7")],
+            &[],
+        );
+        let removal = remove(&installed, &known, &backups);
+        assert_eq!(
+            removal.outcomes,
+            outcomes(&[("agent.plan.permission", PathOutcome::LeftWithGlobal)])
+        );
+        assert_eq!(text(&removal.config), text(&object(installed)));
+        assert!(!removal.changes_values());
+    }
+
+    #[test]
     fn agent_restrictions_go_with_a_global_permission_that_goes_or_is_restored() {
         let global = json!({"edit": {"*": "ask"}});
         let earlier = json!({"edit": "ask"});
