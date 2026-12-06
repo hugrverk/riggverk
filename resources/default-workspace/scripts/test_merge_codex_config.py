@@ -847,7 +847,8 @@ def test_permission_profiles_preserve_sandbox_in_both_merge_scripts() -> None:
 # ── Line separators inside comments stay inside comments ──
 
 # str.splitlines() breaks on these, TOML (tomllib, the Rust toml crate) keeps them in a comment.
-COMMENT_LINE_SEPARATORS = (" ", " ", "\u0085")
+# A fix may keep them (split on LF only) or refuse the file; it must never make the tail live.
+COMMENT_LINE_SEPARATORS = ("\u2028", "\u2029", "\u0085")
 
 
 def test_line_separator_in_comment_stays_a_comment_in_rollback_render() -> None:
@@ -865,7 +866,11 @@ def test_line_separator_in_comment_stays_a_comment_in_rollback_render() -> None:
             assert "mcp_servers" not in tomllib.loads(installed_text)
 
             result = run_script(str(installed), str(backup), "--render-rollback-managed")
-            assert result.returncode == 0, result.stderr
+            if result.returncode != 0:
+                # Refusing the file is a correct outcome too: nothing rendered, nothing changed.
+                assert result.stdout == "", result.stdout
+                assert installed.read_text(encoding="utf-8") == installed_text
+                continue
             parsed = tomllib.loads(result.stdout)
             assert "mcp_servers" not in parsed, (
                 f"comment text after {sep!r} became a live table: {parsed.get('mcp_servers')}"
@@ -890,8 +895,11 @@ def test_line_separator_in_comment_stays_a_comment_in_routing_apply() -> None:
             result = run_routing(
                 str(target), str(managed), "--apply", "--backup-dir", str(tmp / "backup")
             )
-            assert result.returncode == 0, result.stderr
             content = target.read_text(encoding="utf-8")
+            if result.returncode != 0:
+                # Refusing the file is a correct outcome too, as long as it is left as it was.
+                assert content == installed_text
+                continue
             parsed = tomllib.loads(content)
             assert "notify" not in parsed, (
                 f"comment text after {sep!r} became a live key: notify = {parsed.get('notify')}"

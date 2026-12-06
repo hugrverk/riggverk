@@ -1617,8 +1617,16 @@ apps._default.default_tools_approval_mode = "prompt"
 
         let rendered =
             render_codex_config_managed_projection(&bundled_workspace_root(), &dest, &source);
+        let after = fs::read_to_string(&dest).expect("read installed");
         cleanup(&dir);
-        let rendered = rendered.expect("render");
+        assert_eq!(
+            after, installed,
+            "the render must not touch the installed file"
+        );
+        // Refusing the file is a correct outcome too; the separator must never open a new line.
+        let Ok(rendered) = rendered else {
+            return;
+        };
 
         let parsed = rendered.parse::<toml::Value>().expect("valid toml");
         assert!(
