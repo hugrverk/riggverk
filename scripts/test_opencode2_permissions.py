@@ -167,14 +167,15 @@ DELEGATE_V2_CASES = [
     ("git status", "allow"),
     ("git diff", "allow"),
     ("git diff --stat", "allow"),
-    ("git diff --cached", "allow"),
     ("npm test", "allow"),
-    ("git add src/a.ts", "allow"),
-    ("git add src/a.ts src/b.ts", "allow"),
-    ('git commit -m "feat(x): subject"', "allow"),
-    ('git commit -m "feat(x): subject" -m "Body line."', "allow"),
-    ("git add -''f .env", "allow"),  # residual, as on 1.x: quoting hides the option from a literal deny
     ("export GIT_CONFIG_COUNT=0; git status", "allow"),  # residual, as on 1.x: `export` is not asked
+    # The delegate never stages or commits on this route, as on 1.x; the lead commits in Collect.
+    ("git diff --cached", "deny"),
+    ("git add src/a.ts", "deny"),
+    ("git add src/a.ts src/b.ts", "deny"),
+    ('git commit -m "feat(x): subject"', "deny"),
+    ('git commit -m "feat(x): subject" -m "Body line."', "deny"),
+    ("git add -''f .env", "deny"),
     ("git add -f .env", "deny"),
     ("git add --force .env", "deny"),
     ("git add src/a.ts -f", "deny"),
@@ -185,7 +186,7 @@ DELEGATE_V2_CASES = [
     ("git difftool", "deny"),
     ("git push", "deny"),
     ("git log -1", "deny"),
-    # Scanned, not refused; the inner `cat` and `-F` fall to the `*` deny, as on 1.x.
+    # Scanned, not refused; every command in them falls to the `*` deny, as on 1.x.
     ("git commit -m \"$(cat <<'EOF'\nfeat(x): subject\n\nbody\nEOF\n)\"", "deny"),
     ("git commit -F - <<'EOF'\nfeat(x): subject\nEOF", "deny"),
 ]
