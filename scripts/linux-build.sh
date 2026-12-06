@@ -8,9 +8,9 @@
 #
 # Needs rootless podman on a Linux x86_64 host. The container gets `git archive HEAD`, never the working tree, so
 # uncommitted changes and old build output cannot reach the packages; a clean tree is required so the packages are
-# exactly the commit printed at the end. Cargo, npm and the Tauri bundler tools are cached in podman volumes, which
-# every build mounts writable; --no-cache-volumes mounts none, so nothing from an earlier build can reach the packages
-# (scripts/release.sh build-linux always passes it).
+# exactly the commit printed at the end. Cargo, npm and the Tauri bundler tools are cached in podman volumes, which a
+# plain run mounts writable; --no-cache-volumes mounts no volume an earlier build wrote (scripts/release.sh build-linux
+# always passes it).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

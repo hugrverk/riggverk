@@ -4,6 +4,7 @@
 The repository gets a bare local origin, a few merged pull requests, and stand-ins for gh, npm, cargo, rustup,
 codesign, ditto, hdiutil, lipo, security (the Keychain), uname, podman and scripts/linux-build.sh, so nothing real is
 built, pushed, uploaded or read from the Keychain. A dry run must also leave the repository untouched.
+LinuxBuildInputTests runs a copy of the real scripts/linux-build.sh with stand-ins for podman and uname.
 """
 
 from __future__ import annotations
