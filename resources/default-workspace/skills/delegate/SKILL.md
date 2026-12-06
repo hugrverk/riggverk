@@ -67,6 +67,8 @@ If anything here is impossible or contradicts the code, stop and report `BLOCKED
 Report: the commits you made or the files you changed, each command you ran with its result, and anything not done. Last line: `STATUS: DONE` or `STATUS: BLOCKED`.
 ```
 
+Keep only the Git sentence for the route in use; with both, the delegate reads a contradiction.
+
 Never put secrets, tokens, env values, credential-bearing config, private URLs or personal data in a brief: it goes to another vendor's model and into its session logs. Name a variable, never its value.
 
 ## Run
