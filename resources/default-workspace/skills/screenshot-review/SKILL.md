@@ -56,6 +56,19 @@ Done when: each issue has a root-cause hypothesis, the likely cause or file (a f
 - PDFs and exports: clipped margins or overflowing tables, and substituted fonts when the fonts were not embedded.
 - Verify by re-rendering or re-exporting and comparing at the size it is read (screen, projector, print).
 
+## Generic AI look
+
+Flag it only when several tells cluster in one screen; one alone is a choice, not a defect.
+
+- Color and surface: stock gradients, gradient text, neon glow, decorative glass.
+- Type: one default face for everything, an accent word in the headline.
+- Layout: everything centered, identical icon cards, the same spacing and radius everywhere.
+- Components: emoji as icons, a side stripe on a box, every button primary.
+- Content: invented testimonials, round numbers, placeholder names, slogan headlines.
+- States: no empty, error or loading state.
+
+For each flagged tell, name what this product would choose instead, taken from its tokens, subject or existing screens. Existing product language wins over this list. Never rank these findings above usability or accessibility issues.
+
 ## Output
 
 - Screenshot context.
