@@ -258,18 +258,29 @@ fn read_own_text(artifact: &ArtifactId, path: &Path) -> Result<String, &'static 
     Ok(own)
 }
 
-/// Refuses a control character (but tab) or an invisible format character in the user's own text:
-/// a diff shows nothing for it, so the review that copies it into every other agent would too. A
-/// zero-width joiner, which emoji sequences use, is allowed.
+/// Refuses a control character (but tab) or a character that shows as nothing in the user's own
+/// text (the set the routing reader refuses, [`crate::pack_routing::is_invisible_in_routing`]): a diff
+/// shows nothing for it, so the review that copies it into every other agent would too. Two emoji
+/// characters are allowed: the zero-width joiner, and a text or emoji presentation selector (U+FE0E,
+/// U+FE0F) right after a visible character that is not ASCII, as in U+2764 U+FE0F.
 fn hidden_characters(text: &str) -> Result<(), &'static str> {
-    let hidden = |c: char| {
-        (c.is_control() && c != '\t' && c != '\n')
-            || (c != '\u{200D}' && crate::pack_routing::is_invisible_format(c))
-    };
-    if text.chars().any(hidden) {
-        return Err(
-            "holds a control or invisible character a diff would not show; remove it there",
-        );
+    let invisible = |c: char| c != '\u{200D}' && crate::pack_routing::is_invisible_in_routing(c);
+    let mut previous: Option<char> = None;
+    for c in text.chars() {
+        let presentation_of_visible = matches!(c, '\u{FE0E}' | '\u{FE0F}')
+            && previous.is_some_and(|p| {
+                !p.is_ascii()
+                    && !p.is_control()
+                    && p != '\u{200D}'
+                    && !crate::pack_routing::is_invisible_in_routing(p)
+            });
+        if (c.is_control() && c != '\t' && c != '\n') || (invisible(c) && !presentation_of_visible)
+        {
+            return Err(
+                "holds a control or invisible character a diff would not show; remove it there",
+            );
+        }
+        previous = Some(c);
     }
     Ok(())
 }
@@ -624,16 +635,32 @@ mod tests {
             assert!(hidden_characters(text).is_ok(), "{text:?}");
         }
         // Default-ignorables the routing reader refuses (is_invisible_in_routing) show as nothing too.
-        let missed: Vec<&str> = [
-            "a\u{E0100}b",
-            "a\u{FE0F}b",
-            "\u{3164}",
-            "a\u{034F}b",
-        ]
-        .into_iter()
-        .filter(|text| hidden_characters(text).is_ok())
-        .collect();
+        let missed: Vec<&str> = ["a\u{E0100}b", "a\u{FE0F}b", "\u{3164}", "a\u{034F}b"]
+            .into_iter()
+            .filter(|text| hidden_characters(text).is_ok())
+            .collect();
         assert!(missed.is_empty(), "hidden characters allowed: {missed:?}");
+        // A presentation selector right after a visible non-ASCII character is part of an emoji.
+        for text in [
+            "love \u{2764}\u{FE0F}",
+            "text \u{2764}\u{FE0E}",
+            "eye \u{1F441}\u{FE0F}\u{200D}\u{1F5E8}\u{FE0F}",
+        ] {
+            assert!(hidden_characters(text).is_ok(), "{text:?}");
+        }
+        // Anywhere else it shows as nothing: after ASCII, at a start, after a joiner or a selector.
+        for text in [
+            "a\u{FE0E}b",
+            "1\u{FE0F}\u{20E3}",
+            " \u{FE0F}",
+            "\u{FE0F}",
+            "x\n\u{FE0F}",
+            "a\u{200D}\u{FE0F}",
+            "\u{2764}\u{FE0F}\u{FE0E}\u{FE0F}",
+            "\u{2764}\u{FE00}",
+        ] {
+            assert!(hidden_characters(text).is_err(), "{text:?}");
+        }
     }
 
     #[test]
