@@ -533,15 +533,16 @@ class TestArchitect(unittest.TestCase):
             ("git status", "allow"),
             ("git diff", "allow"),
             ("git diff --stat", "allow"),
-            ("git add src/a.ts", "allow"),
-            ("git commit -m x", "allow"),
             ("npm test", "allow"),
+            # The delegate never stages or commits on this route; the lead commits in Collect.
+            ("git add src/a.ts", "deny"),
+            ("git commit -m x", "deny"),
             ("git add -f .env", "deny"),
             ("git add --force .env", "deny"),
             ("git add src/a.ts -f", "deny"),
             ("git commit --allow-empty --file=.env", "deny"),
             ("git commit --allow-empty -F .env", "deny"),
-            ("git add -''f .env", "allow"),  # residual: quoting hides the option from any literal deny
+            ("git add -''f .env", "deny"),
             ("export GIT_CONFIG_COUNT=0; git status", "allow"),  # residual: `export` is not checked
             ("git diff --output=x", "deny"),
             ("git diff --out''put=x", "deny"),
