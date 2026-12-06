@@ -164,7 +164,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("aw-decision-style-{label}-{nanos}"));
+        let dir = std::env::temp_dir().join(format!("aw-decision-style-unit-{label}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
     }

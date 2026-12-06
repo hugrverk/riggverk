@@ -811,7 +811,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("aw-claude-settings-{label}-{n}"));
+        let dir = std::env::temp_dir().join(format!("aw-claude-settings-unit-{label}-{n}"));
         fs::create_dir_all(&dir).expect("temp dir");
         dir
     }

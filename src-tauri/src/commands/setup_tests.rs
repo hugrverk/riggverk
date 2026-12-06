@@ -944,12 +944,18 @@ fn apply_empty_plan_returns_valid_transaction_id() {
 // ── Explicit rollback persistence and resume ──
 
 fn rollback_test_fixture() -> (PathBuf, PathBuf, PathBuf, String) {
+    // nextest runs each test in its own process, and two processes can read the same clock
+    // value: the process id and a counter keep the folder apart from every other call.
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let n = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    // The process id keeps two test processes that start in the same clock tick apart.
-    let base = std::env::temp_dir().join(format!("aw-rollback-test-{}-{n}", std::process::id()));
+    let base = std::env::temp_dir().join(format!(
+        "aw-rollback-test-{}-{sequence}-{n}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&base);
     let home = base.join("home");
     // A workspace folder of its own: the rollback writes state into it, and the bundle is

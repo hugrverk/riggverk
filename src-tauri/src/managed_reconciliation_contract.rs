@@ -41,7 +41,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        std::env::temp_dir().join(format!("aw-recon-{label}-{n}"))
+        std::env::temp_dir().join(format!("aw-recon-{label}-{}-{n}", std::process::id()))
     }
 
     fn surface_id_string(id: SetupSurfaceId) -> String {
