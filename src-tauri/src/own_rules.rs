@@ -271,6 +271,7 @@ fn hidden_characters(text: &str) -> Result<(), &'static str> {
             && previous.is_some_and(|p| {
                 !p.is_ascii()
                     && !p.is_control()
+                    && !p.is_whitespace()
                     && p != '\u{200D}'
                     && !crate::pack_routing::is_invisible_in_routing(p)
             });
@@ -662,6 +663,8 @@ mod tests {
             "a\u{200D}\u{FE0F}",
             "\u{2764}\u{FE0F}\u{FE0E}\u{FE0F}",
             "\u{2764}\u{FE00}",
+            "\u{00A0}\u{FE0F}",
+            "\u{3000}\u{FE0F}",
         ] {
             assert!(hidden_characters(text).is_err(), "{text:?}");
         }
