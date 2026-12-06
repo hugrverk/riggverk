@@ -37,14 +37,18 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 pub const MOVE_TO_APPLICATIONS: &str =
     "Move Riggverk to Applications first, then open it from there. It is running from a disk image or a quarantined download, where it cannot be replaced.";
+/// The app or its folder is not writable for this user; the app never asks for an administrator password instead.
+pub const APP_NOT_WRITABLE: &str =
+    "Your account cannot change Riggverk or the folder it is in, so it cannot be replaced there. Ask whoever installed it to install the new version, or move it to a folder you can write to and open it from there.";
 #[cfg(not(target_os = "linux"))]
 pub const NOT_INSTALLED: &str = "Updates apply to an installed Riggverk.app only.";
 #[cfg(target_os = "linux")]
 pub const NOT_INSTALLED: &str = "Updates apply to the Riggverk AppImage only.";
-/// The AppImage is replaced by a new file next to it, so its folder must be writable.
+/// The plugin moves the running AppImage into a temporary folder and writes the new one at its path, so the folder
+/// must be the user's own: writable by the user and by no one else.
 #[cfg(target_os = "linux")]
 pub const MOVE_APPIMAGE: &str =
-    "Move the Riggverk AppImage to a folder you can write to, such as ~/Applications, then open it from there.";
+    "Move the Riggverk AppImage to a folder of your own that only you can write to, such as ~/Applications, then open it from there.";
 /// A .deb or .rpm install belongs to the package manager; the app never asks for an administrator password.
 #[cfg(target_os = "linux")]
 pub const PACKAGE_INSTALLED: &str =
@@ -117,7 +121,8 @@ pub enum UpdateCheck {
         date: Option<String>,
         /// The app bundle the update replaces, `~/...` when under the home folder.
         app_path: Option<String>,
-        /// Why this copy cannot be replaced (run from a disk image, translocated); the review says so.
+        /// Why this copy cannot be replaced (run from a disk image, translocated, in a folder the user cannot write
+        /// or, for the AppImage, one others can write); the review says so.
         blocked: Option<String>,
     },
 }
@@ -178,7 +183,9 @@ pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
 }
 
 /// Why the app at `bundle` cannot be replaced in place: App Translocation (a quarantined download opened where it
-/// lies runs from a randomized read-only mount) or a read-only volume (the disk image itself).
+/// lies runs from a randomized read-only mount), a read-only volume (the disk image itself), or a bundle or folder
+/// this user cannot write. The plugin would install into the last one with administrator rights, which the app never
+/// asks for.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn install_blocker(bundle: &Path) -> Option<&'static str> {
     let translocated = bundle
@@ -187,7 +194,53 @@ pub fn install_blocker(bundle: &Path) -> Option<&'static str> {
     if translocated || read_only_volume(bundle) {
         return Some(MOVE_TO_APPLICATIONS);
     }
+    let folder = bundle.parent().unwrap_or(Path::new("/"));
+    if !writable(bundle) || !writable(folder) {
+        return Some(APP_NOT_WRITABLE);
+    }
     None
+}
+
+/// Whether this user can write `path` (`access(W_OK)`, which also reads ACLs and read-only mounts).
+#[cfg(unix)]
+fn writable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `c_path` is a valid NUL-terminated string.
+    unsafe { libc::access(c_path.as_ptr(), libc::W_OK) == 0 }
+}
+
+#[cfg(not(unix))]
+fn writable(_path: &Path) -> bool {
+    true
+}
+
+/// Whether `folder` is this user's own: the user can write it, it belongs to the user, and no one else can write
+/// it, the user's private group aside (the rule the data folder follows, [`crate::path_safety::own_folder_rule`]).
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn own_folder(folder: &Path) -> bool {
+    use crate::path_safety::{own_folder_rule, user_private_gid, DirOwnership};
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::metadata(folder) else {
+        return false;
+    };
+    let ownership = DirOwnership {
+        uid: meta.uid(),
+        gid: meta.gid(),
+        mode: meta.mode(),
+    };
+    let private_group = Some(ownership.gid) == user_private_gid();
+    meta.is_dir()
+        && writable(folder)
+        && own_folder_rule(
+            ownership,
+            crate::skill_sources::effective_uid(),
+            private_group,
+        )
+        .is_ok()
 }
 
 #[cfg(unix)]
@@ -212,18 +265,14 @@ fn read_only_volume(_path: &Path) -> bool {
     false
 }
 
-/// Why the AppImage at `appimage` cannot be replaced in place: its folder is not writable for this user (a system
-/// folder, a read-only mount).
+/// Why the AppImage at `appimage` cannot be replaced in place: its folder is not this user's own ([`own_folder`]).
+/// The plugin moves the running AppImage away and writes the new one at the same path, so the folder must be one
+/// this user can write (not a system folder or a read-only mount) and no other user can (not `/tmp` or another
+/// shared folder, where someone else could take the name in between).
 #[cfg(target_os = "linux")]
 pub fn appimage_blocker(appimage: &Path) -> Option<&'static str> {
-    use std::os::unix::ffi::OsStrExt;
     let folder = appimage.parent().unwrap_or(Path::new("/"));
-    let Ok(c_folder) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
-        return Some(MOVE_APPIMAGE);
-    };
-    // SAFETY: `c_folder` is a valid NUL-terminated string.
-    let writable = unsafe { libc::access(c_folder.as_ptr(), libc::W_OK) } == 0;
-    (!writable).then_some(MOVE_APPIMAGE)
+    (!own_folder(folder)).then_some(MOVE_APPIMAGE)
 }
 
 /// Where this app runs from and whether it can be replaced there: `Err` when it is not an installed bundle.
@@ -548,15 +597,66 @@ mod tests {
             "/private/var/folders/xy/T/AppTranslocation/0A1B2C3D-0000-0000-0000-000000000000/d/Riggverk.app",
         );
         assert_eq!(install_blocker(translocated), Some(MOVE_TO_APPLICATIONS));
-        let writable = std::env::temp_dir();
-        assert_eq!(install_blocker(&writable), None);
+        // The bundle and its folder must be writable, so not the temp dir itself (its parent is `/` on Linux).
+        let folder = scratch_folder("writable-app", 0o700);
+        let bundle = folder.join("Riggverk.app");
+        std::fs::create_dir_all(&bundle).expect("dummy bundle");
+        let blocker = install_blocker(&bundle);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(blocker, None);
+    }
+
+    /// A folder of this test's own under the temp dir, set to `mode` on Unix.
+    fn scratch_folder(label: &str, mode: u32) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("riggverk-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("scratch folder");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode))
+                .expect("scratch folder mode");
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        folder
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_folder_this_user_owns_and_alone_can_write_is_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = scratch_folder("own-folder", 0o700);
+        let own = own_folder(&folder);
+        let mut shared = Vec::new();
+        for mode in [0o1777, 0o777, 0o757] {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode))
+                .expect("shared mode");
+            shared.push((mode, own_folder(&folder)));
+        }
+        let missing = own_folder(&folder.join("missing"));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(own, "a 0700 folder of this user's own");
+        for (mode, own) in shared {
+            assert!(
+                !own,
+                "a folder others can write ({mode:o}) is not the user's own"
+            );
+        }
+        assert!(!missing);
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(!own_folder(Path::new("/usr/bin")), "a system folder");
+        }
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn an_appimage_in_a_folder_it_cannot_write_must_be_moved_first() {
-        let writable = std::env::temp_dir().join("Riggverk.AppImage");
-        assert_eq!(appimage_blocker(&writable), None);
+        // Not the temp dir itself: /tmp is a sticky folder everyone can write (1777).
+        let folder = scratch_folder("own-appimage", 0o700);
+        let writable = folder.join("Riggverk.AppImage");
+        let blocker = appimage_blocker(&writable);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(blocker, None);
         if unsafe { libc::geteuid() } != 0 {
             assert_eq!(
                 appimage_blocker(Path::new("/usr/bin/Riggverk.AppImage")),
