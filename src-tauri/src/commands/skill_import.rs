@@ -1184,13 +1184,13 @@ fn inspect(
         });
     }
     // Any letter case: a case-insensitive volume gives Codex the same file.
-    if files
+    if let Some(path) = files
         .keys()
-        .any(|path| path.eq_ignore_ascii_case("agents/openai.yaml"))
+        .find(|path| path.eq_ignore_ascii_case("agents/openai.yaml"))
     {
         out.flags.push(ImportFlag {
             kind: "openai".to_string(),
-            label: "agents/openai.yaml".to_string(),
+            label: path.clone(),
             detail: "sets when Codex calls the skill by itself and the tools it depends on"
                 .to_string(),
         });
@@ -3094,10 +3094,8 @@ mod tests {
                 "{path}: {:?}",
                 inspected.problems
             );
-            assert!(
-                inspected.flags.iter().any(|flag| flag.kind == "openai"),
-                "{path}"
-            );
+            let flag = inspected.flags.iter().find(|flag| flag.kind == "openai");
+            assert_eq!(flag.map(|flag| flag.label.as_str()), Some(path));
         }
     }
 
