@@ -166,17 +166,17 @@ pub fn run() {
     } else {
         tauri::Builder::default()
     };
+    // Restores the main window's size, position and maximized state when it is created (hidden); setup shows it.
+    // Its own setup reads `.window-state.json` before the app data move below. No build before the plugin wrote
+    // that file, so the move can never bring one in, and the read creates nothing. Left out while the app data
+    // folder is not the user's own (see `window_placement::plugin`).
+    let builder = match window_placement::plugin() {
+        Some(plugin) => builder.plugin(plugin),
+        None => builder,
+    };
     builder
         .plugin(navigation_guard::plugin(dev_url))
         .manage(app_update::UpdateState::default())
-        // Restores the main window's size, position and maximized state when it is created (hidden); setup shows it.
-        // Its own setup reads `.window-state.json` before the app data move below. No build before the plugin wrote
-        // that file, so the move can never bring one in, and the read creates nothing.
-        .plugin(
-            tauri_plugin_window_state::Builder::new()
-                .with_state_flags(window_placement::STATE_FLAGS)
-                .build(),
-        )
         // Quit (Cmd+Q) closes the window so the close guard can ask about unsaved work first; see app_menu.
         .menu(app_menu::build)
         .on_menu_event(app_menu::on_event)

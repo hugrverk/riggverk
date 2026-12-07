@@ -12,7 +12,7 @@
 //! any raw output. The version probe is bounded, parse-only and runs from a fresh
 //! owner-only folder (`opencode_cli::probe_version_with_env`). Like `opencode`, the CLI runs by its
 //! resolved path and only when another user cannot replace it
-//! (`executable_resolver::trusted_executable`); a candidate that fails is passed over.
+//! (`executable_resolver::trusted_launcher`); a candidate that fails is passed over.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -140,7 +140,8 @@ struct FoundCli {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CliSearch {
     found: Option<FoundCli>,
-    passed_over: Option<PathBuf>,
+    /// The first candidate that is not used, and the path that did not pass.
+    passed_over: Option<(PathBuf, PathBuf)>,
 }
 
 /// `v24.14.0` as numbers; nothing else a Node version folder could be called.
@@ -197,8 +198,9 @@ fn nvm_candidates(home: &Path, program: &str) -> Vec<FoundCli> {
 }
 
 /// `program` in each `path_env` folder, then (for the light CLIs only) in nvm, highest version
-/// first: the first candidate [`crate::executable_resolver::trusted_executable`] accepts, resolved,
-/// as for `opencode` and `python3`. A candidate another user could replace is passed over.
+/// first: the first candidate [`crate::executable_resolver::trusted_launcher`] accepts, resolved,
+/// as for `opencode`. A candidate another user could replace, or whose `#!` line runs a program
+/// another user could replace, is passed over.
 fn find_cli(program: &str, path_env: &str, home: Option<&Path>) -> CliSearch {
     let pathext = if cfg!(windows) {
         std::env::var("PATHEXT").ok()
@@ -221,8 +223,15 @@ fn find_cli(program: &str, path_env: &str, home: Option<&Path>) -> CliSearch {
         .flat_map(|home| nvm_candidates(home, program));
     let mut passed_over = None;
     for candidate in on_path.chain(in_nvm) {
-        match crate::executable_resolver::trusted_executable(&candidate.program) {
-            Some(resolved) => {
+        // The `PATH` the probe gives this candidate (see `inspect_cli`).
+        let child_path = match &candidate.source {
+            CliSource::Path => Some(path_env.to_string()),
+            CliSource::Nvm { bin_dir, .. } => path_with_front(bin_dir, path_env),
+        }
+        .unwrap_or_else(|| path_env.to_string());
+        match crate::executable_resolver::trusted_launcher(&candidate.program, child_path.as_ref())
+        {
+            Ok(resolved) => {
                 return CliSearch {
                     found: Some(FoundCli {
                         program: resolved,
@@ -231,8 +240,8 @@ fn find_cli(program: &str, path_env: &str, home: Option<&Path>) -> CliSearch {
                     passed_over: None,
                 };
             }
-            None => {
-                passed_over.get_or_insert(candidate.program);
+            Err(failed) => {
+                passed_over.get_or_insert((candidate.program, failed));
             }
         }
     }
@@ -264,16 +273,16 @@ fn missing_cli(program: &str) -> LightCliHealth {
     }
 }
 
-/// A CLI found only where another user could replace it: it is not run.
-fn passed_over_cli(program: &str, found: &Path) -> LightCliHealth {
+/// A CLI found only where another user could replace it or a program its `#!` line runs
+/// (`failed`): it is not run.
+fn passed_over_cli(program: &str, found: &Path, failed: &Path) -> LightCliHealth {
     LightCliHealth {
         status: "missing".into(),
         version: None,
         source: None,
         detail: format!(
-            "{program} found at {}, but not used: it or a folder above it can be changed by another \
-             user; it must belong to you or root and not be writable by others",
-            found.display()
+            "{program} {}",
+            crate::executable_resolver::not_used_detail(found, failed)
         ),
         checked_version: None,
     }
@@ -290,7 +299,7 @@ fn inspect_cli(
     let search = find_cli(program, path_env, home);
     let Some(found) = search.found else {
         return match search.passed_over {
-            Some(passed_over) => passed_over_cli(program, &passed_over),
+            Some((found, failed)) => passed_over_cli(program, &found, &failed),
             None => missing_cli(program),
         };
     };

@@ -12,7 +12,7 @@ use std::io::Read;
 
 use serde::Deserialize;
 use tauri::{Manager, PhysicalPosition, Runtime};
-use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+use tauri_plugin_window_state::StateFlags;
 
 pub(crate) const MAIN_WINDOW: &str = "main";
 
@@ -21,6 +21,55 @@ pub(crate) const MAIN_WINDOW: &str = "main";
 pub(crate) const STATE_FLAGS: StateFlags = StateFlags::SIZE
     .union(StateFlags::POSITION)
     .union(StateFlags::MAXIMIZED);
+
+/// The state file's name in the app config dir.
+const STATE_FILE: &str = tauri_plugin_window_state::DEFAULT_FILENAME;
+
+/// The plugin, or `None` when the app data folder is not the user's own: the plugin writes the
+/// state file there on quit with a plain write that follows a link and checks no owner, so it is
+/// left out, and the window then opens maximized every time.
+pub(crate) fn plugin<R: Runtime>() -> Option<tauri::plugin::TauriPlugin<R>> {
+    state_folder_is_private().then(|| {
+        tauri_plugin_window_state::Builder::new()
+            .with_state_flags(STATE_FLAGS)
+            .with_filename(STATE_FILE)
+            .build()
+    })
+}
+
+/// Whether the plugin may read and write its file: the app data folder passes the settings rule
+/// ([`crate::path_safety::check_private_folder`]) or is missing with no folder above it another
+/// user can change, the state file is not a link, and so does the folder of the earlier app name
+/// while the startup move can put it in its place. The folder is the app's own
+/// (`platform_paths::app_support_dir`); Tauri's config dir, where the plugin writes, is the same
+/// folder except for an `XDG_CONFIG_HOME` the app refuses (`/`, `..`, surrounding spaces).
+fn state_folder_is_private() -> bool {
+    let env = crate::platform_paths::PlatformEnv::from_process_env();
+    let platform = crate::platform_paths::Platform::current();
+    let (Ok(current), Ok(legacy)) = (
+        crate::platform_paths::app_support_dir(&env, platform),
+        crate::platform_paths::legacy_app_support_dir(&env, platform),
+    ) else {
+        return false;
+    };
+    // The startup move replaces only a missing or empty folder.
+    let movable = std::fs::read_dir(&current).map_or(true, |mut entries| entries.next().is_none());
+    folder_is_private(&current) && (!movable || folder_is_private(&legacy))
+}
+
+fn folder_is_private(folder: &std::path::Path) -> bool {
+    let label = "app data folder";
+    match std::fs::symlink_metadata(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            crate::path_safety::check_folders_above(folder, label).is_ok()
+        }
+        _ => {
+            crate::path_safety::check_private_folder(folder, label).is_ok()
+                && !std::fs::symlink_metadata(folder.join(STATE_FILE))
+                    .is_ok_and(|meta| !meta.is_file())
+        }
+    }
+}
 
 /// The state file holds a few numbers per window; anything larger is not ours and is treated as no state.
 const MAX_STATE_BYTES: u64 = 64 * 1024;
@@ -101,7 +150,10 @@ pub(crate) fn placement(saved: Option<SavedWindow>, displays: &[Rect]) -> Placem
 }
 
 fn read_saved<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<SavedWindow> {
-    let path = app.path().app_config_dir().ok()?.join(app.filename());
+    if !state_folder_is_private() {
+        return None;
+    }
+    let path = app.path().app_config_dir().ok()?.join(STATE_FILE);
     let file = std::fs::File::open(path).ok()?;
     let mut text = String::new();
     file.take(MAX_STATE_BYTES + 1)
