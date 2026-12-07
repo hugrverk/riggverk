@@ -3,7 +3,7 @@ name: review-response
 description: Replies to PR review comments after verifying each claim against the code. Use when a PR has review comments or the user pastes reviewer feedback.
 license: MIT
 compatibility: Uses an authenticated gh CLI, with jq when installed, to read review threads and to post replies the user approved; without it, works from a pasted review.
-allowed-tools: Bash(gh pr diff *)
+allowed-tools: Bash(gh pr diff)
 metadata:
   category: workflow
   risk: medium
@@ -143,7 +143,7 @@ One reply per thread, in the thread, in the language of the PR.
 
 ### Claude Code
 
-- The `allowed-tools` frontmatter key is Claude Code only: it pre-approves only `gh pr diff`. `gh pr view` is left out because a pre-approved prefix would also allow `--jq env`, which prints the environment, `gh api` because it can also post, and `jq`, `git log`, `git diff` and `git show` are left out because a pre-approved prefix would also allow `jq -n env` or `--output=<file>`. Other harnesses ignore the key and ask or allow as configured.
+- The `allowed-tools` frontmatter key is Claude Code only: it pre-approves only `gh pr diff` without arguments, the diff of the current branch's PR. With a number, a URL or `-R` it asks: a URL or `-R` can name another host. `gh pr view` is left out because a pre-approved prefix would also allow `--jq env`, which prints the environment, `gh api` because it can also post, and `jq`, `git log`, `git diff` and `git show` are left out because a pre-approved prefix would also allow `jq -n env` or `--output=<file>`. Other harnesses ignore the key and ask or allow as configured.
 
 ### Light harnesses
 
