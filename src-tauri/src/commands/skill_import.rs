@@ -1183,10 +1183,14 @@ fn inspect(
             },
         });
     }
-    if files.contains_key("agents/openai.yaml") {
+    // Any letter case: a case-insensitive volume gives Codex the same file.
+    if let Some(path) = files
+        .keys()
+        .find(|path| path.eq_ignore_ascii_case("agents/openai.yaml"))
+    {
         out.flags.push(ImportFlag {
             kind: "openai".to_string(),
-            label: "agents/openai.yaml".to_string(),
+            label: path.clone(),
             detail: "sets when Codex calls the skill by itself and the tools it depends on"
                 .to_string(),
         });
@@ -3069,6 +3073,30 @@ mod tests {
             flag.detail
         );
         assert!(!flag.detail.contains("without the executable bit"));
+    }
+
+    #[test]
+    fn the_openai_flag_does_not_depend_on_letter_case() {
+        for path in [
+            "agents/openai.yaml",
+            "Agents/openai.yaml",
+            "agents/OpenAI.yaml",
+        ] {
+            let mut files = BTreeMap::new();
+            files.insert(
+                "SKILL.md".to_string(),
+                b"---\nname: demo\ndescription: Use it.\n---\n# Demo\n".to_vec(),
+            );
+            files.insert(path.to_string(), b"policy: {}\n".to_vec());
+            let inspected = inspect(&files, &BTreeSet::new(), Some("demo"));
+            assert!(
+                inspected.problems.is_empty(),
+                "{path}: {:?}",
+                inspected.problems
+            );
+            let flag = inspected.flags.iter().find(|flag| flag.kind == "openai");
+            assert_eq!(flag.map(|flag| flag.label.as_str()), Some(path));
+        }
     }
 
     #[test]
