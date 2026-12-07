@@ -153,11 +153,11 @@ TAURI_CONF_RULES = (
     Rule(
         "window-state",
         "require",
-        r"tauri_plugin_window_state::Builder::new\(\)\s*\.with_state_flags\(window_placement::STATE_FLAGS\)",
-        ("src-tauri/src/lib.rs",),
+        r"tauri_plugin_window_state::Builder::new\(\)\s*\.with_state_flags\(STATE_FLAGS\)",
+        ("src-tauri/src/window_placement.rs",),
         "the main window's size, position and maximized state must be remembered by tauri-plugin-window-state, "
         "with the flags of window_placement (never fullscreen or visibility)",
-        "tauri_plugin_window_state::Builder::new().with_state_flags(window_placement::STATE_FLAGS)",
+        "tauri_plugin_window_state::Builder::new().with_state_flags(STATE_FLAGS)",
         whole_file=True,
     ),
     Rule(
