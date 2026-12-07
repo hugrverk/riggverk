@@ -150,6 +150,57 @@ pub(crate) fn trusted_executable(path: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The program a script's `#!` line names, from the first 256 bytes of `script`: the interpreter
+/// path, or for `env` the name it looks up on `PATH` (options and `NAME=value` words skipped).
+/// `None` for a file without such a line.
+#[cfg(unix)]
+fn shebang_program(script: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(script)
+        .ok()?
+        .take(256)
+        .read_to_end(&mut head)
+        .ok()?;
+    let line = head
+        .strip_prefix(b"#!")?
+        .split(|byte| *byte == b'\n')
+        .next()?;
+    let line = std::str::from_utf8(line).ok()?;
+    let mut words = line.split_whitespace();
+    let interpreter = words.next()?;
+    if Path::new(interpreter).file_name() != Some(OsStr::new("env")) {
+        return Some(interpreter.to_string());
+    }
+    words
+        .find(|word| !word.starts_with('-') && !word.contains('='))
+        .map(str::to_string)
+}
+
+/// [`trusted_executable`] for a CLI that may be a script: on Unix the program its `#!` line runs
+/// must pass too. For `#!/usr/bin/env node` that is the first `node` on `child_path`, the `PATH`
+/// the CLI will run with: another local user who can replace that `node` would otherwise choose
+/// what runs. An interpreter that is not found is not checked; the CLI then fails to start.
+pub(crate) fn trusted_launcher(path: &Path, child_path: &OsStr) -> Option<PathBuf> {
+    let resolved = trusted_executable(path)?;
+    #[cfg(unix)]
+    if let Some(program) = shebang_program(&resolved) {
+        let found = if program.contains('/') {
+            resolve_executable(&program, "", None)
+        } else {
+            std::env::split_paths(child_path)
+                .filter_map(|dir| dir.to_str().map(str::to_owned))
+                .find_map(|dir| resolve_executable(&program, &dir, None))
+        };
+        if let Some(found) = found {
+            trusted_executable(&found)?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = child_path;
+    Some(resolved)
+}
+
 /// Every `python3` in `tool_dirs` (the folders a GUI launch lacks, [`tool_dirs`]) and then on
 /// `path` (the process `PATH`), each once. Tool folders come first: a Finder launch has `/usr/bin`
 /// first on `PATH`, and running its `python3` stub without the Command Line Tools opens their
@@ -398,6 +449,50 @@ mod tests {
         // Everyone can write it: never run, whatever the group.
         fs::set_permissions(&tool, fs::Permissions::from_mode(0o777)).unwrap();
         assert_eq!(trusted_executable(&tool), None);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_launcher_runs_only_when_the_program_of_its_first_line_is_trusted_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let (base, tool) = trusted_tree("trusted-launcher");
+        let shared = base.join("shared");
+        fs::create_dir(&shared).unwrap();
+        let interpreter = shared.join("aw-interp");
+        fs::write(&interpreter, "#!/bin/sh\n").unwrap();
+        for entry in [&shared, &interpreter] {
+            fs::set_permissions(entry, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let child_path = std::env::join_paths([shared.clone(), PathBuf::from("/usr/bin")]).unwrap();
+
+        // No `#!` line, an absolute system interpreter, and a name `env` finds in a trusted folder.
+        for text in [
+            "plain",
+            "#!/bin/sh\n",
+            "#!/usr/bin/env -S FOO=1 aw-interp --flag\n",
+        ] {
+            fs::write(&tool, text).unwrap();
+            assert_eq!(
+                trusted_launcher(&tool, &child_path),
+                Some(tool.clone()),
+                "{text}"
+            );
+        }
+        // A name that is nowhere on the child's PATH is not checked.
+        fs::write(&tool, "#!/usr/bin/env aw-interp-missing\n").unwrap();
+        assert_eq!(trusted_launcher(&tool, &child_path), Some(tool.clone()));
+
+        // Everyone can write the interpreter's folder: by name through env, and by path.
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+        for text in [
+            "#!/usr/bin/env aw-interp\n".to_string(),
+            format!("#!{}\n", interpreter.display()),
+        ] {
+            fs::write(&tool, &text).unwrap();
+            assert_eq!(trusted_launcher(&tool, &child_path), None, "{text}");
+        }
+        assert_eq!(trusted_executable(&tool), Some(tool.clone()));
         let _ = fs::remove_dir_all(&base);
     }
 

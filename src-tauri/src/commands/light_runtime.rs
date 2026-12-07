@@ -12,7 +12,7 @@
 //! any raw output. The version probe is bounded, parse-only and runs from a fresh
 //! owner-only folder (`opencode_cli::probe_version_with_env`). Like `opencode`, the CLI runs by its
 //! resolved path and only when another user cannot replace it
-//! (`executable_resolver::trusted_executable`); a candidate that fails is passed over.
+//! (`executable_resolver::trusted_launcher`); a candidate that fails is passed over.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -197,8 +197,9 @@ fn nvm_candidates(home: &Path, program: &str) -> Vec<FoundCli> {
 }
 
 /// `program` in each `path_env` folder, then (for the light CLIs only) in nvm, highest version
-/// first: the first candidate [`crate::executable_resolver::trusted_executable`] accepts, resolved,
-/// as for `opencode` and `python3`. A candidate another user could replace is passed over.
+/// first: the first candidate [`crate::executable_resolver::trusted_launcher`] accepts, resolved,
+/// as for `opencode`. A candidate another user could replace, or whose `#!` line runs a program
+/// another user could replace, is passed over.
 fn find_cli(program: &str, path_env: &str, home: Option<&Path>) -> CliSearch {
     let pathext = if cfg!(windows) {
         std::env::var("PATHEXT").ok()
@@ -221,7 +222,14 @@ fn find_cli(program: &str, path_env: &str, home: Option<&Path>) -> CliSearch {
         .flat_map(|home| nvm_candidates(home, program));
     let mut passed_over = None;
     for candidate in on_path.chain(in_nvm) {
-        match crate::executable_resolver::trusted_executable(&candidate.program) {
+        // The `PATH` the probe gives this candidate (see `inspect_cli`).
+        let child_path = match &candidate.source {
+            CliSource::Path => Some(path_env.to_string()),
+            CliSource::Nvm { bin_dir, .. } => path_with_front(bin_dir, path_env),
+        }
+        .unwrap_or_else(|| path_env.to_string());
+        match crate::executable_resolver::trusted_launcher(&candidate.program, child_path.as_ref())
+        {
             Some(resolved) => {
                 return CliSearch {
                     found: Some(FoundCli {

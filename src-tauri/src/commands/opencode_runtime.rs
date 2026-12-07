@@ -2565,12 +2565,15 @@ fn opencode_candidates_in(path_env: &str, fallbacks: &[PathBuf]) -> Vec<PathBuf>
     on_path.chain(fallbacks).collect()
 }
 
-/// The first candidate [`crate::executable_resolver::trusted_executable`] accepts, resolved: the
-/// file that runs. A candidate another user could replace is passed over.
+/// The first candidate [`crate::executable_resolver::trusted_launcher`] accepts, resolved: the
+/// file that runs. A candidate another user could replace, or whose `#!` line runs a program
+/// another user could replace (looked up on the app's `PATH`, which the CLI runs with), is passed
+/// over.
 fn first_trusted_opencode(candidates: &[PathBuf]) -> Option<PathBuf> {
+    let child_path = std::env::var_os("PATH").unwrap_or_default();
     candidates
         .iter()
-        .find_map(|candidate| crate::executable_resolver::trusted_executable(candidate))
+        .find_map(|candidate| crate::executable_resolver::trusted_launcher(candidate, &child_path))
 }
 
 /// Resolve the absolute path to the `opencode` CLI (see [`opencode_candidates_in`] and
