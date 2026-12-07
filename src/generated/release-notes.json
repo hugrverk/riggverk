@@ -4,32 +4,41 @@
       "version": "2026.12.3",
       "sections": [
         {
+          "title": "Before you update",
+          "items": [
+            "A skill whose `SKILL.md` frontmatter holds a line that starts with `---` without being exactly `---` (a trailing space, an indent, more text) is refused, with the line number. Readers disagree on whether such a line ends the frontmatter. Make the line exactly `---` and the skill installs again",
+            "Linux AppImage: keep it in a folder of your own that only you can write to, such as `~/Applications`, not `/tmp`. The update review refuses any other folder. On macOS it refuses, before the download, an app or a folder this account cannot change, instead of asking for an administrator password",
+            "A CLI that is a script (`opencode`, `copilot`, `pi`, `kilo`, `agy`, `grok`) is used only when the program its `#!` line runs passes the ownership checks the CLI itself gets: the interpreter path, or for `env` the first match on the `PATH` the CLI runs with. A CLI that fails is skipped, as before"
+          ]
+        },
+        {
           "title": "New",
           "items": [
-            "Check for unchosen defaults in design and review",
-            "Add journey-qa to walk user stories with evidence"
+            "New bundled skill `journey-qa`: it walks user stories end to end in the running app (web, desktop, simulator or CLI) and saves a screenshot and a stated check for every step. A step without saved evidence is `unverified`, never a pass. `browser-qa` still covers one UI change",
+            "`frontend-design` and `screenshot-review` check for the generic AI look. `frontend-design` asks, for each visible choice, which option is the product's own. `screenshot-review` flags the look only when several tells cluster, each with the product's own replacement"
+          ]
+        },
+        {
+          "title": "Changes",
+          "items": [
+            "Cursor is shown as **Grok Build desktop** and Grok as **Grok Build CLI**, after the rename of 2026-11-30. Only the names change: Riggverk writes the same files in `~/.cursor` and `~/.grok`, and no setting moves. User Rules are under **Customize → Rules**",
+            "Settings are saved through a new temporary file into an app data folder that is created for you alone. On macOS and Linux, while that folder is not yours or others can write to it, the app neither reads nor saves settings: defaults load, with an error. The window's size and position are remembered under the same rule; otherwise the window opens maximized",
+            "Folders and links open through `open` or `xdg-open` by its resolved path, and only through one that passes the ownership checks the CLIs get",
+            "`delegate`, `adversarial-implementation` and `adversarial-test`: a Codex run that writes gets a temp folder of its own and cannot write to `/tmp`. `delegate` runs its checks in a fresh worktree of the collected commit, and on the Claude Code and OpenCode routes the lead makes the commit",
+            "`adversarial-review`: the Codex critic is skipped when the reviewed work changes or adds files under `.codex/`, and the skill asks before it runs proofs from an outside pull request",
+            "`review-response` pre-approves `gh pr diff` without arguments only. With a number, a URL or `-R`, Claude Code asks",
+            "OpenCode: the `scribe` agent can no longer edit agent files at any depth, also below `docs/`: `AGENTS.md`, `opencode.json`, `.opencode/`, GitHub workflows and the skills folders. The next Update rewrites `scribe.md`",
+            "The Linux packages are built with the AppImage tools and runtime pinned by checksum, and the build fails if one is downloaded instead"
           ]
         },
         {
           "title": "Fixes",
           "items": [
-            "Pin the AppImage tools of the Linux build by checksum",
-            "Tighten the Codex recipes and the scribe edit profile",
-            "Pre-approve only the plain gh pr diff in review-response",
-            "Reinstall node_modules before the publish build",
-            "Stricter frontmatter delimiters and complete flag values",
-            "Check the opener, CLI interpreters and the window-state folder",
-            "Give each rollback fixture its own temp folder",
-            "Keep the model field a text input while typing",
-            "Give each rollback test process its own folder",
-            "Check light CLIs, the settings folder and the private group",
-            "Tighten the delegate and adversarial recipes",
-            "Keep agent blocks with the global block; stricter ids",
-            "Split config lines at LF only and check the render",
-            "Match code spans by run length, refuse invisible chars",
-            "Refuse installs into folders not safely the user's",
-            "Tighten the publish and Linux build preflight",
-            "Name Cursor and Grok as Grok Build"
+            "OpenCode: a model field stays a text input while you type a custom id such as `main/large`. Before, the first `/` turned it into a list and the rest of the typing was lost",
+            "OpenCode: removing Riggverk's values keeps `agent.plan.permission` and `agent.explore.permission` while a global `permission` block stays, and the review names the blocks left in place. A model id with `{` or `}` is rejected",
+            "Codex: the config merge splits lines at LF and CRLF only, as TOML does, and the app refuses a result that changes anything outside the keys it owns",
+            "Your own rules: the check for an `@` import reads code spans by the length of their backtick run, and text with invisible characters is refused, as in pack routing. Emoji stay allowed",
+            "The Install review and the Library show `allowed-tools` and `hooks` in full when the value is a list written at column 0. The import preview flags `agents/openai.yaml` in any letter case"
           ]
         }
       ]
