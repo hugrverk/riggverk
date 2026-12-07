@@ -112,7 +112,7 @@ Integrate parallel slices one at a time and re-run the checks after each. A conf
 
 ## Clean up
 
-1. `git worktree remove "<T>/verify"` if you made it, then `git worktree remove "<T>/wt"` without `--force`: it refuses while uncommitted changes remain, which is the guard against losing work, so collect first.
+1. `git worktree remove --force "<T>/verify"` if you made it (it holds no work, only what the checks left), then `git worktree remove "<T>/wt"` without `--force`: it refuses while uncommitted changes remain, which is the guard against losing work, so collect first.
 2. `git branch -d delegate/<slug>` after integration; it refuses an unmerged branch. Delete a rejected branch with `-D` only after the user agrees.
 3. Remove `<T>` once you have read everything in it, and run `git worktree prune`. The CLIs keep their own session history; say so if the brief held anything sensitive.
 
