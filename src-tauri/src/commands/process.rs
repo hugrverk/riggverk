@@ -340,6 +340,40 @@ fn open_program(os: &str) -> &str {
     }
 }
 
+/// The opener to run. On Unix, the first `program` on `path_env` that another local user cannot
+/// replace ([`crate::executable_resolver::trusted_executable`]), by its resolved path: the app adds
+/// tool folders to its own `PATH`, and one of them may belong to someone else. Elsewhere the name.
+fn trusted_opener(program: &str, path_env: &std::ffi::OsStr) -> Result<String, String> {
+    if !cfg!(unix) {
+        return Ok(program.to_string());
+    }
+    let mut passed_over = None;
+    for dir in std::env::split_paths(path_env) {
+        let Some(found) = dir
+            .to_str()
+            .and_then(|dir| crate::executable_resolver::resolve_executable(program, dir, None))
+        else {
+            continue;
+        };
+        let trusted = crate::executable_resolver::trusted_executable(&found)
+            .and_then(|resolved| resolved.into_os_string().into_string().ok());
+        match trusted {
+            Some(resolved) => return Ok(resolved),
+            None => {
+                passed_over.get_or_insert(found);
+            }
+        }
+    }
+    Err(match passed_over {
+        Some(found) => format!(
+            "{program} found at {}, but not used: it or a folder above it can be changed by \
+             another user; it must belong to you or root and not be writable by others",
+            found.display()
+        ),
+        None => format!("{program} is not on PATH"),
+    })
+}
+
 /// How long the opener may run before it counts as having handed the path over.
 const OPEN_HANDOFF: Duration = Duration::from_secs(3);
 
@@ -366,10 +400,15 @@ fn windows_open_arg(path: &str) -> String {
 /// (or killed) once they have run for a moment.
 pub(super) fn open_path(path: &str, cwd: &Path) -> (bool, String, String, Option<i32>) {
     let program = open_program(std::env::consts::OS);
+    let path_env = std::env::var_os("PATH").unwrap_or_default();
+    let opener = match trusted_opener(program, &path_env) {
+        Ok(opener) => opener,
+        Err(why) => return (false, String::new(), why, None),
+    };
     if program == "open" {
-        return run_cmd(program, &[path], cwd);
+        return run_cmd(&opener, &[path], cwd);
     }
-    let mut command = Command::new(program);
+    let mut command = Command::new(&opener);
     command
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -445,6 +484,41 @@ mod tests {
         assert_eq!(windows_open_arg(r"C:\plain"), r#""C:\plain""#);
         let error = std::io::Error::new(std::io::ErrorKind::NotFound, "program not found");
         assert!(format_spawn_error(open_program("linux"), &error).contains("xdg-open"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_opener_is_the_first_on_path_another_user_cannot_replace() {
+        use std::os::unix::fs::PermissionsExt;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("aw-opener-{nonce}"));
+        let (shared, own) = (base.join("shared"), base.join("own"));
+        for dir in [&shared, &own] {
+            std::fs::create_dir_all(dir).unwrap();
+            let opener = dir.join("xdg-open");
+            std::fs::write(&opener, "#!/bin/sh\n").unwrap();
+            for entry in [dir, &opener] {
+                std::fs::set_permissions(entry, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+
+        let both = std::env::join_paths([&shared, &own]).unwrap();
+        assert_eq!(
+            trusted_opener("xdg-open", &both),
+            Ok(own.join("xdg-open").to_string_lossy().into_owned())
+        );
+        let refused = trusted_opener("xdg-open", shared.as_os_str()).unwrap_err();
+        assert!(refused.contains("but not used"), "{refused}");
+        let missing = trusted_opener("xdg-open", base.as_os_str()).unwrap_err();
+        assert_eq!(missing, "xdg-open is not on PATH");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
