@@ -452,6 +452,7 @@ class ReleaseShTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"app version: {NEXT}", result.stdout)
         self.assertIn("main ends with the merge of the release PR", result.stdout)
+        self.assertIn("reinstall node_modules from package-lock.json: npm ci", result.stdout)
         self.assertIn("npm run tauri build -- --target universal-apple-darwin --bundles app,dmg", result.stdout)
         self.assertIn("codesign --verify --deep --strict", result.stdout)
         self.assertNotIn("codesign --force", result.stdout)
@@ -586,7 +587,10 @@ class ReleaseShTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("the build did not produce", result.stderr)
-        build_calls = self.npm_log.read_text().splitlines()
+        npm_calls = self.npm_log.read_text().splitlines()
+        # node_modules is reinstalled first, without the key.
+        self.assertEqual(npm_calls[0], "ci --no-audit --no-fund|unset|unset")
+        build_calls = npm_calls[1:]
         self.assertEqual(len(build_calls), 1)
         self.assertTrue(build_calls[0].startswith("run tauri build -- --target universal-apple-darwin"), build_calls[0])
         self.assertIn("createUpdaterArtifacts", build_calls[0])
@@ -606,6 +610,7 @@ class ReleaseShTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("the build did not produce", result.stderr)
         build_call = self.npm_log.read_text()
+        self.assertTrue(build_call.startswith("ci --no-audit --no-fund|unset|unset\n"), build_call)
         self.assertNotIn("createUpdaterArtifacts", build_call)
         self.assertTrue(build_call.endswith("|unset|unset\n"), build_call)
         self.assertFalse(self.security_log.exists())
