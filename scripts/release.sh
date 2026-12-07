@@ -842,6 +842,7 @@ cmd_publish() {
   release_assets+=("$sums_file")
   if [ "$dry_run" -eq 1 ]; then
     step "release"
+    would "reinstall node_modules from package-lock.json: npm ci --no-audit --no-fund"
     would "build: npm run tauri build -- --target $build_target --bundles app,dmg -- --locked (expects $app_bundle, universal)"
     would "verify the bundler's ad hoc signature: codesign --verify --deep --strict $app_bundle"
     would "zip: ditto -c -k --keepParent $app_bundle $zip_file, then verify the signature inside the zip"
@@ -874,6 +875,13 @@ cmd_publish() {
   trap cleanup_publish EXIT
   trap 'exit 130' INT TERM
 
+  # The preflight compared npm's own record of node_modules with the lock; the files themselves were not read.
+  # npm ci puts every package back from its locked tarball, which npm checks against the lock's integrity hash,
+  # before the build runs that code with the signing key in its environment.
+  step "node_modules"
+  npm ci --no-audit --no-fund </dev/null || fail "npm ci failed; node_modules is not what package-lock.json locks"
+  python3 scripts/release_tools.py check-node-modules ||
+    fail "node_modules is not what package-lock.json locks after npm ci"
   step "build"
   build_app
   step "sign"
