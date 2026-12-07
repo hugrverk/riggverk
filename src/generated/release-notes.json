@@ -1,6 +1,40 @@
 {
   "releases": [
     {
+      "version": "2026.12.3",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Check for unchosen defaults in design and review",
+            "Add journey-qa to walk user stories with evidence"
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Pin the AppImage tools of the Linux build by checksum",
+            "Tighten the Codex recipes and the scribe edit profile",
+            "Pre-approve only the plain gh pr diff in review-response",
+            "Reinstall node_modules before the publish build",
+            "Stricter frontmatter delimiters and complete flag values",
+            "Check the opener, CLI interpreters and the window-state folder",
+            "Give each rollback fixture its own temp folder",
+            "Keep the model field a text input while typing",
+            "Give each rollback test process its own folder",
+            "Check light CLIs, the settings folder and the private group",
+            "Tighten the delegate and adversarial recipes",
+            "Keep agent blocks with the global block; stricter ids",
+            "Split config lines at LF only and check the render",
+            "Match code spans by run length, refuse invisible chars",
+            "Refuse installs into folders not safely the user's",
+            "Tighten the publish and Linux build preflight",
+            "Name Cursor and Grok as Grok Build"
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.12.2",
       "sections": [
         {
