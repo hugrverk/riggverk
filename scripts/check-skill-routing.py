@@ -42,7 +42,7 @@ RISKY_ALLOWED_TOOL_PREFIXES = (
 )
 SAFE_RISKY_ALLOWED_TOOLS = {
     "git config --get commit.template", "git remote -v", "git branch --show-current",
-    "git tag --list *", "git tag --merged *", "gh auth status", "gh pr diff *",
+    "git tag --list *", "git tag --merged *", "gh auth status", "gh pr diff",
 }
 ALLOWED_TOOL_RULE_RE = re.compile(r"Bash\(([^)]*)\)")
 # Keys Riggverk reads that the spec keeps under `metadata:`. Packs and personal skills may still set
