@@ -2191,11 +2191,11 @@ fn apply_resolved_cli(
     let Some(found) = cli.passed_over else {
         return;
     };
-    let detail = format!(
-        "found at {}, but not used: it or a folder above it can be changed by another user; it \
-         must belong to you or root and not be writable by others",
-        found.display()
-    );
+    let child_path = std::env::var_os("PATH").unwrap_or_default();
+    let failed = crate::executable_resolver::trusted_launcher(&found, &child_path)
+        .err()
+        .unwrap_or_else(|| found.clone());
+    let detail = crate::executable_resolver::not_used_detail(&found, &failed);
     if let Some(cli) = health.cli.as_mut() {
         cli.detail = detail.clone();
     }
@@ -2571,9 +2571,9 @@ fn opencode_candidates_in(path_env: &str, fallbacks: &[PathBuf]) -> Vec<PathBuf>
 /// over.
 fn first_trusted_opencode(candidates: &[PathBuf]) -> Option<PathBuf> {
     let child_path = std::env::var_os("PATH").unwrap_or_default();
-    candidates
-        .iter()
-        .find_map(|candidate| crate::executable_resolver::trusted_launcher(candidate, &child_path))
+    candidates.iter().find_map(|candidate| {
+        crate::executable_resolver::trusted_launcher(candidate, &child_path).ok()
+    })
 }
 
 /// Resolve the absolute path to the `opencode` CLI (see [`opencode_candidates_in`] and

@@ -366,9 +366,8 @@ fn trusted_opener(program: &str, path_env: &std::ffi::OsStr) -> Result<String, S
     }
     Err(match passed_over {
         Some(found) => format!(
-            "{program} found at {}, but not used: it or a folder above it can be changed by \
-             another user; it must belong to you or root and not be writable by others",
-            found.display()
+            "{program} {}",
+            crate::executable_resolver::not_used_detail(&found, &found)
         ),
         None => format!("{program} is not on PATH"),
     })

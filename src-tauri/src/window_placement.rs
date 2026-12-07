@@ -39,8 +39,10 @@ pub(crate) fn plugin<R: Runtime>() -> Option<tauri::plugin::TauriPlugin<R>> {
 
 /// Whether the plugin may read and write its file: the app data folder passes the settings rule
 /// ([`crate::path_safety::check_private_folder`]) or is missing with no folder above it another
-/// user can change, the state file is not a link, and so does the folder of the earlier app name,
-/// which the startup move can put in its place.
+/// user can change, the state file is not a link, and so does the folder of the earlier app name
+/// while the startup move can put it in its place. The folder is the app's own
+/// (`platform_paths::app_support_dir`); Tauri's config dir, where the plugin writes, is the same
+/// folder except for an `XDG_CONFIG_HOME` the app refuses (`/`, `..`, surrounding spaces).
 fn state_folder_is_private() -> bool {
     let env = crate::platform_paths::PlatformEnv::from_process_env();
     let platform = crate::platform_paths::Platform::current();
@@ -50,7 +52,9 @@ fn state_folder_is_private() -> bool {
     ) else {
         return false;
     };
-    folder_is_private(&current) && folder_is_private(&legacy)
+    // The startup move replaces only a missing or empty folder.
+    let movable = std::fs::read_dir(&current).map_or(true, |mut entries| entries.next().is_none());
+    folder_is_private(&current) && (!movable || folder_is_private(&legacy))
 }
 
 fn folder_is_private(folder: &std::path::Path) -> bool {

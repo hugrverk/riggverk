@@ -150,11 +150,12 @@ pub(crate) fn trusted_executable(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The program a script's `#!` line names, from the first 256 bytes of `script`: the interpreter
-/// path, or for `env` the name it looks up on `PATH` (options and `NAME=value` words skipped).
-/// `None` for a file without such a line.
+/// What a script's `#!` line runs, from the first 256 bytes of `script`: the interpreter path and,
+/// when that is `env`, the name `env` looks up on `PATH` (the first word that is neither an option
+/// nor a `NAME=value`; an option that takes a word of its own, such as `-u NAME`, is not
+/// understood, and that word is taken for the name). `None` for a file without such a line.
 #[cfg(unix)]
-fn shebang_program(script: &Path) -> Option<String> {
+fn shebang_programs(script: &Path) -> Option<(String, Option<String>)> {
     use std::io::Read;
     let mut head = Vec::new();
     std::fs::File::open(script)
@@ -168,37 +169,59 @@ fn shebang_program(script: &Path) -> Option<String> {
         .next()?;
     let line = std::str::from_utf8(line).ok()?;
     let mut words = line.split_whitespace();
-    let interpreter = words.next()?;
-    if Path::new(interpreter).file_name() != Some(OsStr::new("env")) {
-        return Some(interpreter.to_string());
-    }
-    words
-        .find(|word| !word.starts_with('-') && !word.contains('='))
-        .map(str::to_string)
+    let interpreter = words.next()?.to_string();
+    let by_name = (Path::new(&interpreter).file_name() == Some(OsStr::new("env")))
+        .then(|| words.find(|word| !word.starts_with('-') && !word.contains('=')))
+        .flatten()
+        .map(str::to_string);
+    Some((interpreter, by_name))
 }
 
-/// [`trusted_executable`] for a CLI that may be a script: on Unix the program its `#!` line runs
-/// must pass too. For `#!/usr/bin/env node` that is the first `node` on `child_path`, the `PATH`
-/// the CLI will run with: another local user who can replace that `node` would otherwise choose
-/// what runs. An interpreter that is not found is not checked; the CLI then fails to start.
-pub(crate) fn trusted_launcher(path: &Path, child_path: &OsStr) -> Option<PathBuf> {
-    let resolved = trusted_executable(path)?;
+/// [`trusted_executable`] for a CLI that may be a script: on Unix the programs its `#!` line runs
+/// must pass too. For `#!/usr/bin/env node` those are `/usr/bin/env` and the first `node` on
+/// `child_path`, the `PATH` the CLI will run with: another local user who can replace that `node`
+/// would otherwise choose what runs. A program that is not found is not checked; the CLI then
+/// fails to start. The error is the path that did not pass: `path`, or one of those programs.
+pub(crate) fn trusted_launcher(path: &Path, child_path: &OsStr) -> Result<PathBuf, PathBuf> {
+    let resolved = trusted_executable(path).ok_or_else(|| path.to_path_buf())?;
     #[cfg(unix)]
-    if let Some(program) = shebang_program(&resolved) {
-        let found = if program.contains('/') {
-            resolve_executable(&program, "", None)
-        } else {
-            std::env::split_paths(child_path)
-                .filter_map(|dir| dir.to_str().map(str::to_owned))
-                .find_map(|dir| resolve_executable(&program, &dir, None))
-        };
-        if let Some(found) = found {
-            trusted_executable(&found)?;
+    if let Some((interpreter, by_name)) = shebang_programs(&resolved) {
+        let named = by_name.and_then(|name| {
+            if name.contains('/') {
+                resolve_executable(&name, "", None)
+            } else {
+                std::env::split_paths(child_path)
+                    .filter_map(|dir| dir.to_str().map(str::to_owned))
+                    .find_map(|dir| resolve_executable(&name, &dir, None))
+            }
+        });
+        for program in resolve_executable(&interpreter, "", None)
+            .into_iter()
+            .chain(named)
+        {
+            if trusted_executable(&program).is_none() {
+                return Err(program);
+            }
         }
     }
     #[cfg(not(unix))]
     let _ = child_path;
-    Some(resolved)
+    Ok(resolved)
+}
+
+/// Why the CLI found at `found` is not used, for a CLI row: `failed` is what
+/// [`trusted_launcher`] refused, the CLI itself or a program its `#!` line runs.
+pub(crate) fn not_used_detail(found: &Path, failed: &Path) -> String {
+    let what = if failed == found {
+        "it".to_string()
+    } else {
+        format!("{}, which its first line runs,", failed.display())
+    };
+    format!(
+        "found at {}, but not used: {what} or a folder above it can be changed by another user; \
+         it must belong to you or root and not be writable by others",
+        found.display()
+    )
 }
 
 /// Every `python3` in `tool_dirs` (the folders a GUI launch lacks, [`tool_dirs`]) and then on
@@ -475,13 +498,13 @@ mod tests {
             fs::write(&tool, text).unwrap();
             assert_eq!(
                 trusted_launcher(&tool, &child_path),
-                Some(tool.clone()),
+                Ok(tool.clone()),
                 "{text}"
             );
         }
         // A name that is nowhere on the child's PATH is not checked.
         fs::write(&tool, "#!/usr/bin/env aw-interp-missing\n").unwrap();
-        assert_eq!(trusted_launcher(&tool, &child_path), Some(tool.clone()));
+        assert_eq!(trusted_launcher(&tool, &child_path), Ok(tool.clone()));
 
         // Everyone can write the interpreter's folder: by name through env, and by path.
         fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
@@ -490,7 +513,17 @@ mod tests {
             format!("#!{}\n", interpreter.display()),
         ] {
             fs::write(&tool, &text).unwrap();
-            assert_eq!(trusted_launcher(&tool, &child_path), None, "{text}");
+            assert_eq!(
+                trusted_launcher(&tool, &child_path),
+                Err(interpreter.clone()),
+                "{text}"
+            );
+            let detail = not_used_detail(&tool, &interpreter);
+            assert!(detail.starts_with("found at "), "{detail}");
+            assert!(
+                detail.contains("aw-interp, which its first line runs,"),
+                "{detail}"
+            );
         }
         assert_eq!(trusted_executable(&tool), Some(tool.clone()));
         let _ = fs::remove_dir_all(&base);
