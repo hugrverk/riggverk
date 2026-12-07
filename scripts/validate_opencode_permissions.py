@@ -288,6 +288,12 @@ SCRIBE_EDIT_DENY = [
     ".github/workflows/ci.yml",
     ".env",
     "AGENTS.md",
+    # Agent files below a documentation folder: `docs/**` must not carry them.
+    "docs/AGENTS.md",
+    "docs/opencode.json",
+    "docs/.opencode/agents/x.md",
+    "docs/.github/workflows/ci.yml",
+    "docs/.claude/skills/x/SKILL.md",
 ]
 
 RESTRICTIVE_BROAD_ALLOW_PATTERNS = [

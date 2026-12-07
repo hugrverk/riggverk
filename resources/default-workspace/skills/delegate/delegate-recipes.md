@@ -11,7 +11,7 @@ Exact commands for running a delegate that writes, in its own git worktree, thro
 - **Timeout.** macOS has no `timeout`, so wrap the command in `perl -e 'alarm shift; exec @ARGV or die "exec: $!"' <seconds>`. Exit status 142 means it timed out.
 - **Environment.** Do not hand the delegate API keys its own login does not use: prefix `env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CODEX_API_KEY`, keeping only a variable the user's login for that CLI relies on. A stray `ANTHROPIC_API_KEY` moves `claude -p` to API billing.
 - **Containment.** What each route contains differs, and only the Codex route is a sandbox.
-  - Codex: an OS sandbox confines file writes to the worktree and the temporary directories, with the network off.
+  - Codex: an OS sandbox confines file writes to the worktree and the run's own temporary folder `<T>/tmp`, with the network off.
   - Claude Code and OpenCode: permission rules only, no OS sandbox. They refuse edits outside the worktree, `git push`, web tools, subagents and MCP servers, and every shell command that is not on the allow-list. They do not contain what the allowed commands run: an acceptance check, a package script, a Makefile target or a git hook executes whatever the worktree holds, with the user's rights, and the delegate may have edited it. Treat these two routes as best effort, not as confinement.
   - All routes: MCP tools run outside every sandbox and permission rule that guards files, so a delegate never gets one.
   - Standing rules: the user's standing allow rules (Claude Code settings, Codex command rules) may widen what the delegate runs; check them before an unattended run.
@@ -24,15 +24,16 @@ Exact commands for running a delegate that writes, in its own git worktree, thro
 
 ## Codex (`codex exec`)
 
-The workspace-write sandbox (Seatbelt on macOS, bubblewrap on Linux) confines writes to the worktree and the temporary directories.
+The workspace-write sandbox (Seatbelt on macOS, bubblewrap on Linux) confines writes to the worktree and, with the two temp settings below, to `<T>/tmp`.
 
 Preflight: `codex login status >/dev/null 2>&1`
 
 ```sh
 perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1800 \
   env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CODEX_API_KEY \
-    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
-  codex exec -s workspace-write -c 'sandbox_workspace_write.network_access=false' -c 'approval_policy="never"' \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null TMPDIR="<T>/tmp" \
+  codex exec -s workspace-write -c 'sandbox_workspace_write.network_access=false' \
+    -c 'sandbox_workspace_write.exclude_slash_tmp=true' -c 'approval_policy="never"' \
     -c agents.enabled=false --disable multi_agent --disable plugins --disable apps --disable browser_use --disable computer_use \
     [-c 'mcp_servers.<name>.enabled=false' ...] \
     -C "<T>/wt" [-m '<model>'] -o "<T>/out.md" - \
@@ -40,6 +41,7 @@ perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1800 \
 ```
 
 - `-s workspace-write` pins the sandbox whatever `config.toml` says; turning network off blocks pushes and installs. `-c 'approval_policy="never"'` keeps both closed: with a `config.toml` that sends approvals to an automatic reviewer (`approvals_reviewer = "auto_review"`), Codex can otherwise be approved to run a command outside the sandbox. A command the sandbox refuses then fails, and the delegate reports it. `--disable multi_agent` stops it spawning agents; `-` reads the brief from stdin; `-o` writes only the final message.
+- Temp: by default the sandbox also lets the delegate write everywhere under `$TMPDIR` and `/tmp`, which is where `mktemp -d` puts every other slice's `<T>` and the proof folders of the adversarial skills. `TMPDIR="<T>/tmp"` (make the folder first) gives the run a temp folder of its own, and `-c 'sandbox_workspace_write.exclude_slash_tmp=true'` closes `/tmp`. Checked on macOS with 0.174.0, for `exec` and `exec resume`, by write probes from a run in a plain repository: the working folder and `<T>/tmp` were writable; a sibling folder of `<T>`, `/tmp`, the old `$TMPDIR`, and `.git` and `.codex` in the working folder were not. Not checked on Linux or in a linked worktree.
 - Subagents: `-c agents.enabled=false` takes the tools that start agents away from the run. `--disable multi_agent` did that in older Codex versions and stays for them; checked on 0.171.0, it changes nothing by itself there.
 - MCP: take the server names that are still enabled from `codex --disable plugins mcp list --json`, reading only `name` and `enabled` (the JSON can hold commands and env values; never print it), and add one `-c 'mcp_servers.<name>.enabled=false'` each. Skip the route if a name is outside `[A-Za-z0-9_-]`, and re-run the list with the same flags: nothing may stay enabled.
 - Keep the user's command rules (no `--ignore-rules`) and config (no `--ignore-user-config`, which also drops their model). Never use `--dangerously-bypass-approvals-and-sandbox`.
@@ -49,9 +51,9 @@ perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1800 \
   ```sh
   cd "<T>/wt" && perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1800 \
     env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CODEX_API_KEY \
-      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null TMPDIR="<T>/tmp" \
     codex exec resume '<session-id>' -c 'sandbox_mode="workspace-write"' -c 'sandbox_workspace_write.network_access=false' \
-      -c 'approval_policy="never"' \
+      -c 'sandbox_workspace_write.exclude_slash_tmp=true' -c 'approval_policy="never"' \
       -c agents.enabled=false --disable multi_agent --disable plugins --disable apps --disable browser_use --disable computer_use \
       [-c 'mcp_servers.<name>.enabled=false' ...] \
       -o "<T>/out2.md" - < "<T>/followup.md" > "<T>/run2.log" 2>&1

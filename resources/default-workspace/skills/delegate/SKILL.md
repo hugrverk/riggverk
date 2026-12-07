@@ -46,7 +46,7 @@ Routes: an external CLI (`codex exec`, `claude -p`, `opencode run`, or another C
 1. **Base.** Record the base commit (`git rev-parse HEAD`). The worktree starts from a commit, so uncommitted changes in the user's tree are not in it: commit them with the user's ok, or state that the delegate starts without them.
 2. **Worktree.** Make a temporary directory outside the repository (`mktemp -d`; `<T>` below, the printed path in its place in every command, never the placeholder itself, since a shell variable may not survive between tool calls) and add one worktree and branch per slice: `git worktree add -b delegate/<slug> "<T>/wt" <base>`. Outside the repository there is nothing to gitignore. Where the harness has a native worktree for subagents, use that instead (Harness notes).
 3. **Baseline.** Set up dependencies in the worktree the way the repository documents, then run the acceptance checks there once. A red baseline makes every later failure ambiguous: stop and ask.
-4. **Brief.** Write it to `<T>/brief.md`, outside the worktree so it is never committed.
+4. **Brief.** Write it to `<T>/brief.md`, outside the worktree so it is never committed. Make `<T>/tmp`, the delegate's own temp folder on the Codex route.
 
 ## Brief
 
@@ -73,7 +73,7 @@ Never put secrets, tokens, env values, credential-bearing config, private URLs o
 
 ## Run
 
-- **Containment.** Say plainly what the route contains. Codex runs in an OS sandbox that confines writes to the worktree. Claude Code and OpenCode have permission rules only: they refuse edits outside the worktree, `git push`, commits and commands off the allow-list, but the acceptance checks and anything they invoke (scripts, package scripts, Makefile targets) run unconfined with the user's rights, and the delegate may have edited them. Do not describe those two routes as confined or sandboxed; recipes list what is denied and why.
+- **Containment.** Say plainly what the route contains. Codex runs in an OS sandbox that confines writes to the worktree and its own temp folder. Claude Code and OpenCode have permission rules only: they refuse edits outside the worktree, `git push`, commits and commands off the allow-list, but the acceptance checks and anything they invoke (scripts, package scripts, Makefile targets) run unconfined with the user's rights, and the delegate may have edited them. Do not describe those two routes as confined or sandboxed; recipes list what is denied and why.
 - **Budget.** Every run has a time limit through the timeout wrapper in the recipes (1800 seconds suits a typical slice), plus a cost cap where the CLI has one (`claude -p --max-budget-usd`). Codex and OpenCode have no token cap flag, so the time limit is their budget; say so when you start.
 - **Background.** Run each slice in the background so you can keep working: use your harness's background facility, or `( <command>; echo $? > "<T>/exit" ) &`. Wait for the notification or the exit file; do not poll in a tight loop.
 - **Parallel.** One worktree, branch and brief per slice. Keep concurrent runs within the user's plan; two at a time is a safe default.
@@ -96,7 +96,7 @@ When a run ends (exit status, timeout or notification):
 - **Forbidden surfaces.** No new dependencies, lockfiles, CI, build config, migrations, env files, hooks or widened ignore rules unless the brief asked for them.
 - **Decisions.** The code follows the brief's decisions and the repository's patterns, and is no larger than the slice needs.
 - **Security.** New network calls, shell execution, input handling, auth or secrets in the diff go through `security-review`, run by you.
-- **Verify.** Only after the executable-surface read above, re-run every acceptance check yourself in the worktree, plus the repository's wider gate when the surface needs it. Trust the output you saw, not the delegate's report; a claim with no matching result of yours is Not verified.
+- **Verify.** Only after the executable-surface read above, re-run every acceptance check yourself, plus the repository's wider gate when the surface needs it. Run them in a fresh worktree of the collected commit (`git worktree add --detach "<T>/verify" <head>`, dependencies set up again as in Baseline), not in the delegate's worktree: git shows no change to a file it ignores, so an installed dependency, a cache or build output the delegate rewrote would run unread there. If a second install costs too much, verify in the delegate's worktree and report its ignored files as Not verified. Trust the output you saw, not the delegate's report; a claim with no matching result of yours is Not verified.
 
 Then decide: accept; fix small issues yourself in the worktree as separate commits; send one follow-up brief to the same session for larger ones (resume commands in the recipes), at most two follow-ups; or reject the branch and do the slice yourself.
 
@@ -112,7 +112,7 @@ Integrate parallel slices one at a time and re-run the checks after each. A conf
 
 ## Clean up
 
-1. `git worktree remove "<T>/wt"` without `--force`: it refuses while uncommitted changes remain, which is the guard against losing work, so collect first.
+1. `git worktree remove --force "<T>/verify"` if you made it (it holds no work, only what the checks left), then `git worktree remove "<T>/wt"` without `--force`: it refuses while uncommitted changes remain, which is the guard against losing work, so collect first.
 2. `git branch -d delegate/<slug>` after integration; it refuses an unmerged branch. Delete a rejected branch with `-D` only after the user agrees.
 3. Remove `<T>` once you have read everything in it, and run `git worktree prune`. The CLIs keep their own session history; say so if the brief held anything sensitive.
 
