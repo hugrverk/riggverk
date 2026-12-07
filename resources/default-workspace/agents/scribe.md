@@ -163,6 +163,14 @@ permission:
     "opencode.jsonc": deny
     ".opencode/**": deny
     ".github/workflows/**": deny
+    "**/AGENTS.md": deny
+    "**/opencode.json": deny
+    "**/opencode.jsonc": deny
+    "**/.opencode/**": deny
+    "**/.github/workflows/**": deny
+    "**/.claude/skills/**": deny
+    "**/.agents/skills/**": deny
+    "**/.config/opencode/skills/**": deny
     "*.ts": deny
     "*.tsx": deny
     "*.js": deny
