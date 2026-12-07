@@ -1158,7 +1158,22 @@ class LinuxBuildInputTests(unittest.TestCase):
         self.assertEqual([v.split(":")[1] for v in release], ["/out"])
         self.assertEqual(
             [v.split(":")[0] for v in persistent(plain)],
-            ["riggverk-linux-cargo-registry", "riggverk-linux-npm-cache", "riggverk-linux-tauri-cache"],
+            ["riggverk-linux-cargo-registry", "riggverk-linux-npm-cache"],
+        )
+        # The bundler's tool folder is filled from the image for every build, so no build takes it from a volume.
+        self.assertEqual([v for v in plain + release if "/.cache/tauri" in v], [])
+
+    def test_the_pinned_appimage_tools_are_those_of_the_locked_tauri_cli(self) -> None:
+        # The image holds the files the bundler of one @tauri-apps/cli version looks for; the container build refuses
+        # another version, which would otherwise show only after a release pull request is merged.
+        containerfile = (ROOT / "scripts/linux-build.Containerfile").read_text()
+        pinned = re.search(r"^ARG TAURI_CLI_VERSION=(\S+)$", containerfile, re.MULTILINE)
+        self.assertIsNotNone(pinned)
+        lock = json.loads((ROOT / "package-lock.json").read_text())
+        self.assertEqual(
+            pinned.group(1),
+            lock["packages"]["node_modules/@tauri-apps/cli"]["version"],
+            "bump the AppImage tool pins in scripts/linux-build.Containerfile with @tauri-apps/cli",
         )
 
 

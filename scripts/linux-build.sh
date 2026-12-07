@@ -8,9 +8,10 @@
 #
 # Needs rootless podman on a Linux x86_64 host. The container gets `git archive HEAD`, never the working tree, so
 # uncommitted changes and old build output cannot reach the packages; a clean tree is required so the packages are
-# exactly the commit printed at the end. Cargo, npm and the Tauri bundler tools are cached in podman volumes, which a
-# plain run mounts writable; --no-cache-volumes mounts no volume an earlier build wrote (scripts/release.sh build-linux
-# always passes it).
+# exactly the commit printed at the end. Cargo and npm downloads are cached in podman volumes, which a plain run mounts
+# writable; --no-cache-volumes mounts no volume an earlier build wrote (scripts/release.sh build-linux always passes
+# it). The bundler's AppImage tools come from the image, checked by SHA-256, never from a volume or an unchecked
+# download.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -71,7 +72,6 @@ if [ "$cache_volumes" -eq 1 ]; then
   volumes+=(
     --volume riggverk-linux-cargo-registry:/usr/local/cargo/registry
     --volume riggverk-linux-npm-cache:/root/.npm
-    --volume riggverk-linux-tauri-cache:/root/.cache/tauri
   )
 fi
 # scripts/linux-build-inside.sh (in the image) unpacks the commit, builds the three bundles, checks them and copies them to /out.

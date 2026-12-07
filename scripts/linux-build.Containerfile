@@ -1,11 +1,15 @@
 # Build image for the Linux release packages (AppImage, deb, rpm). See scripts/linux-build.sh.
 #
 # Ubuntu 22.04 (glibc 2.35) is the oldest supported base: the binary and the AppImage run on that glibc or newer.
-# The base image is pinned by digest, Node and rustup by version and SHA-256. Bump deliberately. Not pinned: the apt
-# packages (current 22.04 archive) and the AppImage tools the Tauri bundler downloads without a checksum (AppRun,
-# linuxdeploy, linuxdeploy-plugin-appimage from its `continuous` tag); a plain scripts/linux-build.sh run keeps those in
-# the riggverk-linux-tauri-cache volume and reuses them, so `podman volume rm riggverk-linux-tauri-cache` fetches them
-# anew. `release.sh build-linux` (--no-cache-volumes) fetches them for every build.
+# The base image is pinned by digest; Node, rustup and the AppImage tools by version and SHA-256. Bump deliberately.
+# Not pinned: the apt packages (current 22.04 archive).
+#
+# The Tauri bundler downloads AppRun, linuxdeploy and linuxdeploy-plugin-appimage (from its `continuous` tag) without a
+# checksum when its tool folder lacks them, and the plugin's appimagetool may download the AppImage runtime the same way.
+# The image holds checked copies instead: scripts/linux-build-inside.sh puts the first three into the bundler's tool
+# folder before the build, LDAI_RUNTIME_FILE hands the plugin the runtime, and the build fails if anything was
+# downloaded after all. The file names and sources are those of the bundler in @tauri-apps/cli TAURI_CLI_VERSION; after
+# a bump of that package, read crates/tauri-bundler/src/bundle/linux/appimage/linuxdeploy.rs at the new tag first.
 FROM docker.io/library/ubuntu:22.04@sha256:45e9ddc6895604674618a409ca9f73d301da8fdb75fe330e8e9a27b3b219e4ad
 
 ARG NODE_VERSION=22.23.5
@@ -46,7 +50,36 @@ RUN curl -fsSLo /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/${
     --component rustfmt --component clippy \
   && rm /tmp/rustup-init
 
+# The AppImage tools of the bundler (see the top of this file). Must match package-lock.json.
+ARG TAURI_CLI_VERSION=2.12.4
+ARG APPRUN_SHA256=f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
+ARG LINUXDEPLOY_COMMIT=07333c6
+ARG LINUXDEPLOY_SHA256=36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62
+ARG APPIMAGE_PLUGIN_TAG=1-alpha-20250213-1
+ARG APPIMAGE_PLUGIN_SHA256=992d502a248e14ab185448ddf6f6e7d25558cb84d4623c354c3af350c25fccb3
+ARG APPIMAGE_RUNTIME_TAG=20251108
+ARG APPIMAGE_RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+RUN mkdir -p /opt/appimage-tools && cd /opt/appimage-tools \
+  && curl -fsSLo AppRun-x86_64 \
+    "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64" \
+  && curl -fsSLo "linuxdeploy-${LINUXDEPLOY_COMMIT}-x86_64.AppImage" \
+    "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-${LINUXDEPLOY_COMMIT}/linuxdeploy-x86_64.AppImage" \
+  && curl -fsSLo linuxdeploy-plugin-appimage.AppImage \
+    "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/${APPIMAGE_PLUGIN_TAG}/linuxdeploy-plugin-appimage-x86_64.AppImage" \
+  && curl -fsSLo runtime-x86_64 \
+    "https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_TAG}/runtime-x86_64" \
+  && printf '%s  %s\n' \
+    "${APPRUN_SHA256}" AppRun-x86_64 \
+    "${LINUXDEPLOY_SHA256}" "linuxdeploy-${LINUXDEPLOY_COMMIT}-x86_64.AppImage" \
+    "${APPIMAGE_PLUGIN_SHA256}" linuxdeploy-plugin-appimage.AppImage \
+    "${APPIMAGE_RUNTIME_SHA256}" runtime-x86_64 \
+    | sha256sum -c - \
+  && printf '%s\n' "${TAURI_CLI_VERSION}" > tauri-cli-version \
+  && chmod -R a-w .
+
 # linuxdeploy is an AppImage itself; containers have no FUSE, so it unpacks itself instead.
 ENV APPIMAGE_EXTRACT_AND_RUN=1
+# The plugin passes this file to appimagetool as --runtime-file.
+ENV LDAI_RUNTIME_FILE=/opt/appimage-tools/runtime-x86_64
 
 COPY linux-build-inside.sh /usr/local/bin/riggverk-linux-build
