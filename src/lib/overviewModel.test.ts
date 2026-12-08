@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { OverviewId } from "../hooks/useInstallationOverview";
 import { installationStatus, overviewOf, postureOf, surfaceStatus } from "../test/pageFixtures";
-import type { AppSettings, InstallAgent, InstallationStatus } from "../types";
+import type { AppSettings, InstallAgent, InstallationStatus, SurfaceInstallationStatus } from "../types";
 import { disabledHarnesses, listText, overviewSummaryModel, worthALook } from "./overviewModel";
 
 const SETTINGS: Pick<AppSettings, "enabled_target_ids" | "enabled_harness_ids"> = {
@@ -91,6 +91,72 @@ describe("overviewSummaryModel headline and counts", () => {
     expect(summary.parts.find(part => part.state === "ready")).toMatchObject({ count: 7, text: "7 ready to install" });
     const badge = summary.cards.find(card => card.harness === "codex")!.badge;
     expect(badge).toEqual({ state: "ready", text: "Ready to install" });
+  });
+
+  it("says nothing is set up yet when only the user's own files wait for a decision", () => {
+    const fresh = (surfaces: Parameters<typeof surfaceStatus>[0][]) =>
+      installationStatus("not_installed", surfaces.map(surface => surfaceStatus(surface, "not_installed")));
+    // An own CLAUDE.md without a Riggverk block, before the first install.
+    const ownRules = summaryFor({
+      workspace: WORKSPACE,
+      codex: fresh(["codex_rules", "codex_agents", "skills"]),
+      claude: installationStatus("conflict", [
+        { ...surfaceStatus("claude_rules", "conflict"), rules: { layout: "legacy", refinement_lines: 0, user_managed: false, conflict_reason: "legacy_diverged" } },
+        surfaceStatus("claude_agents", "not_installed"),
+        surfaceStatus("skills", "not_installed"),
+      ]),
+      cursor: fresh(["cursor_agents", "skills", "cursor_mcp"]),
+    });
+    expect(ownRules.headline).toBe("Nothing is set up yet.");
+    expect(ownRules.counts.decide).toBe(1);
+    expect(ownRules.parts.find(part => part.state === "ready")!.text).toMatch(/ready to install/);
+    expect(ownRules.cards.find(card => card.harness === "claude")).toMatchObject({ badge: { state: "decide" }, firstInstall: true });
+
+    // An own skill with a bundled name: the shared skills surface has one conflict and the rest to create.
+    const ownSkill: SurfaceInstallationStatus = {
+      ...surfaceStatus("skills", "update_available", "143 to create, 1 conflicts"),
+      files: {
+        conflicts: 1,
+        kept: 0,
+        kept_updates: 0,
+        units: [
+          {
+            key: "skill:claude:tdd",
+            kind: "skill",
+            name: "tdd",
+            folder: "~/.claude/skills",
+            wanted: true,
+            state: "conflict",
+            reason: "unproven",
+            bundle_changed: false,
+            read_by: ["Claude"],
+            files: [{ rel: "SKILL.md", state: "conflict", reason: "unproven", bundle_changed: false }],
+            more_files: 0,
+          },
+        ],
+        more: 0,
+      },
+    };
+    const withSkill = (surfaces: Parameters<typeof surfaceStatus>[0][]) =>
+      installationStatus("update_available", [...surfaces.map(surface => surfaceStatus(surface, "not_installed")), ownSkill]);
+    const skill = summaryFor({
+      workspace: WORKSPACE,
+      codex: withSkill(["codex_rules", "codex_agents"]),
+      claude: withSkill(["claude_rules", "claude_agents"]),
+      cursor: withSkill(["cursor_agents", "cursor_mcp"]),
+    });
+    expect(skill.headline).toBe("Nothing is set up yet.");
+    expect(skill.counts.decide).toBe(1);
+  });
+
+  it("says the setup works when an installed agent waits for a decision next to one never installed", () => {
+    const summary = summaryFor({
+      workspace: WORKSPACE,
+      codex: installationStatus("not_installed", [surfaceStatus("codex_rules", "not_installed"), surfaceStatus("codex_agents", "not_installed"), surfaceStatus("skills", "current")]),
+      claude: rulesConflict,
+    });
+    expect(summary.headline).toBe("Your setup works.");
+    expect(summary.cards.find(card => card.harness === "claude")!.firstInstall).toBe(false);
   });
 
   it("keeps update wording once something is installed", () => {

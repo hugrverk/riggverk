@@ -451,7 +451,7 @@ export function fixesOf(cards: readonly AgentCardModel[]): FlowFix[] {
 /** Nothing is installed yet: every agent that is counted waits only for its first install. */
 export function nothingInstalled(cards: readonly AgentCardModel[]): boolean {
   const judged = cards.filter(card => card.badge !== null && card.badge.state !== "off");
-  return judged.length > 0 && judged.every(card => card.badge?.text === READY_TO_INSTALL_LABEL);
+  return judged.length > 0 && judged.every(card => card.firstInstall);
 }
 
 /* ---- the run ---- */
