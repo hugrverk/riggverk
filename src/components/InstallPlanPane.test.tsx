@@ -377,7 +377,7 @@ describe("InstallPlanPane", () => {
     // The conflicts are pinned first; the cursor starts on the first of them.
     expect(cursorRow().textContent).toContain("skills");
     press("c");
-    expect(cursorRow().textContent).toContain("cursor mcp");
+    expect(cursorRow().textContent).toContain("grok build mcp");
     press("c");
     expect(cursorRow().textContent).toContain("skills");
     press("j");

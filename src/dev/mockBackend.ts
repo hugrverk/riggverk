@@ -195,7 +195,7 @@ const SURFACE_LABELS: Record<SetupSurfaceId, string> = {
   claude_agents: "Claude agents",
   claude_config: "Claude config",
   skills: "Skills",
-  cursor_agents: "Cursor agents",
+  cursor_agents: "Grok Build agents",
   cursor_mcp: "Grok Build MCP",
   copilot_rules: "Copilot rules",
   pi_rules: "Pi rules",

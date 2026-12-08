@@ -576,7 +576,7 @@ describe("Overview last update", () => {
     const undo = await within(inspector()).findByRole("button", { name: "Undo this update…" });
     expect(within(inspector()).getByText(/^Last update · Codex/)).toBeTruthy();
     expect(inspector().textContent).toContain("Changedcodex rules · 1 file");
-    expect(inspector().textContent).toContain("Left for youcursor agents · you edited it");
+    expect(inspector().textContent).toContain("Left for yougrok build agents · you edited it");
     fireEvent.click(undo);
     // Undo only names the transaction; the dry run and the confirm are the owner's.
     expect(p.onUndo).toHaveBeenCalledWith("1792663200000000000");
@@ -631,11 +631,11 @@ describe("Overview last update", () => {
     expect(claude).toContain("Changedclaude rules · 1 file");
     expect(claude).toContain("Checkedclaude agents · current");
     expect(claude).not.toContain("codex");
-    expect(claude).not.toContain("cursor agents");
+    expect(claude).not.toContain("grok build agents");
     fireEvent.click(within(inspector()).getByRole("button", { name: "Undo this update…" }));
     expect(p.onUndo).toHaveBeenCalledWith("1792663200000000000");
     fireEvent.click(node("Grok Build desktop"));
-    expect(inspector().textContent).toContain("Left for youcursor agents · you edited it");
+    expect(inspector().textContent).toContain("Left for yougrok build agents · you edited it");
     fireEvent.click(node("OpenCode"));
     expect(within(inspector()).getByText("Not part of the last update.")).toBeTruthy();
     expect(within(inspector()).queryByRole("button", { name: /Undo/ })).toBeNull();
