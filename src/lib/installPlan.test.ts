@@ -64,7 +64,7 @@ const MIXED = review(
 describe("buildPlanGroups", () => {
   it("groups rows by surface in request order and parses detail lines into + ~ − rows", () => {
     const groups = buildPlanGroups(MIXED);
-    expect(groups.map(group => group.title)).toEqual(["claude rules", "claude agents", "skills", "cursor mcp"]);
+    expect(groups.map(group => group.title)).toEqual(["claude rules", "claude agents", "skills", "grok build mcp"]);
     const skills = groups[2]!.rows;
     expect(skills.map(row => [row.kind, row.label, row.file])).toEqual([
       ["create", "create", "skills/handoff/SKILL.md"],
@@ -373,6 +373,12 @@ describe("formatApplyOutput", () => {
     expect(surfaceTitle("open_code_agents")).toBe("opencode agents");
     expect(surfaceTitle("skills")).toBe("skills");
     expect(surfaceTitle("workspace_bundle")).toBe("workspace bundle");
+  });
+
+  it("titles the Cursor and Grok surfaces by the agents' names, and leaves the ids alone", () => {
+    expect(surfaceTitle("cursor_agents")).toBe("grok build agents");
+    expect(surfaceTitle("cursor_mcp")).toBe("grok build mcp");
+    expect(surfaceTitle("grok_mcp")).toBe("grok build cli mcp");
   });
 });
 

@@ -43,9 +43,16 @@ export function installRequestFor(
   return { label: `${readOnly ? "preview" : "update"} ${target}`, surfaces, readOnly };
 }
 
-/** "claude_rules" -> "claude rules", "open_code_skills" -> "opencode skills". */
+/**
+ * "claude_rules" -> "claude rules", "open_code_skills" -> "opencode skills". The ids `cursor_*` and `grok_*` keep their
+ * names; the title follows the agents' names: "grok build agents", "grok build cli mcp".
+ */
 export function surfaceTitle(surface: SetupSurfaceId): string {
-  return surface.replace(/^open_code/, "opencode").replace(/_/g, " ");
+  return surface
+    .replace(/^open_code/, "opencode")
+    .replace(/^grok(?=_)/, "grok build cli")
+    .replace(/^cursor(?=_)/, "grok build")
+    .replace(/_/g, " ");
 }
 
 export type PlanRowKind = "create" | "update" | "remove" | "conflict" | "manual" | "unavailable";

@@ -90,7 +90,7 @@ describe("HistoryView", () => {
     const items = await runs();
     const newest = within(items[0]!);
     expect(newest.getByText("Checked").nextElementSibling!.textContent).toBe("claude rules · current");
-    expect(newest.getByText("Left for you").nextElementSibling!.textContent).toBe("cursor agents · you edited it");
+    expect(newest.getByText("Left for you").nextElementSibling!.textContent).toBe("grok build agents · you edited it");
     expect(newest.getByText("Backup").nextElementSibling!.textContent).toBe("1 file · kept with 4 backups");
     expect(within(items[2]!).queryByText("Checked")).toBeNull();
     expect(within(items[2]!).queryByText("Left for you")).toBeNull();
