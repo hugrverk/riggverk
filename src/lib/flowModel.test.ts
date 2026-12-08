@@ -276,6 +276,16 @@ describe("buildFlowModel states of the agents and curves", () => {
     expect(nothingInstalled(fresh)).toBe(true);
     expect(buildFlowModel({ cards: fresh, sources: SOURCES, personalDocs: null, lastUpdate: null }).agents.find(agent => agent.id === "codex")!.sub).toBe("not installed");
     expect(nothingInstalled(cardsFor(CURRENT))).toBe(false);
+    // An own CLAUDE.md waits for a decision before the first install; that does not make anything installed.
+    const ownRules = cardsFor({
+      codex: installationStatus("not_installed", [surfaceStatus("codex_rules", "not_installed"), surfaceStatus("skills", "not_installed")]),
+      claude: installationStatus("conflict", [
+        { ...surfaceStatus("claude_rules", "conflict"), rules: { layout: "legacy", refinement_lines: 0, user_managed: false, conflict_reason: "legacy_diverged" } },
+        surfaceStatus("skills", "not_installed"),
+      ]),
+    });
+    expect(ownRules.find(card => card.harness === "claude")!.badge!.state).toBe("decide");
+    expect(nothingInstalled(ownRules)).toBe(true);
   });
 });
 

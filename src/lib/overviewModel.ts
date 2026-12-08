@@ -62,6 +62,8 @@ export interface AgentCardModel {
   notes: string[];
   /** The backend reports every surface of the agent as unavailable: it is turned on but not on this Mac. */
   unavailable: boolean;
+  /** Nothing of the agent is installed yet: every row that can tell waits for its first install. */
+  firstInstall: boolean;
   /**
    * Why nothing in the card is counted (rows that are off do not count): still `loading`, the check `failed`, or the
    * workspace `folder` is unusable. Null once any row has a state.
@@ -135,7 +137,9 @@ function harnessModel(input: {
   const counted = items
     .map((item, index) => ({ item, notInstalled: notInstalled[index]!, empty: surfaceRows[index]?.empty === true }))
     .filter(({ item, empty }) => item.state !== null && item.state !== "off" && !empty);
-  const allNotInstalled = counted.length > 0 && counted.every(entry => entry.item.state === "ready" && entry.notInstalled);
+  // Nor does a row that waits for the user: an own CLAUDE.md or an own skill reads `decide` before the first install.
+  const proving = counted.filter(({ item }) => item.state !== "decide" && item.state !== "fix");
+  const allNotInstalled = proving.length > 0 && proving.every(entry => entry.item.state === "ready" && entry.notInstalled);
   const unavailable = surfaceRows.length > 0 && surfaceRows.every(row => row.state === "unavailable");
   return {
     card: {
@@ -145,6 +149,7 @@ function harnessModel(input: {
       rows,
       notes,
       unavailable,
+      firstInstall: allNotInstalled,
       unchecked: uncheckedReason(items, dataFolderOk, dataFolderVerdict),
     },
     items,
