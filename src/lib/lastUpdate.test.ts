@@ -45,7 +45,7 @@ describe("receiptLines", () => {
     expect(receiptLines(entry(), 19)).toEqual([
       { label: "Changed", value: "claude rules, skills · 2 files" },
       { label: "Checked", value: "codex rules · current" },
-      { label: "Left for you", value: "cursor agents · you edited it" },
+      { label: "Left for you", value: "grok build agents · you edited it" },
       { label: "Backup", value: "1 file · kept with 19 backups" },
     ]);
   });
@@ -77,7 +77,7 @@ describe("receiptLines", () => {
 
   it("tells a manual step apart from a conflict", () => {
     const lines = receiptLines(entry({ receipt: { synced: [], left_for_you: [{ surface: "cursor_mcp", reason: "manual" }] } }));
-    expect(lines.find(line => line.label === "Left for you")!.value).toBe("cursor mcp · needs a manual step");
+    expect(lines.find(line => line.label === "Left for you")!.value).toBe("grok build mcp · needs a manual step");
   });
 });
 
