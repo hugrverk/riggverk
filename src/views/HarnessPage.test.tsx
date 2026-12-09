@@ -231,7 +231,7 @@ describe("HarnessPage", () => {
 
   it("names the other surface a toggle also gates", () => {
     const cursorTargets: AgentTargetMeta[] = [
-      { id: "cursor_setup", label: "cursor global agents", harness: "cursor", kind: "agents", target_rel: ".cursor/agents", source_rel: "templates/cursor/agents" },
+      { id: "cursor_setup", label: "grok build agents", harness: "cursor", kind: "agents", target_rel: ".cursor/agents", source_rel: "templates/cursor/agents" },
     ];
     const p = props({ agentTargets: cursorTargets, overview: overviewOf({}) });
     renderInFrame(<CursorView {...p} runtimeHealth={null} />);
