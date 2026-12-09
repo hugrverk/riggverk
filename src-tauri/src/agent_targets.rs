@@ -267,8 +267,9 @@ pub fn bundled_config_targets() -> Vec<AgentSyncTarget> {
 
 /// Targets that stay OFF until the user opts in. `codex_config` rewrites the
 /// user's approval and sandbox posture in `~/.codex/config.toml`; `claude_config` changes the
-/// attribution keys of `~/.claude/settings.json`, and `claude_skill_overrides` its
-/// `skillOverrides` keys. A light harness target is off when its descriptor says so.
+/// attribution keys of `~/.claude/settings.json`, `claude_skill_overrides` its `skillOverrides`
+/// keys, and `claude_code_mode` its `env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` key. A light harness
+/// target is off when its descriptor says so.
 const DEFAULT_DISABLED_TARGET_IDS: &[&str] = &[
     "codex_config",
     "claude_config",

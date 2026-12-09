@@ -852,6 +852,29 @@ mod tests {
     }
 
     #[test]
+    fn code_mode_a_key_added_to_env_after_the_preview_stops_the_apply() {
+        let env = Env::new("code-mode-stale");
+        env.set_target(SURFACE, false);
+        env.set_target(CODE_MODE_TARGET, true);
+        env.write_settings("{\"env\":{\"FOO\":\"bar\"}}\n");
+        let plan = preview_setup(vec![SURFACE.to_string()]).expect("preview");
+        let later = "{\"env\":{\"FOO\":\"bar\",\"BAZ\":\"qux\"}}\n";
+        env.write_settings(later);
+        let Err(error) = apply_setup(
+            vec![SURFACE.to_string()],
+            false,
+            plan.plan_fingerprint,
+            plan.preview_token,
+        ) else {
+            panic!("a stale review is refused");
+        };
+        assert!(error.contains("fingerprint"), "{error}");
+        assert!(!error.contains("bar") && !error.contains("qux"), "{error}");
+        assert_eq!(env.read_settings(), later);
+        assert!(env.owned_paths().is_empty());
+    }
+
+    #[test]
     fn code_mode_removal_respects_changed_values_and_later_keys() {
         let env = Env::new("code-mode-later");
         env.set_target(SURFACE, false);

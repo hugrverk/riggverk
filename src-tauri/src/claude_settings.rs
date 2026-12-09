@@ -71,8 +71,9 @@ const OVERRIDE_VALUE: &str = "name-only";
 /// Why a file whose `skillOverrides` key is not an object is left alone. A fixed phrase.
 const OVERRIDES_TYPE_REASON: &str =
     "settings.json: skillOverrides has an unexpected type; the app writes nothing";
-/// The key holding the Code Mode leaf, the leaf's key, and the value written for it.
+/// The key holding the Code Mode leaf. Every other key under it is the user's.
 pub const ENV: &str = "env";
+/// The Code Mode leaf's key under `env`, and the value written for it.
 pub const CODE_MODE_KEY: &str = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
 const CODE_MODE_VALUE: &str = "1";
 
