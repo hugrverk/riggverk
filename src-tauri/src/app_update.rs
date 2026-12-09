@@ -815,7 +815,7 @@ mod tests {
             admin,
             true
         ));
-        // /Users/Shared: the sticky bit does not help, the name is free between the two renames.
+        // The Shared folder (root, 1777): the sticky bit does not help, the name is free between the two renames.
         assert!(others_can_change_folder(
             dir(0, 0, 0o41777),
             user,
