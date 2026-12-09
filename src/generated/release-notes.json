@@ -1,6 +1,32 @@
 {
   "releases": [
     {
+      "version": "2026.12.4",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Keep secrets out of client code and public env variables"
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Name the Grok Build targets; keep short code on one line",
+            "Refuse an app in a folder other accounts can write",
+            "Build each publish in a new, empty folder",
+            "Title the Cursor and Grok surfaces by the agents' names"
+          ]
+        },
+        {
+          "title": "Other",
+          "items": [
+            "Say the ownership checks do not read ACLs"
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.12.3",
       "sections": [
         {
