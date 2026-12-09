@@ -6,14 +6,13 @@
         {
           "title": "Before you update",
           "items": [
-            "macOS: the update review refuses an app in a folder that another account owns or that other accounts can write to, such as the Mac's Shared folder. Move Riggverk to Applications or to a folder of your own, and the update installs again. `/Applications` passes",
-            "The rules change, so the next Update rewrites the rules block of every agent. If you edited your block, the review shows the difference first"
+            "macOS: the update review refuses an app in a folder that another account owns or that other accounts can write to, such as the Mac's Shared folder. Move Riggverk to Applications or to a folder of your own, and the update installs again. `/Applications` passes"
           ]
         },
         {
           "title": "New",
           "items": [
-            "Rules: a secret never goes in client code or in a variable the framework ships to the browser or app, such as `VITE_` or `NEXT_PUBLIC_`. The call that needs it runs on the server",
+            "Rules: a secret never goes in client code or in a variable the framework ships to the browser or app, such as `VITE_` or `NEXT_PUBLIC_`. The call that needs it runs on the server. The next Update brings the line to the rules of each agent that has them",
             "`security-review` checks the public env prefixes and searches a client build for secret-key-shaped strings, by file name only. `release-check` treats such a hit as a blocker and reports whether a spending cap and key rotation are confirmed for paid APIs"
           ]
         },
@@ -27,7 +26,8 @@
         {
           "title": "Fixes",
           "items": [
-            "The Install review, Last update and History name the Grok Build surfaces by the agents' names: `grok build agents` and `grok build cli mcp`, no longer `cursor` and `grok`",
+            "The Install review, Last update and History title the Grok Build surfaces by the agents' names, such as `grok build agents` and `grok build cli mcp`, no longer `cursor` and `grok`",
+            "The agent pages label the same targets by those names for screen readers",
             "What's new keeps a short code span such as `---` on one line"
           ]
         }
