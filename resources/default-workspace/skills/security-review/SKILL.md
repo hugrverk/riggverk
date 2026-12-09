@@ -27,6 +27,8 @@ Done when: every changed trust boundary is listed as checked or not checked, and
 3. Check secrets hygiene:
    - No secrets, credential-shaped placeholders, raw tokens, cookies, auth headers, private URLs, or env values in code, logs, tests, docs, prompts, or reports.
    - Config references should name variables without printing values.
+   - No secret reaches the client: none in client code, and none in a variable the framework ships to the browser or app (`VITE_`, `NEXT_PUBLIC_`, `EXPO_PUBLIC_`, `REACT_APP_`, `PUBLIC_`); the call that needs it runs on the server. Read the variable names from source and example config. A publishable key or public identifier is not a secret.
+   - When a client build exists, search its output for secret-key-shaped strings with a command that prints file names only (`grep -rlE`), never the match.
 4. Check input handling:
    - Validate type, length, range, format, ownership, and allowed values at the boundary.
    - Encode output for the target context: HTML, attribute, URL, JSON, shell, SQL, or template.
