@@ -130,7 +130,7 @@ describe("harnessRowsFor", () => {
   const TARGETS: AgentTargetMeta[] = [
     { id: "codex_agents", label: "codex agents", harness: "codex", kind: "agents", target_rel: ".codex/agents", source_rel: "templates/codex/agents" },
     { id: "codex_rules", label: "codex rules", harness: "codex", kind: "rules", target_rel: ".codex/AGENTS.md", source_rel: "templates/sync/codex-rules.md" },
-    { id: "cursor_setup", label: "cursor global agents", harness: "cursor", kind: "agents", target_rel: ".cursor/agents", source_rel: "templates/cursor/agents" },
+    { id: "cursor_setup", label: "grok build agents", harness: "cursor", kind: "agents", target_rel: ".cursor/agents", source_rel: "templates/cursor/agents" },
   ];
 
   it("gives every surface a row with the toggle of its target, codex agents included", () => {

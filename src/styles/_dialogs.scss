@@ -167,6 +167,10 @@
   overflow-wrap: anywhere;
 }
 
+.whatsnew .markdown-inline-code.short {
+  white-space: nowrap;
+}
+
 .whatsnew .foot {
   margin-top: 10px;
   padding: 12px 24px;

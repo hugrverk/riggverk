@@ -85,6 +85,11 @@ function WhatsNewRow({ label, text }: { label: string; text: string }) {
   );
 }
 
+/** A short code span with no space stays on one line, so `---` or a flag never breaks in the middle. */
+function inlineCodeClass(code: string): string {
+  return code.length <= 16 && !code.includes(" ") ? "markdown-inline-code short" : "markdown-inline-code";
+}
+
 const INLINE_MARK = /(`[^`]+`|\*\*[^*]+\*\*)/;
 
 /** The Markdown the release notes use inside a line: `code` and **bold**. Anything else stays as written. */
@@ -92,7 +97,7 @@ function inlineMarkdown(text: string): ReactNode[] {
   return text.split(INLINE_MARK).map((part, index) => {
     if (index % 2 === 0) return part;
     return part.startsWith("`") ? (
-      <code key={index} className="markdown-inline-code">
+      <code key={index} className={inlineCodeClass(part.slice(1, -1))}>
         {part.slice(1, -1)}
       </code>
     ) : (

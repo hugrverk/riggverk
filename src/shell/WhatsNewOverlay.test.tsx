@@ -61,6 +61,7 @@ describe("WhatsNewOverlay", () => {
     expect(row.textContent).toBe("Routing reads opencode.json and a lone ` or *");
     expect(row.querySelector("strong")!.textContent).toBe("Routing");
     expect(row.querySelector("code.markdown-inline-code")!.textContent).toBe("opencode.json");
+    expect(row.querySelector("code")!.className).toBe("markdown-inline-code short");
   });
 
   it("reuses the help overlay structure and styling hooks, with its own modifier", () => {

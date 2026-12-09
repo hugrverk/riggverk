@@ -576,7 +576,7 @@ fn parse_file_names(
     Ok(names)
 }
 
-fn parse_rules(id: HarnessId, raw: RawRules) -> Result<LightRules, String> {
+fn parse_rules(id: HarnessId, label: &str, raw: RawRules) -> Result<LightRules, String> {
     let key = id.as_str();
     if !is_bare_program_name(&raw.adapter) {
         return Err(format!("{key}: rules.adapter is not a bare name"));
@@ -636,7 +636,7 @@ fn parse_rules(id: HarnessId, raw: RawRules) -> Result<LightRules, String> {
         SetupSurfaceId::light_rules(id).ok_or_else(|| format!("{key}: no rules surface"))?;
     Ok(LightRules {
         target_id: format!("{key}_rules"),
-        target_label: format!("{key} rules"),
+        target_label: format!("{} rules", label.to_lowercase()),
         source_rel: format!("{RULES_SOURCE_DIR}/{}-rules.md", raw.adapter),
         adapter: raw.adapter,
         target_rel: rel,
@@ -705,7 +705,7 @@ fn parse_mcp_file(key: &str, field: &str, rel: &str, format: McpFormat) -> Resul
     Ok(())
 }
 
-fn parse_mcp(id: HarnessId, raw: RawMcp) -> Result<LightMcp, String> {
+fn parse_mcp(id: HarnessId, label: &str, raw: RawMcp) -> Result<LightMcp, String> {
     let key = id.as_str();
     parse_mcp_file(key, "target_rel", &raw.target_rel, raw.format)?;
     let folder = raw
@@ -788,7 +788,7 @@ fn parse_mcp(id: HarnessId, raw: RawMcp) -> Result<LightMcp, String> {
     let surface = SetupSurfaceId::light_mcp(id).ok_or_else(|| format!("{key}: no MCP surface"))?;
     Ok(LightMcp {
         target_id: format!("{key}_mcp"),
-        target_label: format!("{key} mcp"),
+        target_label: format!("{} mcp", label.to_lowercase()),
         template_rel: raw.template,
         target_rel: raw.target_rel,
         alt_target_rel: raw.alt_target_rel,
@@ -867,7 +867,7 @@ fn parse(text: &str) -> Result<Vec<LightHarness>, String> {
             return Err(format!("{key}: cli.program is not a bare program name"));
         }
         let (rules, shared_rules) = match (harness.rules, harness.shared_rules) {
-            (Some(rules), None) => (Some(parse_rules(id, rules)?), None),
+            (Some(rules), None) => (Some(parse_rules(id, &harness.label, rules)?), None),
             (None, Some(shared)) => (None, Some(parse_shared_rules(&key, &shared)?)),
             _ => {
                 return Err(format!(
@@ -878,6 +878,7 @@ fn parse(text: &str) -> Result<Vec<LightHarness>, String> {
         if rules.is_none() && SetupSurfaceId::light_rules(id).is_some() {
             return Err(format!("{key}: a harness with a rules surface needs rules"));
         }
+        let mcp = parse_mcp(id, &harness.label, harness.mcp)?;
         by_id.insert(
             id.as_str(),
             LightHarness {
@@ -888,7 +889,7 @@ fn parse(text: &str) -> Result<Vec<LightHarness>, String> {
                 cli_min_version: crate::harness_versions::get(id).min_version.clone(),
                 rules,
                 shared_rules,
-                mcp: parse_mcp(id, harness.mcp)?,
+                mcp,
             },
         );
     }

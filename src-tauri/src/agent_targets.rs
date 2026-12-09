@@ -187,7 +187,7 @@ pub fn targets() -> Vec<AgentSyncTarget> {
         },
         AgentSyncTarget {
             id: "cursor_setup",
-            label: "cursor global agents",
+            label: "grok build agents",
             harness: HarnessId::Cursor,
             kind: TargetKind::Agents,
             target_rel: ".cursor/agents",
@@ -728,6 +728,13 @@ mod tests {
         assert_eq!(pi.harness, HarnessId::Pi);
         assert!(matches!(pi.kind, TargetKind::Rules));
         assert_eq!(pi.label, "pi rules");
+        let grok = all.iter().find(|t| t.id == "grok_mcp").expect("grok_mcp");
+        assert_eq!(grok.label, "grok build cli mcp");
+        let cursor = all
+            .iter()
+            .find(|t| t.id == "cursor_setup")
+            .expect("cursor_setup");
+        assert_eq!(cursor.label, "grok build agents");
         assert_eq!(pi.target_rel, ".pi/agent/AGENTS.md");
         assert_eq!(pi.source_rel, "templates/sync/pi-rules.md");
         assert_eq!(target_surfaces("kilo_rules"), [SetupSurfaceId::KiloRules]);
