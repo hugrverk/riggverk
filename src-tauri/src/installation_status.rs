@@ -574,23 +574,26 @@ fn claude_settings_detail(
                 parts.push("turns on Code Mode · sets env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE in ~/.claude/settings.json · other settings stay".to_string());
             }
             // Only groups whose targets are off lose values; with all off, the surface is off.
-            let group_off = if !(wanted.attribution || wanted.overrides || wanted.code_mode) {
-                None
-            } else if overrides(&leaves.removed) > 0 {
-                Some("skill overrides off")
-            } else if leaves
-                .removed
-                .iter()
-                .any(|path| crate::claude_settings::is_code_mode(path))
-            {
-                Some("Code Mode off")
-            } else {
-                Some("attribution off")
-            };
             if !leaves.removed.is_empty() {
+                let removes = |is: fn(&str) -> bool| leaves.removed.iter().any(|path| is(path));
+                let mut off = Vec::new();
+                if wanted.attribution || wanted.overrides || wanted.code_mode {
+                    if removes(crate::claude_settings::is_attribution) {
+                        off.push("attribution off");
+                    }
+                    if removes(crate::claude_settings::is_override) {
+                        off.push("skill overrides off");
+                    }
+                    if removes(crate::claude_settings::is_code_mode) {
+                        off.push("Code Mode off");
+                    }
+                }
+                if off.is_empty() {
+                    off.push("off");
+                }
                 parts.push(format!(
                     "{} · Riggverk's values are removed at the next update",
-                    group_off.unwrap_or("off")
+                    off.join(" · ")
                 ));
             }
             (!parts.is_empty()).then(|| parts.join(" · "))

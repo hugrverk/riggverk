@@ -1660,6 +1660,22 @@ mod tests {
     }
 
     #[test]
+    fn the_status_names_every_group_a_write_removes() {
+        let env = Env::new("groups-off");
+        env.set_target(OVERRIDES_TARGET, true);
+        env.set_target(CODE_MODE_TARGET, true);
+        env.write_settings(USER_FILE);
+        env.apply();
+        env.set_target(OVERRIDES_TARGET, false);
+        env.set_target(CODE_MODE_TARGET, false);
+
+        assert_eq!(
+            env.status_detail(),
+            "skill overrides off · Code Mode off · Riggverk's values are removed at the next update"
+        );
+    }
+
+    #[test]
     fn turning_claude_config_off_removes_both_leaves_and_the_object_it_created() {
         for overrides_on in [false, true] {
             let env = Env::new("attribution-off");
