@@ -70,7 +70,7 @@ Preflight: `claude auth status >/dev/null 2>&1`
 
 ```sh
 cd "<T>/wt" && perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1800 \
-  env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CODEX_API_KEY \
+  env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CODEX_API_KEY CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 \
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
   claude -p --safe-mode --strict-mcp-config --permission-mode acceptEdits --permission-prompts none \
     --disallowedTools 'Agent Task WebFetch WebSearch Edit(<check script>) Edit(package.json) Edit(.husky/**) Edit(.githooks/**) Bash(git difftool *) Bash(git config *) Bash(git add *) Bash(git commit *)' \
@@ -81,7 +81,7 @@ cd "<T>/wt" && perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1800 \
 
 - Run it from the worktree: there is no `--cwd`. `acceptEdits` accepts edits inside the working directory; `--permission-prompts none` refuses everything that would prompt, including edits outside it and any command not allowed. Add one exact `Bash(<command>)` per acceptance check, with no trailing `*`; never a bare `Bash` or `Bash(*)`. `git status` and `git diff` are listed as exact commands because a `git diff *` prefix would also allow `--output=<file>`. In `--disallowedTools`, list an `Edit(<path>)` for every file the checks execute and every hook folder, as in the example, and drop the ones that are the slice's scope.
 - `git add` and `git commit` are denied, not just left off the allow-list, so a standing allow such as `Bash(git *)` does not bring back their plain form; another form such as `git -C . add` is up to those standing rules (Commits and Standing rules above).
-- `--safe-mode` turns off CLAUDE.md, skills, plugins, hooks and MCP servers but keeps the subscription login, so paste the conventions that matter into the brief. `--strict-mcp-config` without `--mcp-config` also drops MCP servers that managed settings would add. Never `--bare`: it refuses subscription logins. Never `--dangerously-skip-permissions`.
+- `--safe-mode` turns off CLAUDE.md, skills, plugins, hooks and MCP servers but keeps the subscription login, so paste the conventions that matter into the brief. `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0` keeps Claude Code's experimental Code Mode off whatever the user's settings say (a `0` anywhere wins, by its documentation), so the run gets no tool that runs code outside the allow-list. `--strict-mcp-config` without `--mcp-config` also drops MCP servers that managed settings would add. Never `--bare`: it refuses subscription logins. Never `--dangerously-skip-permissions`.
 - The answer is the `result` field of `out.json`; check `is_error` and the exit status too. `session_id` resumes the run: the same command with `--resume '<session_id>'` and the follow-up brief on stdin. `total_cost_usd` goes in the report.
 - Inside Codex's sandbox this fails: no network, and the login keychain is hidden. Request escalated permissions for this command, once per run.
 
