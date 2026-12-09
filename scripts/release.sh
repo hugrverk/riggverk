@@ -364,8 +364,8 @@ cleanup_publish() {
 
 # One universal (arm64 + x86_64) build; rustup must have both targets (see docs/RELEASE.md).
 build_target="universal-apple-darwin"
-bundle_dir="${CARGO_TARGET_DIR:-$repo_root/src-tauri/target}/$build_target/release/bundle"
-app_bundle="$bundle_dir/macos/Riggverk.app"
+bundle_dir=""
+app_bundle=""
 volume_icon="src-tauri/macos/dmg/VolumeIcon.icns"
 built_dmg=""
 
@@ -428,9 +428,20 @@ check_updater() {
   esac
 }
 
+# The build folder is new and empty for every publish, below the run's private temporary folder. git ignores
+# src-tauri/target, so the clean-tree check never sees it, and cargo links a compiled dependency it finds there without
+# reading it again: whatever wrote the working tree since the last build would reach the signed app. An inherited
+# CARGO_TARGET_DIR is ignored for the same reason.
+use_new_build_folder() {
+  export CARGO_TARGET_DIR="$tmp_dir/target"
+  mkdir "$CARGO_TARGET_DIR" || fail "could not create the build folder $CARGO_TARGET_DIR"
+  bundle_dir="$CARGO_TARGET_DIR/$build_target/release/bundle"
+  app_bundle="$bundle_dir/macos/Riggverk.app"
+}
+
 build_app() {
   local built dmgs shim_dir="$tmp_dir/bin"
-  rm -rf "$bundle_dir/macos" "$bundle_dir/dmg"
+  use_new_build_folder
   # actool (the Icon Composer icon) fails with "Bad file descriptor" when stdin is closed, as in a background job or CI,
   # and also when its stdin is the pipe the Tauri CLI (node) hands its children even with </dev/null below. The bundler
   # runs `actool` from PATH, so a shim first on PATH gives the real one /dev/null.
@@ -843,9 +854,9 @@ cmd_publish() {
   if [ "$dry_run" -eq 1 ]; then
     step "release"
     would "reinstall node_modules from package-lock.json: npm ci --no-audit --no-fund"
-    would "build: npm run tauri build -- --target $build_target --bundles app,dmg -- --locked (expects $app_bundle, universal)"
-    would "verify the bundler's ad hoc signature: codesign --verify --deep --strict $app_bundle"
-    would "zip: ditto -c -k --keepParent $app_bundle $zip_file, then verify the signature inside the zip"
+    would "build: npm run tauri build -- --target $build_target --bundles app,dmg -- --locked in a new, empty build folder (universal)"
+    would "verify the bundler's ad hoc signature: codesign --verify --deep --strict Riggverk.app"
+    would "zip: ditto -c -k --keepParent Riggverk.app $zip_file, then verify the signature inside the zip"
     would "disk image: add the volume icon to the bundler's disk image as $dmg_file, then hdiutil verify, mount and check the app"
     if [ "$updater" -eq 1 ] && [ "$linux" -eq 1 ]; then
       would "sign the Linux AppImage: npm run tauri -- signer sign --app-version ${version:-VERSION} $linux_appimage, with the same Keychain key in the signer's environment only"
