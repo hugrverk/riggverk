@@ -122,7 +122,7 @@ describe("target to surface mapping", () => {
     });
   });
 
-  it("gates a surface by one target, claude_config by two, and never gates skills or the workspace bundle", () => {
+  it("gates a surface by one target, claude_config by three, and never gates skills or the workspace bundle", () => {
     const gated = Object.values(TARGET_SURFACES).flat();
     expect(gated.filter((surface) => surface !== "claude_config").length).toBe(new Set(gated).size - 1);
     expect(gated.filter((surface) => surface === "claude_config")).toHaveLength(3);
@@ -142,7 +142,7 @@ describe("target to surface mapping", () => {
     expect(harnessForSurface("workspace_bundle")).toBeNull();
   });
 
-  it("defaults every target on except codex_config, claude_config, claude_skill_overrides, kilo_mcp, antigravity_mcp and grok_mcp", () => {
+  it("defaults every target on except codex_config, claude_config, claude_skill_overrides, claude_code_mode, kilo_mcp, antigravity_mcp and grok_mcp", () => {
     const off = ["codex_config", "claude_config", "claude_skill_overrides", "claude_code_mode", "kilo_mcp", "antigravity_mcp", "grok_mcp"];
     for (const id of off) expect(DEFAULT_ENABLED_TARGET_IDS).not.toContain(id);
     const expected = (Object.keys(TARGET_SURFACES) as SetupTargetId[]).filter((id) => !off.includes(id));
@@ -168,7 +168,7 @@ describe("target-filtered surfaces", () => {
     expect(harnessForSurface("claude_config")).toBe("claude");
   });
 
-  it("turns claude_config on with either of its two targets, and names the first", () => {
+  it("turns claude_config on with any of its three targets, and names the first", () => {
     expect(targetIdsForSurface("claude_config")).toEqual(["claude_config", "claude_skill_overrides", "claude_code_mode"]);
     expect(targetIdForSurface("claude_config")).toBe("claude_config");
     expect(targetIdsForSurface("skills")).toEqual([]);
