@@ -1008,9 +1008,10 @@ pub fn compute_plan_fingerprint_with(
         if let Some(op) = artifact_ops.iter().find(|o| o.artifact == *artifact) {
             parts.push(format!("operation:{:?}", op.kind));
             // The managed digest of settings.json covers the attribution values only; what a
-            // write of the overrides does is the content it was planned to write. So is what the
-            // removal of a Playwright entry does (the file without it), and the removal of the
-            // app's values from `opencode.json` or `tui.json`, which can put earlier values back.
+            // write of the overrides or of the Code Mode leaf does is the content it was planned
+            // to write. So is what the removal of a Playwright entry does (the file without it),
+            // and the removal of the app's values from `opencode.json` or `tui.json`, which can
+            // put earlier values back.
             let carries_content = op
                 .settings
                 .as_ref()
@@ -2053,8 +2054,34 @@ pub(crate) fn claude_settings_retiring(workspace_root: &Path, home: &Path) -> bo
         }
 }
 
+/// Whether `settings.json` still holds the Code Mode leaf as the record says the app wrote it. A
+/// value the user set, `"1"` included, is not the app's.
+pub(crate) fn claude_settings_owns_code_mode(workspace_root: &Path, home: &Path) -> bool {
+    let identity = crate::managed_state::artifact_identity(&ArtifactId::ClaudeSettings);
+    let Some(owned) = crate::managed_state::read_managed_state(workspace_root).and_then(|state| {
+        state
+            .artifacts
+            .iter()
+            .find(|record| record.identity == identity)
+            .map(crate::managed_state::claude_settings_owned)
+    }) else {
+        return false;
+    };
+    let Ok(Some(config)) = ArtifactId::ClaudeSettings
+        .resolve_dest(home, workspace_root)
+        .map_err(|_| ())
+        .and_then(|dest| crate::claude_settings::read(&dest).map_err(|_| ()))
+    else {
+        return false;
+    };
+    crate::claude_settings::still_owned(&config, &owned)
+        .keys()
+        .any(|path| crate::claude_settings::is_code_mode(path))
+}
+
 /// Why `settings.json` is left alone, for the review: `CLAUDE_CONFIG_DIR` is set, the file is not
-/// strict JSON, or `attribution` or `skillOverrides` has a type nobody writes. Only fixed phrases.
+/// strict JSON, or `attribution`, `skillOverrides` or `env` has a type nobody writes. Only fixed
+/// phrases.
 pub(crate) fn claude_settings_conflict_reason(
     workspace_root: &Path,
     home: &Path,
@@ -4680,8 +4707,8 @@ pub fn artifact_matches_previous_backup_state(
                 workspace_root,
                 home,
             )?;
-            // The managed digest of settings.json is the attribution values only; an override
-            // the write added or removed is compared on its own.
+            // The managed digest of settings.json is the attribution values only; an override or
+            // the Code Mode leaf the write added or removed is compared on its own.
             Ok(backup_managed == current_managed
                 && !(op.artifact == ArtifactId::ClaudeSettings
                     && op.settings_leaves.as_ref().is_some_and(|leaves| {

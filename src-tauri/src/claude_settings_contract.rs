@@ -659,6 +659,123 @@ mod tests {
             parse(&env.read_settings())["env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"],
             "1"
         );
+        assert_eq!(
+            env.owned_paths(),
+            vec!["env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"],
+            "the undo owns again the leaf it put back, never the user's env"
+        );
+    }
+
+    #[test]
+    fn code_mode_undo_of_an_add_keeps_the_users_keys_and_a_later_change() {
+        let env = Env::new("code-mode-undo-add");
+        env.set_target(SURFACE, false);
+        env.set_target(CODE_MODE_TARGET, true);
+        env.write_settings("{\"model\":\"x\"}\n");
+        let added = env.apply();
+        assert_eq!(
+            env.owned_paths(),
+            vec!["env", "env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]
+        );
+        // A key the user puts into the env object the app created keeps the object.
+        env.edit_settings(|config| {
+            config["env"]["FOO"] = Value::String("bar".into());
+        });
+        let rolled = rollback_setup_transaction(added.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        assert_eq!(
+            parse(&env.read_settings()),
+            parse("{\"model\":\"x\",\"env\":{\"FOO\":\"bar\"}}")
+        );
+        assert!(env.owned_paths().is_empty());
+
+        // A value the user changed since the add is theirs: the undo leaves it.
+        let added = env.apply();
+        env.edit_settings(|config| {
+            config["env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = Value::String("0".into());
+        });
+        let rolled = rollback_setup_transaction(added.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        assert_eq!(
+            parse(&env.read_settings())["env"],
+            serde_json::json!({"FOO": "bar", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "0"})
+        );
+        assert!(env.owned_paths().is_empty());
+    }
+
+    #[test]
+    fn code_mode_undo_of_a_removal_puts_the_env_object_back_it_dropped() {
+        let env = Env::new("code-mode-undo-drop");
+        env.set_target(SURFACE, false);
+        env.set_target(CODE_MODE_TARGET, true);
+        env.write_settings("{\"model\":\"x\"}\n");
+        env.apply();
+        env.set_target(CODE_MODE_TARGET, false);
+        let removed = env.apply();
+        assert_eq!(parse(&env.read_settings()), parse("{\"model\":\"x\"}"));
+        assert!(env.owned_paths().is_empty());
+        let rolled = rollback_setup_transaction(removed.transaction_id, false).expect("rollback");
+        assert!(rolled.success, "rollback: {}", rolled.message);
+        assert_eq!(
+            parse(&env.read_settings()),
+            parse("{\"model\":\"x\",\"env\":{\"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE\":\"1\"}}")
+        );
+        assert_eq!(
+            env.owned_paths(),
+            vec!["env", "env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]
+        );
+    }
+
+    #[test]
+    fn code_mode_off_keeps_an_env_object_the_user_had_also_when_empty() {
+        let env = Env::new("code-mode-users-env");
+        env.set_target(SURFACE, false);
+        env.set_target(CODE_MODE_TARGET, true);
+        env.write_settings("{\"env\":{}}\n");
+        env.apply();
+        assert_eq!(
+            env.owned_paths(),
+            vec!["env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]
+        );
+        env.set_target(CODE_MODE_TARGET, false);
+        env.apply();
+        assert_eq!(env.read_settings(), "{\n  \"env\": {}\n}\n");
+        assert!(env.owned_paths().is_empty());
+    }
+
+    #[test]
+    fn uninstall_with_only_the_code_mode_leaf_to_remove_still_runs() {
+        for before in [
+            "{\"env\":{\"FOO\":\"bar\"},\"model\":\"x\"}\n",
+            "{\"model\":\"x\"}\n",
+        ] {
+            let env = Env::new("uninstall-code-mode");
+            env.set_target(SURFACE, false);
+            env.set_target(CODE_MODE_TARGET, true);
+            env.write_settings(before);
+            env.apply();
+            assert_eq!(
+                parse(&env.read_settings())["env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"],
+                "1"
+            );
+
+            let plan = preview_uninstall().expect("uninstall preview");
+            assert!(plan.plan_fingerprint.is_some(), "the edit alone is work");
+            assert_eq!(
+                plan.edited[0].details,
+                ["~ settings.json env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE (removed)"]
+            );
+            assert!(!serde_json::to_string(&plan).unwrap().contains("bar"));
+            let result =
+                apply_uninstall(plan.plan_fingerprint, plan.preview_token).expect("uninstall");
+            assert!(result.success, "uninstall: {}", result.message);
+            assert_eq!(parse(&env.read_settings()), parse(before));
+            let plan = preview_uninstall().expect("uninstall preview");
+            assert!(
+                plan.plan_fingerprint.is_none(),
+                "nothing of the app's is left"
+            );
+        }
     }
 
     #[test]
@@ -683,6 +800,8 @@ mod tests {
                 .unwrap()
                 .success
         );
+        assert!(!env.settings().exists());
+        assert!(env.owned_paths().is_empty());
     }
 
     #[test]
@@ -691,18 +810,45 @@ mod tests {
         env.set_target(SURFACE, false);
         env.set_target(CODE_MODE_TARGET, true);
         for value in ["0", "1"] {
-            env.write_settings(&format!(
-                "{{\"env\":{{\"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE\":\"{value}\"}}}}"
-            ));
+            let text =
+                format!("{{\"env\":{{\"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE\":\"{value}\"}}}}");
+            env.write_settings(&text);
             assert_eq!(env.planned().kind, OperationKind::NoChange);
+            env.assert_nothing_to_apply();
             assert!(env.owned_paths().is_empty());
+            assert_eq!(env.read_settings(), text);
+            let status = env.status_detail();
+            assert!(
+                status.contains(
+                    "you set CLAUDE_CODE_EXPERIMENTAL_CODE_MODE yourself; Riggverk leaves it as is"
+                ),
+                "{status}"
+            );
+            assert!(!status.contains("Code Mode on"), "{status}");
         }
         env.write_settings("{\"env\":\"bar\"}");
         assert_eq!(env.planned().kind, OperationKind::Conflict);
-        assert!(env
-            .status_detail()
-            .contains("settings.json: env has an unexpected type; the app writes nothing"));
+        let status = env.status_detail();
+        assert!(
+            status.contains("settings.json: env has an unexpected type; the app writes nothing")
+        );
+        assert!(!status.contains("bar"), "{status}");
         assert_eq!(env.read_settings(), "{\"env\":\"bar\"}");
+    }
+
+    #[test]
+    fn code_mode_undo_never_deletes_a_file_it_created_once_the_user_added_to_env() {
+        let env = Env::new("code-mode-undo-create");
+        env.set_target(SURFACE, false);
+        env.set_target(CODE_MODE_TARGET, true);
+        let applied = env.apply();
+        env.edit_settings(|config| {
+            config["env"]["FOO"] = Value::String("bar".into());
+        });
+        let rolled = rollback_setup_transaction(applied.transaction_id, false).expect("rollback");
+        assert!(!rolled.success);
+        assert!(!rolled.message.contains("bar"), "{}", rolled.message);
+        assert_eq!(parse(&env.read_settings())["env"]["FOO"], "bar");
     }
 
     #[test]
@@ -725,6 +871,15 @@ mod tests {
         env.write_settings(
             "{\"env\":{\"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE\":\"0\",\"FOO\":\"bar\"}}\n",
         );
+        // The value the user changed is theirs: the status no longer says Code Mode is on.
+        let status = env.status_detail();
+        assert!(
+            status.contains(
+                "you set CLAUDE_CODE_EXPERIMENTAL_CODE_MODE yourself; Riggverk leaves it as is"
+            ),
+            "{status}"
+        );
+        assert!(!status.contains("Code Mode on"), "{status}");
         env.set_target(CODE_MODE_TARGET, false);
         assert_eq!(env.planned().kind, OperationKind::NoChange);
         assert_eq!(
@@ -738,15 +893,45 @@ mod tests {
         let env = Env::new("code-mode-groups");
         env.set_target(OVERRIDES_TARGET, true);
         env.set_target(CODE_MODE_TARGET, true);
+        env.write_settings(USER_FILE);
         env.apply();
+        let config = parse(&env.read_settings());
+        assert_eq!(config["attribution"], hidden());
+        assert_eq!(config["skillOverrides"], all_overrides());
+        assert_eq!(
+            config["env"],
+            serde_json::json!({"FOO": "1", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"})
+        );
         let paths = env.owned_paths();
         for path in [
+            "attribution",
             "attribution.commit",
+            "skillOverrides",
             "skillOverrides.retro",
             "env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE",
         ] {
-            assert!(paths.contains(&path.to_string()));
+            assert!(paths.contains(&path.to_string()), "{path}");
         }
+        assert!(
+            !paths.contains(&"env".to_string()),
+            "the user's env is not the app's"
+        );
+
+        // Each group follows its own target: Code Mode off takes out its leaf alone.
+        env.set_target(CODE_MODE_TARGET, false);
+        env.apply();
+        let config = parse(&env.read_settings());
+        assert_eq!(config["attribution"], hidden());
+        assert_eq!(config["skillOverrides"], all_overrides());
+        assert_eq!(config["env"], serde_json::json!({"FOO": "1"}));
+        let after = env.owned_paths();
+        assert_eq!(
+            after,
+            paths
+                .into_iter()
+                .filter(|path| path != "env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE")
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -757,9 +942,12 @@ mod tests {
         assert!(env.status_detail().contains("turns on Code Mode · sets env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE in ~/.claude/settings.json · other settings stay"));
         env.apply();
         assert!(env.status_detail().contains("Code Mode on"));
+        env.assert_nothing_to_apply();
         env.set_target(CODE_MODE_TARGET, false);
         env.apply();
         assert!(parse(&env.read_settings()).is_empty());
+        assert!(env.owned_paths().is_empty());
+        env.assert_nothing_to_apply();
     }
     /// The skills that start only when asked for, in the order the app writes them.
     const ON_REQUEST: [&str; 7] = [

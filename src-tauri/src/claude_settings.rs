@@ -5,18 +5,19 @@
 //! both to `""`, which hides Claude Code's `Co-Authored-By` commit trailer and its "Generated with
 //! Claude Code" pull request line. While the `claude_skill_overrides` target is on:
 //! `skillOverrides.<name>` set to `"name-only"` for the skills in [`ON_REQUEST_SKILLS`], so Claude
-//! Code lists them by name and starts them only when asked for. Code Mode manages one `env` leaf.
-//! Every other key (`hooks`,
-//! `permissions`, ...) keeps its value and its place in the file. The values are constants of the
-//! app; there is no bundled file.
+//! Code lists them by name and starts them only when asked for. While the `claude_code_mode` target
+//! is on: `env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to `"1"`, and no other key under `env`.
+//! Every other key (`hooks`, `permissions`, ...) keeps its value and its place in the file. The
+//! values are constants of the app; there is no bundled file.
 //!
 //! All groups are written and removed per leaf: an Update writes a leaf only where the key is
 //! absent, and records it with the digest of the value (`ManagedArtifactRecord::owned_values`),
-//! plus the `attribution`, `skillOverrides` or `env` object when it created it. Once the group's target
-//! is off (and the Claude harness is on), the next Update removes exactly the recorded leaves
-//! that still hold that value, and the object itself when the app created it and nothing is left
-//! in it; uninstall does the same for all groups. A leaf the user changed is theirs from then
-//! on. A value the user set, even `"name-only"` or `""`, is never written, recorded or removed.
+//! plus the `attribution`, `skillOverrides` or `env` object when it created it. Once the group's
+//! target is off (and the Claude harness is on), the next Update removes exactly the recorded
+//! leaves that still hold that value, and the object itself when the app created it and nothing is
+//! left in it; uninstall does the same for all groups. A leaf the user changed is theirs from then
+//! on. A value the user set, even `"name-only"`, `""` or `"1"`, is never written, recorded or
+//! removed.
 //!
 //! The app writes attribution only where the user has not said anything about it: a file without
 //! both keys. A file that already has one of them, custom text, `attribution: false` or the older
@@ -70,9 +71,12 @@ const OVERRIDE_VALUE: &str = "name-only";
 /// Why a file whose `skillOverrides` key is not an object is left alone. A fixed phrase.
 const OVERRIDES_TYPE_REASON: &str =
     "settings.json: skillOverrides has an unexpected type; the app writes nothing";
+/// The key holding the Code Mode leaf, the leaf's key, and the value written for it.
 pub const ENV: &str = "env";
 pub const CODE_MODE_KEY: &str = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
 const CODE_MODE_VALUE: &str = "1";
+
+/// Why a file whose `env` key is not an object is left alone. A fixed phrase.
 const ENV_TYPE_REASON: &str = "settings.json: env has an unexpected type; the app writes nothing";
 
 /// Whether an environment value moves Claude Code's config folder away from `~/.claude`.
@@ -368,6 +372,7 @@ pub struct Leaves {
     /// The same for the `attribution` object.
     pub created_attribution: bool,
     pub dropped_attribution: bool,
+    /// The same for the `env` object. Left out when false, so the other manifests read as before.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub created_env: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -402,6 +407,7 @@ impl Leaves {
             || self.dropped_object
     }
 
+    /// Whether the write adds or removes the Code Mode leaf or the `env` object.
     pub fn touches_code_mode(&self) -> bool {
         self.added.iter().any(|path| is_code_mode(path))
             || self.removed.iter().any(|path| is_code_mode(path))
@@ -410,6 +416,7 @@ impl Leaves {
     }
 }
 
+/// Whether `path` is the path of the Code Mode leaf (`env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`).
 pub fn is_code_mode(path: &str) -> bool {
     leaf_name(path, ENV) == Some(CODE_MODE_KEY)
 }
@@ -490,7 +497,7 @@ pub(crate) fn value_digest(value: &Value) -> String {
 }
 
 /// The digest an owned path is recorded with: the value written, or an empty object for the
-/// `skillOverrides` or `attribution` object the app created.
+/// `skillOverrides`, `attribution` or `env` object the app created.
 fn written_digest(path: &str) -> String {
     if path == OVERRIDES || path == ATTRIBUTION || path == ENV {
         value_digest(&Value::Object(Map::new()))
@@ -794,8 +801,8 @@ fn code_mode_value() -> Value {
     Value::String(CODE_MODE_VALUE.to_string())
 }
 
-/// Whether an undo of the write that changed `leaves` still has an override to put back or take
-/// out of the installed file (see [`restore_group`]). A file that cannot be read has none:
+/// Whether an undo of the write that changed `leaves` still has an override or the Code Mode leaf
+/// to put back or take out of the installed file (see [`restore_group`]). A file that cannot be read has none:
 /// the attribution digest already tells such a file apart.
 pub fn overrides_differ(installed: &Path, leaves: &Leaves) -> bool {
     match read(installed) {
@@ -1192,6 +1199,22 @@ mod tests {
             serde_json::to_string(&mcp).unwrap(),
             r#"{"attribution":false,"added":[],"removed":["mcpServers.playwright"],"created_object":false,"dropped_object":true,"created_attribution":false,"dropped_attribution":false}"#
         );
+    }
+
+    #[test]
+    fn leaves_of_the_env_group_name_only_the_flags_that_are_set_and_read_back() {
+        let leaves = Leaves {
+            added: vec!["env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE".into()],
+            created_env: true,
+            ..Default::default()
+        };
+        let written = serde_json::to_string(&leaves).unwrap();
+        assert_eq!(
+            written,
+            r#"{"attribution":false,"added":["env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"],"removed":[],"created_object":false,"dropped_object":false,"created_attribution":false,"dropped_attribution":false,"created_env":true}"#
+        );
+        assert_eq!(serde_json::from_str::<Leaves>(&written).unwrap(), leaves);
+        assert!(leaves.touches_code_mode() && !leaves.touches_overrides());
     }
 
     #[test]

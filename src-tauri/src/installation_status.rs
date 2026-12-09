@@ -535,7 +535,13 @@ fn claude_settings_detail(
                 parts.push(OVERRIDES_CURRENT);
             }
             if wanted.code_mode {
-                parts.push("Code Mode on");
+                parts.push(
+                    if setup_transaction::claude_settings_owns_code_mode(workspace_root, home) {
+                        "Code Mode on"
+                    } else {
+                        "you set CLAUDE_CODE_EXPERIMENTAL_CODE_MODE yourself; Riggverk leaves it as is"
+                    },
+                );
             }
             parts.push(OVERRIDE_TAIL);
             Some(parts.join(" · "))
