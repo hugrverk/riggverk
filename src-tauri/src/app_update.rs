@@ -40,6 +40,10 @@ pub const MOVE_TO_APPLICATIONS: &str =
 /// The app or its folder is not writable for this user; the app never asks for an administrator password instead.
 pub const APP_NOT_WRITABLE: &str =
     "Your account cannot change Riggverk or the folder it is in, so it cannot be replaced there. Ask whoever installed it to install the new version, or move it to a folder you can write to and open it from there.";
+/// Another account can write the app's folder: the plugin may rename the app away and the new one in by path, and the
+/// name is free in between.
+pub const APP_FOLDER_SHARED: &str =
+    "Move Riggverk to Applications or to a folder of your own, then open it from there. Other accounts on this Mac can write to the folder it is in, so it cannot be replaced there safely.";
 #[cfg(not(target_os = "linux"))]
 pub const NOT_INSTALLED: &str = "Updates apply to an installed Riggverk.app only.";
 #[cfg(target_os = "linux")]
@@ -185,7 +189,8 @@ pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
 /// Why the app at `bundle` cannot be replaced in place: App Translocation (a quarantined download opened where it
 /// lies runs from a randomized read-only mount), a read-only volume (the disk image itself), or a bundle or folder
 /// this user cannot write. The plugin would install into the last one with administrator rights, which the app never
-/// asks for.
+/// asks for. Last, a folder another account can write ([`others_can_change_folder`]): where the volume has no atomic
+/// swap, the plugin renames the app away and the new one in by path, and someone else could take the name in between.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn install_blocker(bundle: &Path) -> Option<&'static str> {
     let translocated = bundle
@@ -198,7 +203,57 @@ pub fn install_blocker(bundle: &Path) -> Option<&'static str> {
     if !writable(bundle) || !writable(folder) {
         return Some(APP_NOT_WRITABLE);
     }
+    if shared_folder(folder) {
+        return Some(APP_FOLDER_SHARED);
+    }
     None
+}
+
+/// Whether an account other than the user (`euid`), root or an administrator can create or replace entries in a
+/// folder with this owner, group and mode: it belongs to another account, everyone can write it, or a group can
+/// that is neither root's, the administrators' (`admin_gid`) nor the user's private group. The sticky bit changes
+/// nothing here: it protects an existing entry, not a name that is free for a moment. Mode bits only; ACLs are not
+/// read.
+#[cfg(unix)]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn others_can_change_folder(
+    dir: crate::path_safety::DirOwnership,
+    euid: u32,
+    admin_gid: Option<u32>,
+    private_group: bool,
+) -> bool {
+    let trusted_group = dir.gid == 0 || Some(dir.gid) == admin_gid || private_group;
+    (dir.uid != 0 && dir.uid != euid)
+        || dir.mode & 0o002 != 0
+        || (dir.mode & 0o020 != 0 && !trusted_group)
+}
+
+/// Whether `folder` is one another account can write ([`others_can_change_folder`]); a folder that cannot be read
+/// counts as one.
+#[cfg(unix)]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn shared_folder(folder: &Path) -> bool {
+    use crate::path_safety::{trusted_admin_gid, user_private_gid, DirOwnership};
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::metadata(folder) else {
+        return true;
+    };
+    let ownership = DirOwnership {
+        uid: meta.uid(),
+        gid: meta.gid(),
+        mode: meta.mode(),
+    };
+    others_can_change_folder(
+        ownership,
+        crate::skill_sources::effective_uid(),
+        trusted_admin_gid(),
+        Some(ownership.gid) == user_private_gid(),
+    )
+}
+
+#[cfg(not(unix))]
+fn shared_folder(_folder: &Path) -> bool {
+    false
 }
 
 /// Whether this user can write `path` (`access(W_OK)`, which also reads ACLs and read-only mounts).
@@ -709,6 +764,84 @@ mod tests {
             blocker.is_some(),
             "an app in a folder this user cannot write must not reach the administrator-privileged install"
         );
+    }
+
+    /// When the atomic swap is not available the plugin renames the app away and the new one in by path, so in a
+    /// folder other accounts can write (sticky or not) someone else could take the name in between.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_in_a_folder_other_accounts_can_write_must_be_moved_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder =
+            std::env::temp_dir().join(format!("riggverk-shared-app-{}", std::process::id()));
+        let bundle = folder.join("Riggverk.app");
+        std::fs::create_dir_all(bundle.join("Contents/MacOS")).expect("dummy bundle");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o1777))
+            .expect("sticky world-writable folder");
+        let shared = install_blocker(&bundle);
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))
+            .expect("private folder");
+        let private = install_blocker(&bundle);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(shared, Some(APP_FOLDER_SHARED));
+        assert_eq!(private, None);
+        // The usual place: root's, writable by the administrators.
+        assert!(!shared_folder(Path::new("/Applications")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_app_folder_rule_accepts_applications_and_refuses_shared_folders() {
+        use crate::path_safety::DirOwnership;
+        let (user, other, admin) = (501, 502, Some(80));
+        let dir = |uid, gid, mode| DirOwnership { uid, gid, mode };
+        // /Applications: root, group admin, 0775.
+        assert!(!others_can_change_folder(
+            dir(0, 80, 0o40775),
+            user,
+            admin,
+            false
+        ));
+        // A folder of the user's own, with and without its private group writing.
+        assert!(!others_can_change_folder(
+            dir(user, 20, 0o40755),
+            user,
+            admin,
+            false
+        ));
+        assert!(!others_can_change_folder(
+            dir(user, 700, 0o40775),
+            user,
+            admin,
+            true
+        ));
+        // /Users/Shared: the sticky bit does not help, the name is free between the two renames.
+        assert!(others_can_change_folder(
+            dir(0, 0, 0o41777),
+            user,
+            admin,
+            false
+        ));
+        assert!(others_can_change_folder(
+            dir(user, 20, 0o40777),
+            user,
+            admin,
+            false
+        ));
+        // A group that is neither root's, the administrators' nor the user's private one.
+        assert!(others_can_change_folder(
+            dir(user, 20, 0o40775),
+            user,
+            admin,
+            false
+        ));
+        // Another account's folder, even one only that account can write.
+        assert!(others_can_change_folder(
+            dir(other, 20, 0o40755),
+            user,
+            admin,
+            false
+        ));
     }
 
     #[cfg(target_os = "macos")]
