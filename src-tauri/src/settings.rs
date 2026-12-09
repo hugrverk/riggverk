@@ -918,6 +918,7 @@ mod tests {
         for on in [
             vec!["claude_config"],
             vec!["claude_skill_overrides"],
+            vec!["claude_code_mode"],
             vec!["claude_config", "claude_skill_overrides"],
         ] {
             let mut settings = settings.clone();

@@ -186,6 +186,14 @@ pub fn targets() -> Vec<AgentSyncTarget> {
             source_rel: "",
         },
         AgentSyncTarget {
+            id: "claude_code_mode",
+            label: "claude code mode",
+            harness: HarnessId::Claude,
+            kind: TargetKind::Config,
+            target_rel: ".claude/settings.json",
+            source_rel: "",
+        },
+        AgentSyncTarget {
             id: "cursor_setup",
             label: "grok build agents",
             harness: HarnessId::Cursor,
@@ -261,8 +269,12 @@ pub fn bundled_config_targets() -> Vec<AgentSyncTarget> {
 /// user's approval and sandbox posture in `~/.codex/config.toml`; `claude_config` changes the
 /// attribution keys of `~/.claude/settings.json`, and `claude_skill_overrides` its
 /// `skillOverrides` keys. A light harness target is off when its descriptor says so.
-const DEFAULT_DISABLED_TARGET_IDS: &[&str] =
-    &["codex_config", "claude_config", "claude_skill_overrides"];
+const DEFAULT_DISABLED_TARGET_IDS: &[&str] = &[
+    "codex_config",
+    "claude_config",
+    "claude_skill_overrides",
+    "claude_code_mode",
+];
 
 fn default_disabled(target_id: &str) -> bool {
     DEFAULT_DISABLED_TARGET_IDS.contains(&target_id)
@@ -293,7 +305,9 @@ pub fn target_surfaces(target_id: &str) -> &'static [SetupSurfaceId] {
         "opencode_config" => &[SetupSurfaceId::OpenCodeConfig],
         "claude_rules" => &[SetupSurfaceId::ClaudeRules],
         "claude_agents" => &[SetupSurfaceId::ClaudeAgents],
-        "claude_config" | "claude_skill_overrides" => &[SetupSurfaceId::ClaudeConfig],
+        "claude_config" | "claude_skill_overrides" | "claude_code_mode" => {
+            &[SetupSurfaceId::ClaudeConfig]
+        }
         "cursor_setup" => &[SetupSurfaceId::CursorAgents, SetupSurfaceId::CursorMcp],
         other => crate::light_harness::rules_for_target(other)
             .map(|rules| std::slice::from_ref(&rules.surface))
@@ -475,7 +489,11 @@ mod tests {
         );
         assert_eq!(
             surface_target_ids(SetupSurfaceId::ClaudeConfig),
-            ["claude_config", "claude_skill_overrides"]
+            [
+                "claude_config",
+                "claude_skill_overrides",
+                "claude_code_mode"
+            ]
         );
         assert_eq!(
             surface_target_id(SetupSurfaceId::ClaudeConfig),
@@ -485,6 +503,23 @@ mod tests {
         assert!(bundled_config_targets()
             .iter()
             .all(|target| target.id != "claude_skill_overrides"));
+    }
+
+    #[test]
+    fn claude_code_mode_is_a_third_target_and_off() {
+        let target = targets()
+            .into_iter()
+            .find(|target| target.id == "claude_code_mode")
+            .unwrap();
+        assert_eq!(target.harness, HarnessId::Claude);
+        assert!(matches!(target.kind, TargetKind::Config));
+        assert_eq!(target.target_rel, ".claude/settings.json");
+        assert_eq!(target.source_rel, "");
+        assert!(!default_enabled_ids().contains(&"claude_code_mode".to_string()));
+        assert_eq!(
+            target_surfaces("claude_code_mode"),
+            [SetupSurfaceId::ClaudeConfig]
+        );
     }
 
     #[test]
@@ -498,6 +533,7 @@ mod tests {
                     "codex_config"
                         | "claude_config"
                         | "claude_skill_overrides"
+                        | "claude_code_mode"
                         | "kilo_mcp"
                         | "antigravity_mcp"
                         | "grok_mcp"
@@ -684,6 +720,7 @@ mod tests {
             "codex_config",
             "claude_config",
             "claude_skill_overrides",
+            "claude_code_mode",
             "cursor_setup",
             "copilot_rules",
             "copilot_mcp",
@@ -720,8 +757,9 @@ mod tests {
             "descriptor order, per harness the rules file (Grok has none) and then the MCP entry, after cursor_setup"
         );
         assert_eq!(ids[ids.len() - 10], "cursor_setup");
-        assert_eq!(ids[ids.len() - 11], "claude_skill_overrides");
-        assert_eq!(ids[ids.len() - 12], "claude_config");
+        assert_eq!(ids[ids.len() - 11], "claude_code_mode");
+        assert_eq!(ids[ids.len() - 12], "claude_skill_overrides");
+        assert_eq!(ids[ids.len() - 13], "claude_config");
         assert!(!default_enabled_ids().contains(&"grok_mcp".to_string()));
         assert_eq!(target_surfaces("grok_mcp"), [SetupSurfaceId::GrokMcp]);
         let pi = all.iter().find(|t| t.id == "pi_rules").expect("pi_rules");

@@ -1014,7 +1014,7 @@ pub fn compute_plan_fingerprint_with(
             let carries_content = op
                 .settings
                 .as_ref()
-                .is_some_and(crate::claude_settings::Leaves::touches_overrides)
+                .is_some_and(|leaves| leaves.touches_overrides() || leaves.touches_code_mode())
                 || mcp_entry_paths(&op.artifact).is_some()
                 || is_opencode_file(&op.artifact);
             if let (Some(rewrite), true) = (&op.rules_rewrite, carries_content) {
@@ -1926,6 +1926,7 @@ pub(crate) fn claude_settings_wanted() -> Option<(crate::claude_settings::Wanted
         crate::claude_settings::Wanted {
             attribution: on("claude_config"),
             overrides: on("claude_skill_overrides"),
+            code_mode: on("claude_code_mode"),
         },
         harness,
     ))

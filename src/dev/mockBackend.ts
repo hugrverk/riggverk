@@ -145,6 +145,7 @@ const TARGETS: AgentTargetMeta[] = [
   { id: "codex_config", label: "codex config", harness: "codex", kind: "config", target_rel: ".codex/config.toml", source_rel: "templates/codex/config.toml" },
   { id: "claude_config", label: "claude config", harness: "claude", kind: "config", target_rel: ".claude/settings.json", source_rel: "" },
   { id: "claude_skill_overrides", label: "claude skill overrides", harness: "claude", kind: "config", target_rel: ".claude/settings.json", source_rel: "" },
+  { id: "claude_code_mode", label: "claude code mode", harness: "claude", kind: "config", target_rel: ".claude/settings.json", source_rel: "" },
   { id: "cursor_setup", label: "grok build agents", harness: "cursor", kind: "agents", target_rel: ".cursor/agents", source_rel: "templates/cursor/agents" },
   { id: "copilot_rules", label: "copilot rules", harness: "copilot", kind: "rules", target_rel: ".copilot/copilot-instructions.md", source_rel: "templates/sync/copilot-rules.md" },
   { id: "copilot_mcp", label: "copilot mcp", harness: "copilot", kind: "mcp", target_rel: ".copilot/mcp-config.json", source_rel: "templates/mcp/copilot.playwright.json" },
@@ -167,6 +168,7 @@ let settings: AppSettings = {
       (id !== "codex_config" || scenario === "conflict") &&
       id !== "claude_config" &&
       id !== "claude_skill_overrides" &&
+      id !== "claude_code_mode" &&
       id !== "kilo_mcp" &&
       id !== "antigravity_mcp" &&
       id !== "grok_mcp",

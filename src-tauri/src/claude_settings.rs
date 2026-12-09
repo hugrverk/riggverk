@@ -1,20 +1,21 @@
 //! The keys the app manages in Claude Code's `settings.json`.
 //!
-//! `~/.claude/settings.json` is the user's file. The app manages two groups of leaf values in it.
+//! `~/.claude/settings.json` is the user's file. The app manages three groups of leaf values in it.
 //! While the `claude_config` target is on: `attribution.commit` and `attribution.pr`. Install sets
 //! both to `""`, which hides Claude Code's `Co-Authored-By` commit trailer and its "Generated with
 //! Claude Code" pull request line. While the `claude_skill_overrides` target is on:
 //! `skillOverrides.<name>` set to `"name-only"` for the skills in [`ON_REQUEST_SKILLS`], so Claude
-//! Code lists them by name and starts them only when asked for. Every other key (`env`, `hooks`,
+//! Code lists them by name and starts them only when asked for. Code Mode manages one `env` leaf.
+//! Every other key (`hooks`,
 //! `permissions`, ...) keeps its value and its place in the file. The values are constants of the
 //! app; there is no bundled file.
 //!
-//! Both groups are written and removed per leaf: an Update writes a leaf only where the key is
+//! All groups are written and removed per leaf: an Update writes a leaf only where the key is
 //! absent, and records it with the digest of the value (`ManagedArtifactRecord::owned_values`),
-//! plus the `attribution` or `skillOverrides` object when it created it. Once the group's target
+//! plus the `attribution`, `skillOverrides` or `env` object when it created it. Once the group's target
 //! is off (and the Claude harness is on), the next Update removes exactly the recorded leaves
 //! that still hold that value, and the object itself when the app created it and nothing is left
-//! in it; uninstall does the same for both groups. A leaf the user changed is theirs from then
+//! in it; uninstall does the same for all groups. A leaf the user changed is theirs from then
 //! on. A value the user set, even `"name-only"` or `""`, is never written, recorded or removed.
 //!
 //! The app writes attribution only where the user has not said anything about it: a file without
@@ -69,6 +70,10 @@ const OVERRIDE_VALUE: &str = "name-only";
 /// Why a file whose `skillOverrides` key is not an object is left alone. A fixed phrase.
 const OVERRIDES_TYPE_REASON: &str =
     "settings.json: skillOverrides has an unexpected type; the app writes nothing";
+pub const ENV: &str = "env";
+pub const CODE_MODE_KEY: &str = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
+const CODE_MODE_VALUE: &str = "1";
+const ENV_TYPE_REASON: &str = "settings.json: env has an unexpected type; the app writes nothing";
 
 /// Whether an environment value moves Claude Code's config folder away from `~/.claude`.
 pub fn config_dir_override_for(value: Option<&str>) -> bool {
@@ -231,6 +236,7 @@ pub fn render_install(dest: &Path) -> Result<String, String> {
     let wanted = Wanted {
         attribution: true,
         overrides: false,
+        code_mode: false,
     };
     match plan(dest, wanted, &Owned::new()) {
         Outcome::Write { content, .. } => Ok(content),
@@ -243,7 +249,7 @@ pub fn render_install(dest: &Path) -> Result<String, String> {
 }
 
 /// The installed file with the leaves `leaves` says the write changed undone as [`restore_group`]
-/// does, in both groups; everything else stays as it is now. Without `leaves` (a manifest of
+/// does, in all groups; everything else stays as it is now. Without `leaves` (a manifest of
 /// 2026.11.14 or earlier), or with only `leaves.attribution` for the two values (the version
 /// before the attribution paths), the two values are put back as `backup` had them (and the ones
 /// it lacked taken out again), and an `attribution` object the apply created goes with them. An
@@ -321,6 +327,13 @@ pub fn render_restored(
             &override_value(),
             leaves.created_object,
         )?;
+        restore_group(
+            &mut current,
+            leaves,
+            ENV,
+            &code_mode_value(),
+            leaves.created_env,
+        )?;
     }
     render(current)
 }
@@ -330,6 +343,7 @@ pub fn render_restored(
 pub struct Wanted {
     pub attribution: bool,
     pub overrides: bool,
+    pub code_mode: bool,
 }
 
 /// The leaves the app owns, as its record holds them: JSON path to the digest of the value.
@@ -354,6 +368,10 @@ pub struct Leaves {
     /// The same for the `attribution` object.
     pub created_attribution: bool,
     pub dropped_attribution: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub created_env: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dropped_env: bool,
     /// `opencode.json` and `tui.json` only: the paths whose earlier value of the user's the write
     /// put back in place of the app's. Left out when empty, so the other manifests read as before.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -383,6 +401,17 @@ impl Leaves {
             || self.created_object
             || self.dropped_object
     }
+
+    pub fn touches_code_mode(&self) -> bool {
+        self.added.iter().any(|path| is_code_mode(path))
+            || self.removed.iter().any(|path| is_code_mode(path))
+            || self.created_env
+            || self.dropped_env
+    }
+}
+
+pub fn is_code_mode(path: &str) -> bool {
+    leaf_name(path, ENV) == Some(CODE_MODE_KEY)
 }
 
 /// Whether `path` is the path of an override (`skillOverrides.retro`).
@@ -463,10 +492,12 @@ pub(crate) fn value_digest(value: &Value) -> String {
 /// The digest an owned path is recorded with: the value written, or an empty object for the
 /// `skillOverrides` or `attribution` object the app created.
 fn written_digest(path: &str) -> String {
-    if path == OVERRIDES || path == ATTRIBUTION {
+    if path == OVERRIDES || path == ATTRIBUTION || path == ENV {
         value_digest(&Value::Object(Map::new()))
     } else if is_attribution(path) {
         value_digest(&Value::String(String::new()))
+    } else if is_code_mode(path) {
+        value_digest(&code_mode_value())
     } else {
         override_digest()
     }
@@ -500,6 +531,9 @@ pub fn owned_after(owned: Option<&Owned>, leaves: &Leaves) -> Owned {
     if leaves.dropped_attribution {
         next.remove(ATTRIBUTION);
     }
+    if leaves.dropped_env {
+        next.remove(ENV);
+    }
     for path in &leaves.added {
         next.insert(path.clone(), written_digest(path));
     }
@@ -508,6 +542,9 @@ pub fn owned_after(owned: Option<&Owned>, leaves: &Leaves) -> Owned {
     }
     if leaves.created_attribution {
         next.insert(ATTRIBUTION.to_string(), written_digest(ATTRIBUTION));
+    }
+    if leaves.created_env {
+        next.insert(ENV.to_string(), written_digest(ENV));
     }
     next
 }
@@ -562,6 +599,33 @@ pub fn plan(dest: &Path, wanted: Wanted, owned: &Owned) -> Outcome {
                 &mut config,
                 OVERRIDES,
                 &ON_REQUEST_SKILLS,
+                &owned,
+                &mut leaves.removed,
+            );
+        }
+    }
+    if wanted.code_mode || owns(ENV) {
+        match config.get(ENV) {
+            None | Some(Value::Object(_)) => {}
+            Some(_) => return Outcome::Conflict(ENV_TYPE_REASON.to_string()),
+        }
+        if wanted.code_mode {
+            if !config.contains_key(ENV) {
+                config.insert(ENV.to_string(), Value::Object(Map::new()));
+                leaves.created_env = true;
+            }
+            if let Some(Value::Object(env)) = config.get_mut(ENV) {
+                if !env.contains_key(CODE_MODE_KEY) {
+                    env.insert(CODE_MODE_KEY.to_string(), code_mode_value());
+                    leaves.added.push(format!("{ENV}.{CODE_MODE_KEY}"));
+                }
+            }
+        } else {
+            let owned = still_owned(&config, owned);
+            leaves.dropped_env = remove_owned(
+                &mut config,
+                ENV,
+                &[CODE_MODE_KEY],
                 &owned,
                 &mut leaves.removed,
             );
@@ -713,6 +777,7 @@ pub fn put_back_by_undo(installed: &Path, leaves: &Leaves) -> Vec<String> {
     for (dropped, object) in [
         (leaves.dropped_object, OVERRIDES),
         (leaves.dropped_attribution, ATTRIBUTION),
+        (leaves.dropped_env, ENV),
     ] {
         if dropped && !current.contains_key(object) {
             paths.push(object.to_string());
@@ -725,17 +790,20 @@ fn override_value() -> Value {
     Value::String(OVERRIDE_VALUE.to_string())
 }
 
+fn code_mode_value() -> Value {
+    Value::String(CODE_MODE_VALUE.to_string())
+}
+
 /// Whether an undo of the write that changed `leaves` still has an override to put back or take
 /// out of the installed file (see [`restore_group`]). A file that cannot be read has none:
 /// the attribution digest already tells such a file apart.
 pub fn overrides_differ(installed: &Path, leaves: &Leaves) -> bool {
     match read(installed) {
-        Ok(current) => restore_pending(
-            &current.unwrap_or_default(),
-            leaves,
-            OVERRIDES,
-            &override_value(),
-        ),
+        Ok(current) => {
+            let current = current.unwrap_or_default();
+            restore_pending(&current, leaves, OVERRIDES, &override_value())
+                || restore_pending(&current, leaves, ENV, &code_mode_value())
+        }
         Err(_) => false,
     }
 }

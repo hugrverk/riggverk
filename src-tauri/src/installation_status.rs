@@ -534,6 +534,9 @@ fn claude_settings_detail(
             if wanted.overrides {
                 parts.push(OVERRIDES_CURRENT);
             }
+            if wanted.code_mode {
+                parts.push("Code Mode on");
+            }
             parts.push(OVERRIDE_TAIL);
             Some(parts.join(" · "))
         }
@@ -557,11 +560,24 @@ fn claude_settings_detail(
                     if added == 1 { "" } else { "s" }
                 ));
             }
-            // Only the group whose target is off loses values; with both off, the surface is off.
-            let group_off = if !(wanted.attribution || wanted.overrides) {
+            if leaves
+                .added
+                .iter()
+                .any(|path| crate::claude_settings::is_code_mode(path))
+            {
+                parts.push("turns on Code Mode · sets env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE in ~/.claude/settings.json · other settings stay".to_string());
+            }
+            // Only groups whose targets are off lose values; with all off, the surface is off.
+            let group_off = if !(wanted.attribution || wanted.overrides || wanted.code_mode) {
                 None
             } else if overrides(&leaves.removed) > 0 {
                 Some("skill overrides off")
+            } else if leaves
+                .removed
+                .iter()
+                .any(|path| crate::claude_settings::is_code_mode(path))
+            {
+                Some("Code Mode off")
             } else {
                 Some("attribution off")
             };
