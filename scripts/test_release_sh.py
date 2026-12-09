@@ -107,6 +107,9 @@ esac
 # The build: records which signing variables it was given. It makes no app, so a real publish stops right after it.
 NPM_STUB = """#!/usr/bin/env bash
 printf '%s|%s|%s\\n' "$*" "${TAURI_SIGNING_PRIVATE_KEY-unset}" "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD-unset}" >>"$NPM_STUB_LOG"
+if [ "${1-}" = run ] && [ -n "${NPM_STUB_TARGET_LOG-}" ]; then
+  printf '%s|%s\\n' "${CARGO_TARGET_DIR-unset}" "$(ls -A "${CARGO_TARGET_DIR-/nonexistent}" 2>/dev/null | wc -l | tr -d ' ')" >>"$NPM_STUB_TARGET_LOG"
+fi
 """
 
 RUSTUP_STUB = """#!/usr/bin/env bash
@@ -569,6 +572,30 @@ class ReleaseShTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("find-generic-password -s riggverk-updater-key -w", result.stderr)
         self.assert_no_secret(result)
+
+    def test_publish_builds_in_a_new_empty_folder_of_its_own(self) -> None:
+        self.merge_release_pr(NEXT)
+        # What an earlier build, or anything else that writes the working tree, left behind. git ignores both.
+        stale = self.repo / "src-tauri/target"
+        inherited = self.repo.parent / "inherited-target"
+        with (self.repo / ".git/info/exclude").open("a") as exclude:
+            exclude.write("src-tauri/target/\n")
+        for folder in (stale, inherited):
+            (folder / "release/deps").mkdir(parents=True)
+            (folder / "release/deps/libleft.rlib").write_text("left behind\n")
+        target_log = self.repo.parent / "npm-target.log"
+
+        result = self.release(
+            "publish", NPM_STUB_TARGET_LOG=str(target_log), CARGO_TARGET_DIR=str(inherited)
+        )
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("the build did not produce", result.stderr)
+        folder, entries = target_log.read_text().splitlines()[-1].split("|")
+        self.assertNotIn(folder, ("unset", str(stale), str(inherited)))
+        self.assertFalse(Path(folder).resolve().is_relative_to(self.repo.resolve()), folder)
+        self.assertEqual(entries, "0", "the build folder must start empty")
+        self.assertFalse(Path(folder).exists(), "the build folder is removed with the run")
 
     def test_publish_passes_the_keychain_secrets_to_the_tauri_build_alone(self) -> None:
         self.turn_updates_on()
