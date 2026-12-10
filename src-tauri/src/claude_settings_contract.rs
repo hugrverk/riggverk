@@ -1303,6 +1303,126 @@ mod tests {
         assert_eq!(env.read_settings(), installed);
     }
 
+    /// How the user breaks the file after the app wrote its leaves.
+    #[derive(Clone, Copy)]
+    enum Break {
+        EnvString,
+        OverridesString,
+        TrailingComma,
+    }
+
+    /// What an uninstall did with a file the user broke after the app wrote its leaves.
+    struct AfterBreak {
+        /// The preview lists the file as left in place, or as edited.
+        merged: bool,
+        edited: bool,
+        /// The file before and after the uninstall.
+        broken: String,
+        file: String,
+        /// The owned paths before and after the uninstall.
+        before: Vec<String>,
+        after: Vec<String>,
+    }
+
+    /// Writes the leaves of `targets` beside an `env` key of the user's, breaks the file as
+    /// `change` says, and runs the uninstall.
+    fn uninstall_after_break(label: &str, targets: &[&str], change: Break) -> AfterBreak {
+        let env = Env::new(label);
+        env.set_target(SURFACE, false);
+        for target in targets {
+            env.set_target(target, true);
+        }
+        env.write_settings("{\"env\":{\"FOO\":\"users-value\"},\"model\":\"x\"}\n");
+        // The rules file is removable, so the uninstall has something to remove.
+        env.apply_surfaces(&[SURFACE, "claude_rules"]);
+        let installed = env.read_settings();
+        let mut config = parse(&installed);
+        let broken = match change {
+            Break::EnvString => {
+                config.insert("env".into(), Value::String("x".into()));
+                serde_json::to_string_pretty(&Value::Object(config)).unwrap()
+            }
+            Break::OverridesString => {
+                config.insert("skillOverrides".into(), Value::String("x".into()));
+                serde_json::to_string_pretty(&Value::Object(config)).unwrap()
+            }
+            Break::TrailingComma => installed.trim_end().trim_end_matches('}').to_string() + ",}\n",
+        };
+        env.write_settings(&broken);
+        let before = env.owned_paths();
+        let plan = preview_uninstall().expect("uninstall preview");
+        let shown = serde_json::to_string(&plan).unwrap();
+        assert!(!shown.contains("users-value"), "no file text: {shown}");
+        let path = env.settings().display().to_string();
+        let merged = plan.merged.iter().any(|item| item.path == path);
+        let edited = plan.edited.iter().any(|item| item.path == path);
+        let result = apply_uninstall(plan.plan_fingerprint, plan.preview_token).expect("uninstall");
+        assert!(result.success, "uninstall: {}", result.message);
+        AfterBreak {
+            merged,
+            edited,
+            broken,
+            file: env.read_settings(),
+            before,
+            after: env.owned_paths(),
+        }
+    }
+
+    #[test]
+    fn uninstall_tells_of_a_code_mode_leaf_it_cannot_take_out() {
+        // `env` is no longer an object: the leaf is gone, so nothing of the app's is left.
+        let run = uninstall_after_break("un-cm-env", &[CODE_MODE_TARGET], Break::EnvString);
+        assert!(!run.merged && !run.edited);
+        assert_eq!(run.file, run.broken);
+        assert!(run.after.is_empty());
+        // A `skillOverrides` of another type is no concern of the Code Mode leaf: it goes.
+        let run = uninstall_after_break("un-cm-ov", &[CODE_MODE_TARGET], Break::OverridesString);
+        assert!(run.edited && !run.merged);
+        assert!(!run.file.contains("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"));
+        assert!(run.after.is_empty());
+        // A file that is not strict JSON keeps the leaf: listed as left in place, still owned.
+        let run = uninstall_after_break("un-cm-json", &[CODE_MODE_TARGET], Break::TrailingComma);
+        assert!(run.merged && !run.edited);
+        assert_eq!(run.file, run.broken);
+        assert_eq!(run.after, run.before);
+    }
+
+    #[test]
+    fn uninstall_tells_of_override_leaves_it_cannot_take_out() {
+        let run = uninstall_after_break("un-ov-ov", &[OVERRIDES_TARGET], Break::OverridesString);
+        assert!(!run.merged && !run.edited);
+        assert_eq!(run.file, run.broken);
+        assert!(run.after.is_empty());
+        let run = uninstall_after_break("un-ov-env", &[OVERRIDES_TARGET], Break::EnvString);
+        assert!(run.edited && !run.merged);
+        assert!(overrides_of(&run.file).is_empty());
+        assert!(run.after.is_empty());
+        let run = uninstall_after_break("un-ov-json", &[OVERRIDES_TARGET], Break::TrailingComma);
+        assert!(run.merged && !run.edited);
+        assert_eq!(run.file, run.broken);
+        assert_eq!(run.after, run.before);
+    }
+
+    #[test]
+    fn uninstall_tells_of_overrides_an_env_of_another_type_keeps_in_place() {
+        let run = uninstall_after_break(
+            "un-both-env",
+            &[OVERRIDES_TARGET, CODE_MODE_TARGET],
+            Break::EnvString,
+        );
+        assert!(run.merged && !run.edited);
+        assert_eq!(run.file, run.broken);
+        let overrides: Vec<String> = run
+            .before
+            .into_iter()
+            .filter(|path| !path.starts_with("env"))
+            .collect();
+        assert_eq!(
+            run.after, overrides,
+            "the Code Mode leaf is gone, the overrides stay owned"
+        );
+    }
+
     #[test]
     fn a_change_to_the_file_after_the_preview_stops_the_apply_and_the_uninstall() {
         let env = Env::new("overrides-stale");

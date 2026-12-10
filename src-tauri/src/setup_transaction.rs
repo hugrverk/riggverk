@@ -2923,10 +2923,11 @@ pub fn plan_artifacts_for_uninstall(
             {
                 // The values the app wrote go, whatever the targets say.
                 let identity = crate::managed_state::artifact_identity(&artifact);
+                let record = records.iter().find(|record| record.identity == identity);
                 let plan = claude_settings_mcp_plan(claude_settings_plan_with(
                     workspace_root,
                     home,
-                    records.iter().find(|record| record.identity == identity),
+                    record,
                     crate::claude_settings::Wanted::default(),
                     true,
                 ));
@@ -2939,6 +2940,12 @@ pub fn plan_artifacts_for_uninstall(
                         leaves,
                     ));
                     edited = true;
+                } else if plan.kind == OperationKind::Conflict
+                    && claude_settings_may_hold_owned(&artifact, home, workspace_root, record)
+                {
+                    // A file the app does not edit keeps what the app may have written there.
+                    merged.push(artifact);
+                    continue;
                 }
             }
             // The Playwright entry the app wrote goes, whatever the targets say.
@@ -3172,6 +3179,28 @@ fn uninstall_edit(
         file: None,
         overwrite: None,
         settings: Some(leaves),
+    }
+}
+
+/// Whether `settings.json`, which the app does not edit, may still hold a leaf `record` owns: the
+/// file cannot be read, or it holds such a leaf with the recorded digest.
+fn claude_settings_may_hold_owned(
+    artifact: &ArtifactId,
+    home: &Path,
+    workspace_root: &Path,
+    record: Option<&crate::managed_state::ManagedArtifactRecord>,
+) -> bool {
+    let owned = record
+        .map(crate::managed_state::claude_settings_owned)
+        .unwrap_or_default();
+    match artifact
+        .resolve_dest(home, workspace_root)
+        .map(|dest| crate::claude_settings::read(&dest))
+    {
+        Ok(Ok(config)) => crate::claude_settings::still_owned(&config.unwrap_or_default(), &owned)
+            .keys()
+            .any(|path| path.contains('.')),
+        _ => owned.keys().any(|path| path.contains('.')),
     }
 }
 
