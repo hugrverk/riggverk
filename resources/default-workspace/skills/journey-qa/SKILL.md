@@ -55,7 +55,7 @@ Done when: every story has a verdict (pass, fail, blocked), every step has a sav
 
 ### Codex
 
-- Use its browser, appshot or computer-use tools as the session lists them. Without one, drive a web app with the Playwright CLI (`npx playwright`) and say what could not be run.
+- Use its browser, appshot or computer-use tools as the session lists them. Without one, drive a web app with the Playwright CLI as `browser-qa`'s `playwright-cli.md` describes when that skill is installed: install it in a temporary directory after the user approves the download and run it by absolute path, never `npx playwright`. Say what could not be run.
 
 ### OpenCode
 
