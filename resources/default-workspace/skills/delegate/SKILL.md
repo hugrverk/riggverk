@@ -60,7 +60,7 @@ Files in scope: <paths or globs>. Do not touch anything else.
 Decisions already made: <every judgement call: names, API shape, error handling, each known edge case>
 Conventions: <the repository rules that matter here, pasted; the delegate may not read your rules files>
 Constraints: follow existing patterns; no new dependencies and no lockfile, CI, build-config, migration or env-file changes; do not edit git hooks or hook folders, the scripts and config the acceptance checks run, or `package.json` scripts unless they are in scope; do not edit, skip or weaken tests unless they are in scope; no drive-by cleanup.
-Acceptance checks: <exact commands>. Run them before each commit, or before you finish if you do not commit.
+Acceptance checks: <exact commands>. Run them exactly as written, before each commit or before you finish if you do not commit. Besides `git status` and `git diff` they are the only shell commands this run allows: another command, or the same one with other flags, is refused.
 Git: <Codex or subagent route:> commit after each coherent step, running `git add <paths>` and `git commit -m "<type>(<scope>): <subject>"` as separate commands. <Claude Code, OpenCode or Antigravity route:> do not stage or commit; leave every change in the worktree. Never push, rebase, amend, reset, stash or switch branches, and never touch other branches or worktrees. If a commit is refused, leave the changes in place and say so.
 Do not start other agents, subagents or agent CLIs, and do not use network tools.
 If anything here is impossible or contradicts the code, stop and report `BLOCKED: <what> - <evidence>` instead of working around it.
