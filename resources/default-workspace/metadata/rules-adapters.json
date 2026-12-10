@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "decision": "Option B: templates/global-agent-rules.md is the shared core owner; harness appendices in templates/rules/ compose generated sync outputs.",
+  "decision": "Option B: templates/global-agent-rules.md is the shared core owner; harness appendices in templates/rules/ compose generated sync outputs. A harness may leave out core routing bullets through omit_routing.",
   "core": "templates/global-agent-rules.md",
   "harnesses": {
     "codex": {

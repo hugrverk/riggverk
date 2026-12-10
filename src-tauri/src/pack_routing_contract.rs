@@ -452,6 +452,44 @@ mod tests {
         ));
     }
 
+    /// A harness's bundled rules may leave base routing bullets out (Claude Code's do). Disabling a
+    /// skill whose bullet that harness never had changes nothing there, and still removes the
+    /// bullet where the base has it.
+    #[test]
+    fn disabling_a_skill_a_harness_never_routed_to_leaves_that_harness_unchanged() {
+        let env = Env::new("disabled-omitted");
+        env.pack("mine", &["my-canvas", "my-files"]);
+        env.routing("mine", GOOD);
+        let claude_base = bundled_text(&ArtifactId::ClaudeRules);
+        let codex_base = bundled_text(&ArtifactId::CodexRules);
+        assert!(
+            !base_routing_lines(&claude_base)
+                .iter()
+                .any(|line| line.contains("`diagnose`")),
+            "Claude's rules leave the diagnose bullet out"
+        );
+        assert!(
+            base_routing_lines(&codex_base)
+                .iter()
+                .any(|line| line.contains("`diagnose`")),
+            "the shared base routes to diagnose"
+        );
+        disable(&env, &["diagnose"]);
+
+        let sources = env.sources();
+        assert_eq!(
+            rules_source_text(&ArtifactId::ClaudeRules, &sources).expect("claude"),
+            crate::pack_routing::splice(&claude_base, &expected_section()),
+        );
+        assert_eq!(
+            rules_source_text(&ArtifactId::CodexRules, &sources).expect("codex"),
+            crate::pack_routing::splice(
+                &without_bullets_naming(&codex_base, &["diagnose"]),
+                &expected_section()
+            ),
+        );
+    }
+
     #[test]
     fn the_library_rules_views_fail_closed_on_an_unusable_disabled_skills_file() {
         let env = Env::new("disabled-unusable-views");

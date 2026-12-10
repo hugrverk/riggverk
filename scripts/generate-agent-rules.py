@@ -3,6 +3,7 @@
 
 Option B: templates/global-agent-rules.md remains the editable shared core.
 Harness-specific text lives in templates/rules/<harness>.md only.
+A harness may also leave out routing bullets of the core (omit_routing in the manifest).
 
 Usage:
   python3 scripts/generate-agent-rules.py --check
