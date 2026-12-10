@@ -16,7 +16,7 @@ Make the plan clear enough for a coding agent with no project memory to execute 
 
 Scale to the task: for one or two files, a short list (goal, files, verification) is enough; use the full Output sections only for multi-slice or high-risk work.
 
-Done when: every slice lists its files and a falsifying verification command, and unknowns are listed as blockers instead of assumptions.
+Done when: every slice lists its files and a falsifying check (a command, or a manual check with its expected result), and unknowns are listed as blockers instead of assumptions.
 
 ## Process
 
@@ -50,14 +50,14 @@ Done when: every slice lists its files and a falsifying verification command, an
 5. **Verification plan.**
    - Start with the narrowest useful command.
    - Add broader checks only when risk justifies it.
-   - For frontend work, include route, viewport, and visual checks when possible.
+   - For frontend work, name the route, the viewports and the visual check; mark any that cannot run as a blocker.
    - For DB or schema work, explicitly state migration and rollback considerations.
 
 ## Output
 
 - Goal
 - Non-goals
-- Assumptions
+- Assumptions (stated or verified facts only)
 - File map
 - Slices
 - Verification plan
