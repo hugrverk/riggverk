@@ -224,7 +224,7 @@ Uninstall never removes a kept file (it is not provably the app's) and never del
 
 ## Rules
 
-`templates/global-agent-rules.md` is the editable shared core. Harness appendices live under `templates/rules/`. Generated composed rules live under `templates/sync/`. `metadata/rules-history/` holds every base the app shipped, one file per content digest, so a rules file can be compared with the base it started from; `scripts/generate-rules-history.py` keeps it current.
+`templates/global-agent-rules.md` is the editable shared core. Harness appendices live under `templates/rules/`. A harness's composed file may also leave out base `## Skill routing` bullets listed for it in `metadata/rules-adapters.json` (`omit_routing`); the heading and intro always stay. Generated composed rules live under `templates/sync/`. `metadata/rules-history/` holds every base the app shipped, one file per content digest, so a rules file can be compared with the base it started from; `scripts/generate-rules-history.py` keeps it current.
 
 Installed rule targets:
 

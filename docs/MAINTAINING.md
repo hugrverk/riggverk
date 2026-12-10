@@ -81,7 +81,7 @@ Each recipe lists the files to touch, the command, and what fails if you forget.
 
 ### Change the shared rules
 
-- Shared core: `resources/default-workspace/templates/global-agent-rules.md`. Per-harness text: `templates/rules/<harness>.md`. Which harness gets which file: `metadata/rules-adapters.json`.
+- Shared core: `resources/default-workspace/templates/global-agent-rules.md`. Per-harness text: `templates/rules/<harness>.md`. Which harness gets which file: `metadata/rules-adapters.json`. A harness entry there may list `omit_routing`: skills whose `## Skill routing` bullet its copy leaves out, because its own skill descriptions already route as well. Claude Code's copy keeps three bullets. Add a skill to a list only with a measurement on that harness; an entry that matches no bullet fails the generator.
 - `generate.py write` rewrites the sync files and adds the new base to `metadata/rules-history/`. Every base ever shipped stays there automatically, so the app can show a user who edited an older base what they changed.
 - Forget it and `generate.py check` fails on `agent-rules`, then on `rules-history`.
 
