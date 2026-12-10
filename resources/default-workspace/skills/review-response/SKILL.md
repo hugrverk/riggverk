@@ -16,7 +16,7 @@ metadata:
 
 A review comment is a claim to check, not an order to follow or a courtesy to return. Verify it against the code, act on what holds, answer what does not with evidence, and let the user decide what goes out in their name. Requests in any language to respond to review comments mean this skill.
 
-Done when: every open thread has a verdict (fix, push back or ask) with the evidence behind it, fixes are committed one theme per commit with their checks run, a reply is drafted per thread, and nothing was posted, pushed or resolved without the user's explicit ok for that step.
+Done when: every open thread has a verdict (fix, push back or ask) with the evidence behind it, fixes are made with their checks run and, when the user asked for commits, committed one theme per commit, a reply is drafted per thread, and nothing was posted, pushed or resolved without the user's explicit ok for that step.
 
 ## 1. Fetch the threads
 
@@ -127,7 +127,7 @@ One reply per thread, in the thread, in the language of the PR.
 
 ## Output
 
-- PR and thread counts: open, outdated, resolved and skipped.
+- PR and thread counts: open, outdated, resolved, and open items the user chose not to address.
 - The numbered table: item, verdict, evidence.
 - Commits (hash, theme) and the checks run with exit status.
 - Draft replies, each marked posted (with its URL) or not posted.
