@@ -45,6 +45,24 @@ class CodexCommandsTest(unittest.TestCase):
                     self.assertIn('TMPDIR="<T>/tmp"', block)
                     self.assertIn("-c 'sandbox_workspace_write.exclude_slash_tmp=true'", block)
 
+    def test_the_antigravity_command_never_runs_unattended_modes(self) -> None:
+        # `auto` and the skip flag approve what the settings file would refuse, and without the agent's tool list the
+        # run keeps its subagents, web and MCP tools.
+        text = RECIPES.read_text(encoding="utf-8")
+        blocks = [block for block in FENCED_SH.findall(text) if "agy " in block]
+        self.assertEqual(len(blocks), 1)
+        block = blocks[0]
+        self.assertIn("--agent delegate-worker", block)
+        self.assertIn("--mode accept-edits", block)
+        self.assertIn('--settings "<T>/settings.json"', block)
+        self.assertIn("< /dev/null", block)
+        self.assertNotIn("--mode auto", block)
+        self.assertNotIn("--dangerously-skip-permissions", block)
+        settings = text.split("`<T>/settings.json`, the settings for this run only:", 1)[1].split("```sh", 1)[0]
+        for rule in ('"mcp(*)"', '"command(git commit)"', '"write_file(.agents)"', '"useG1Credits":false'):
+            self.assertIn(rule, settings)
+        self.assertNotIn('"command(git diff)"', settings)
+
     def test_the_codex_critic_refuses_work_that_carries_codex_config(self) -> None:
         text = (SKILLS / "adversarial-review" / "critic-recipes.md").read_text(encoding="utf-8")
         self.assertIn('git -C "<repo-root>" diff --name-only <base> -- .codex', text)
