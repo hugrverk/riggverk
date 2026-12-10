@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -62,6 +63,52 @@ def compose_cursor(core: str, appendix: str, title: str) -> str:
     return "\n".join(parts).rstrip() + "\n"
 
 
+ROUTING_HEADING = "## Skill routing"
+BACKTICK_NAME_RE = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
+
+
+def omit_routing(core: str, omit: list[str], harness_name: str) -> str:
+    """`core` without the `## Skill routing` bullets that name a skill in `omit`.
+
+    A harness whose own skill descriptions already route as well as the bullet does (measured, see
+    the manifest's note for that harness) leaves the bullet out. The heading, the intro paragraph
+    and every other bullet stay, so the app's pack-routing splice and disabled-skill filter find
+    the section as before. An entry that matches no bullet, or a list that empties the section,
+    fails the run.
+    """
+    if not omit:
+        return core
+    if len(set(omit)) != len(omit):
+        fail(f"{harness_name}: omit_routing lists a skill twice")
+    lines = core.split("\n")
+    starts = [index for index, line in enumerate(lines) if line.rstrip() == ROUTING_HEADING]
+    if len(starts) != 1:
+        fail(f"core: expected one '{ROUTING_HEADING}' section, found {len(starts)}")
+    end = len(lines)
+    for index in range(starts[0] + 1, len(lines)):
+        if lines[index].startswith("#"):
+            end = index
+            break
+    wanted = set(omit)
+    matched: set[str] = set()
+    kept: list[str] = []
+    bullets_left = 0
+    for index, line in enumerate(lines):
+        if starts[0] < index < end and line.startswith("- "):
+            named = wanted.intersection(BACKTICK_NAME_RE.findall(line))
+            if named:
+                matched.update(named)
+                continue
+            bullets_left += 1
+        kept.append(line)
+    missing = sorted(wanted - matched)
+    if missing:
+        fail(f"{harness_name}: omit_routing names no '{ROUTING_HEADING}' bullet: {', '.join(missing)}")
+    if not bullets_left:
+        fail(f"{harness_name}: omit_routing leaves '{ROUTING_HEADING}' without bullets")
+    return "\n".join(kept)
+
+
 def generated_outputs(manifest: dict) -> dict[Path, str]:
     core_rel = manifest.get("core")
     if not core_rel:
@@ -73,10 +120,11 @@ def generated_outputs(manifest: dict) -> dict[Path, str]:
         appendix = read_text(WS_ROOT / harness["appendix"])
         out = WS_ROOT / harness["output"]
         title = harness.get("title")
+        harness_core = omit_routing(core, harness.get("omit_routing", []), harness_name)
         if harness_name == "cursor" and title:
-            content = compose_cursor(core, appendix, title)
+            content = compose_cursor(harness_core, appendix, title)
         else:
-            content = compose_shared(core, appendix)
+            content = compose_shared(harness_core, appendix)
         outputs[out] = content
     return outputs
 

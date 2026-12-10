@@ -13,7 +13,30 @@
     },
     "claude": {
       "appendix": "templates/rules/claude.md",
-      "output": "templates/sync/claude-rules.md"
+      "output": "templates/sync/claude-rules.md",
+      "omit_routing": [
+        "diagnose",
+        "tdd",
+        "zoom-out",
+        "implementation-plan",
+        "delegate",
+        "review-response",
+        "frontend-design",
+        "screenshot-review",
+        "browser-qa",
+        "journey-qa",
+        "accessibility-review",
+        "prototype",
+        "security-review",
+        "database-migrations",
+        "current-docs",
+        "release-check",
+        "agents-md",
+        "context-budget",
+        "release-notes",
+        "handoff"
+      ],
+      "omit_routing_note": "Claude Code picked the same skill with and without these lines in headless runs; the three lines kept carry a hand-over or were not settled by those runs."
     },
     "cursor": {
       "appendix": "templates/rules/cursor.md",
