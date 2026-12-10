@@ -43,6 +43,7 @@ export type SetupTargetId =
   | "claude_agents"
   | "claude_config"
   | "claude_skill_overrides"
+  | "claude_code_mode"
   | "cursor_setup"
   | "copilot_rules"
   | "copilot_mcp"
@@ -56,7 +57,7 @@ export type SetupTargetId =
 
 /**
  * Surfaces gated by each target toggle. Mirrors `agent_targets::target_surfaces` in the backend.
- * `skills` and `workspace_bundle` are never gated. `claude_config` has two targets: the surface is on while either is.
+ * `skills` and `workspace_bundle` are never gated. `claude_config` has three targets: the surface is on while any is.
  */
 export const TARGET_SURFACES: Record<SetupTargetId, readonly SetupSurfaceId[]> = {
   codex_rules: ["codex_rules"],
@@ -69,6 +70,7 @@ export const TARGET_SURFACES: Record<SetupTargetId, readonly SetupSurfaceId[]> =
   claude_agents: ["claude_agents"],
   claude_config: ["claude_config"],
   claude_skill_overrides: ["claude_config"],
+  claude_code_mode: ["claude_config"],
   cursor_setup: ["cursor_agents", "cursor_mcp"],
   copilot_rules: ["copilot_rules"],
   copilot_mcp: ["copilot_mcp"],
@@ -84,13 +86,14 @@ export const TARGET_SURFACES: Record<SetupTargetId, readonly SetupSurfaceId[]> =
 /**
  * Targets that start OFF: `codex_config` rewrites the user's Codex approval/sandbox posture, `claude_config` changes
  * how Claude Code attributes commits and pull requests in `~/.claude/settings.json`, `claude_skill_overrides` sets
- * `skillOverrides` in the same file, `kilo_mcp` edits Kilo's main config file, which may hold provider keys,
+ * `skillOverrides` in the same file, `claude_code_mode` sets its Code Mode environment leaf, `kilo_mcp` edits Kilo's main config file, which may hold provider keys,
  * `antigravity_mcp` is opt-in like Kilo's, and `grok_mcp` edits `~/.grok/config.toml`, which may hold `api_key`.
  */
 const DEFAULT_DISABLED_TARGET_IDS: readonly SetupTargetId[] = [
   "codex_config",
   "claude_config",
   "claude_skill_overrides",
+  "claude_code_mode",
   "kilo_mcp",
   "antigravity_mcp",
   "grok_mcp",
@@ -108,6 +111,7 @@ const TARGET_IDS_REGISTRY_ORDER: readonly SetupTargetId[] = [
   "codex_config",
   "claude_config",
   "claude_skill_overrides",
+  "claude_code_mode",
   "cursor_setup",
   "copilot_rules",
   "copilot_mcp",

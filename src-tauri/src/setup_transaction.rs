@@ -1008,13 +1008,14 @@ pub fn compute_plan_fingerprint_with(
         if let Some(op) = artifact_ops.iter().find(|o| o.artifact == *artifact) {
             parts.push(format!("operation:{:?}", op.kind));
             // The managed digest of settings.json covers the attribution values only; what a
-            // write of the overrides does is the content it was planned to write. So is what the
-            // removal of a Playwright entry does (the file without it), and the removal of the
-            // app's values from `opencode.json` or `tui.json`, which can put earlier values back.
+            // write of the overrides or of the Code Mode leaf does is the content it was planned
+            // to write. So is what the removal of a Playwright entry does (the file without it),
+            // and the removal of the app's values from `opencode.json` or `tui.json`, which can
+            // put earlier values back.
             let carries_content = op
                 .settings
                 .as_ref()
-                .is_some_and(crate::claude_settings::Leaves::touches_overrides)
+                .is_some_and(|leaves| leaves.touches_overrides() || leaves.touches_code_mode())
                 || mcp_entry_paths(&op.artifact).is_some()
                 || is_opencode_file(&op.artifact);
             if let (Some(rewrite), true) = (&op.rules_rewrite, carries_content) {
@@ -1926,6 +1927,7 @@ pub(crate) fn claude_settings_wanted() -> Option<(crate::claude_settings::Wanted
         crate::claude_settings::Wanted {
             attribution: on("claude_config"),
             overrides: on("claude_skill_overrides"),
+            code_mode: on("claude_code_mode"),
         },
         harness,
     ))
@@ -2052,8 +2054,34 @@ pub(crate) fn claude_settings_retiring(workspace_root: &Path, home: &Path) -> bo
         }
 }
 
+/// Whether `settings.json` still holds the Code Mode leaf as the record says the app wrote it. A
+/// value the user set, `"1"` included, is not the app's.
+pub(crate) fn claude_settings_owns_code_mode(workspace_root: &Path, home: &Path) -> bool {
+    let identity = crate::managed_state::artifact_identity(&ArtifactId::ClaudeSettings);
+    let Some(owned) = crate::managed_state::read_managed_state(workspace_root).and_then(|state| {
+        state
+            .artifacts
+            .iter()
+            .find(|record| record.identity == identity)
+            .map(crate::managed_state::claude_settings_owned)
+    }) else {
+        return false;
+    };
+    let Ok(Some(config)) = ArtifactId::ClaudeSettings
+        .resolve_dest(home, workspace_root)
+        .map_err(|_| ())
+        .and_then(|dest| crate::claude_settings::read(&dest).map_err(|_| ()))
+    else {
+        return false;
+    };
+    crate::claude_settings::still_owned(&config, &owned)
+        .keys()
+        .any(|path| crate::claude_settings::is_code_mode(path))
+}
+
 /// Why `settings.json` is left alone, for the review: `CLAUDE_CONFIG_DIR` is set, the file is not
-/// strict JSON, or `attribution` or `skillOverrides` has a type nobody writes. Only fixed phrases.
+/// strict JSON, or `attribution`, `skillOverrides` or `env` has a type nobody writes. Only fixed
+/// phrases.
 pub(crate) fn claude_settings_conflict_reason(
     workspace_root: &Path,
     home: &Path,
@@ -2895,10 +2923,11 @@ pub fn plan_artifacts_for_uninstall(
             {
                 // The values the app wrote go, whatever the targets say.
                 let identity = crate::managed_state::artifact_identity(&artifact);
+                let record = records.iter().find(|record| record.identity == identity);
                 let plan = claude_settings_mcp_plan(claude_settings_plan_with(
                     workspace_root,
                     home,
-                    records.iter().find(|record| record.identity == identity),
+                    record,
                     crate::claude_settings::Wanted::default(),
                     true,
                 ));
@@ -2911,6 +2940,12 @@ pub fn plan_artifacts_for_uninstall(
                         leaves,
                     ));
                     edited = true;
+                } else if plan.kind == OperationKind::Conflict
+                    && claude_settings_may_hold_owned(&artifact, home, workspace_root, record)
+                {
+                    // A file the app does not edit keeps what the app may have written there.
+                    merged.push(artifact);
+                    continue;
                 }
             }
             // The Playwright entry the app wrote goes, whatever the targets say.
@@ -3144,6 +3179,28 @@ fn uninstall_edit(
         file: None,
         overwrite: None,
         settings: Some(leaves),
+    }
+}
+
+/// Whether `settings.json`, which the app does not edit, may still hold a leaf `record` owns: the
+/// file cannot be read, or it holds such a leaf with the recorded digest.
+fn claude_settings_may_hold_owned(
+    artifact: &ArtifactId,
+    home: &Path,
+    workspace_root: &Path,
+    record: Option<&crate::managed_state::ManagedArtifactRecord>,
+) -> bool {
+    let owned = record
+        .map(crate::managed_state::claude_settings_owned)
+        .unwrap_or_default();
+    match artifact
+        .resolve_dest(home, workspace_root)
+        .map(|dest| crate::claude_settings::read(&dest))
+    {
+        Ok(Ok(config)) => crate::claude_settings::still_owned(&config.unwrap_or_default(), &owned)
+            .keys()
+            .any(|path| path.contains('.')),
+        _ => owned.keys().any(|path| path.contains('.')),
     }
 }
 
@@ -4679,8 +4736,8 @@ pub fn artifact_matches_previous_backup_state(
                 workspace_root,
                 home,
             )?;
-            // The managed digest of settings.json is the attribution values only; an override
-            // the write added or removed is compared on its own.
+            // The managed digest of settings.json is the attribution values only; an override or
+            // the Code Mode leaf the write added or removed is compared on its own.
             Ok(backup_managed == current_managed
                 && !(op.artifact == ArtifactId::ClaudeSettings
                     && op.settings_leaves.as_ref().is_some_and(|leaves| {

@@ -169,6 +169,7 @@ describe("harnessRowsFor", () => {
     expect(config).toMatchObject({ targetId: "claude_config", targetEnabled: false, state: "unknown" });
     expect(config?.moreTargets).toEqual([
       { targetId: "claude_skill_overrides", target: expect.objectContaining({ label: "claude skill overrides" }), enabled: true },
+      { targetId: "claude_code_mode", target: null, enabled: false },
     ]);
     expect(rows.find(row => row.surface === "claude_rules")?.moreTargets).toEqual([]);
   });

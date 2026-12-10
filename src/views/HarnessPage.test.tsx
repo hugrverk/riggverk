@@ -388,6 +388,13 @@ describe("HarnessPage", () => {
     const config = cell("claude_config", claude);
     expect(config.querySelector(".hp-lbl")!.textContent).toBe("Settings · .claude/settings.json");
     expect(config.textContent).toContain("Claude Code keeps its default commit and PR attribution");
+    expect(config.textContent).toContain("List on-request skills by name only");
+    expect(config.textContent).toContain("Turn on Code Mode (experimental, terminal sessions only)");
+    expect(config.textContent!.indexOf("List on-request skills by name only")).toBeLessThan(
+      config.textContent!.indexOf("Turn on Code Mode (experimental, terminal sessions only)"),
+    );
+    fireEvent.click(within(config).getByRole("switch", { name: "Let Riggverk manage claude_code_mode" }));
+    expect(p.onToggleTarget).toHaveBeenCalledWith("claude_code_mode");
     fireEvent.click(within(config).getByRole("switch", { name: "Let Riggverk manage claude config" }));
     expect(p.onToggleTarget).toHaveBeenCalledWith("claude_config");
   });

@@ -62,6 +62,7 @@ export interface HarnessPageProps extends HarnessViewProps {
 /** The words beside the switch of a further target of a surface: what it manages beside the first. */
 const MORE_TARGET_TEXT: Partial<Record<string, string>> = {
   claude_skill_overrides: "List on-request skills by name only",
+  claude_code_mode: "Turn on Code Mode (experimental, terminal sessions only)",
 };
 
 /** The decision first, then what has to be fixed by hand, then the rest in reading order. */
