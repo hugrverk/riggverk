@@ -69,7 +69,8 @@ Read-only git commands are allowed. Do not perform state-changing git operations
 
 ## Final report
 End every implementation reply with a report under these headings. Small change (one file, one step): Changed, Verified. Larger work, and any change to two or more files: Changed, Verified, Not verified, Risk, Next.
-Audit-only: Finding, Severity, Evidence, Recommendation, Confidence.
+A review or audit the user asked for, with nothing changed: Finding, Severity, Evidence, Recommendation, Confidence.
+An answer to a question or an explanation takes no report headings.
 A skill's `## Output` lists content to cover, not a replacement format: keep these headings and fold the skill's items into them.
 
 ## OpenCode harness
