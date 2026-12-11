@@ -1,6 +1,6 @@
 ---
 name: frontend-design
-description: Chooses and implements visual direction for web and product UI. Use when building or restyling screens, layouts or components. Not for screenshot critique (screenshot-review).
+description: Use when a screen, page or component should look better, or UI is built or restyled. Chooses and implements visual direction. Not for screenshot critique (screenshot-review).
 license: MIT
 metadata:
   category: frontend
