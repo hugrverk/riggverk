@@ -89,19 +89,16 @@ export function useInstallScreen({
   onApplied,
   running = null,
 }: UseInstallScreenOptions): InstallScreen {
-  const flow = useInstallFlow();
+  const workspacePath = settings?.workspace_path ?? null;
+  const flow = useInstallFlow(workspacePath);
   const [scope, setScope] = useState<InstallScope | null>(null);
   const [done, setDone] = useState<InstallDone | null>(null);
   const flowRef = useRef(flow);
   flowRef.current = flow;
 
-  // A workspace reset can leave the user on the same page. Cancel also invalidates a late preview.
-  const workspacePath = settings?.workspace_path ?? null;
-  const previousPath = useRef(workspacePath);
+  const workspaceGeneration = useRef(0);
   useEffect(() => {
-    if (previousPath.current === workspacePath) return;
-    previousPath.current = workspacePath;
-    flowRef.current.cancel();
+    workspaceGeneration.current += 1;
     setDone(null);
   }, [workspacePath]);
 
@@ -128,21 +125,23 @@ export function useInstallScreen({
       if (status === "previewing" || status === "applying") return;
       const nextScope = requestedScope ?? scopeForTarget(target);
       if (getView() !== nextScope) {
+        const generation = workspaceGeneration.current;
         await switchView(nextScope);
         // A dirty-library confirm may have kept the user where they were.
-        if (getView() !== nextScope || previousPath.current !== workspacePath) return;
+        if (getView() !== nextScope || generation !== workspaceGeneration.current) return;
       }
       setScope(nextScope);
       setDone(null);
       await flowRef.current.start(installRequestFor(target, settings, { readOnly }));
     },
-    [settings, getView, switchView, workspacePath],
+    [settings, getView, switchView],
   );
 
   const apply = useCallback(() => {
     const current = flowRef.current;
     const review = current.review;
     if (current.status !== "review" || !review?.canApply) return;
+    const generation = workspaceGeneration.current;
     void runWorkspaceTask<{ review: InstallReview; result: SetupResult | null }>({
       label: review.request.label,
       action: "apply_setup",
@@ -163,12 +162,12 @@ export function useInstallScreen({
           };
         }
         const actionResult = { success: result.success, action, ...formatApplyOutput(reviewed, result), exit_code: result.success ? 0 : 1 };
-        if (result.success) setDone({ review: reviewed, result, at: Date.now(), actionResult });
+        if (result.success && generation === workspaceGeneration.current) setDone({ review: reviewed, result, at: Date.now(), actionResult });
         return actionResult;
       },
       refresh,
     }).then(outcome => {
-      if (outcome?.result?.success) onApplied(outcome.result);
+      if (outcome?.result?.success && generation === workspaceGeneration.current) onApplied(outcome.result);
     });
   }, [runWorkspaceTask, refresh, onApplied]);
 

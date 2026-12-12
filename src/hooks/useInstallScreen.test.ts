@@ -203,6 +203,28 @@ describe("useInstallScreen", () => {
     expect(h.runWorkspaceTask).not.toHaveBeenCalled();
   });
 
+  it.each(["success", "failure"])("ignores late apply %s after a settings reload changes workspace", async outcome => {
+    let finish!: () => void;
+    invokeMock.mockResolvedValueOnce(planOf([op("workspace_bundle", "update")]))
+      .mockImplementationOnce(() => new Promise<SetupResult>((resolve, reject) => {
+        finish = () => outcome === "success" ? resolve(RESULT) : reject("workspace mismatch");
+      }));
+    const h = harness("start");
+    const { result, rerender } = renderHook((path: string | null) =>
+      useInstallScreen({ ...h.options, settings: { ...SETTINGS, workspace_path: path } }),
+      { initialProps: "/custom" as string | null },
+    );
+    await act(async () => { await result.current.open("workspace"); });
+    act(() => result.current.apply());
+    expect(result.current.flow.status).toBe("applying");
+    rerender(null);
+    await act(async () => { finish(); });
+    expect(result.current.flow.status).toBe("idle");
+    expect(result.current.flow.outcome).toBeNull();
+    expect(result.current.done).toBeNull();
+    expect(h.options.onApplied).not.toHaveBeenCalled();
+  });
+
   it("does not start an old workspace request after a delayed page switch", async () => {
     let finish!: () => void;
     const h = harness("library", { switchView: () => new Promise<void>(resolve => { finish = resolve; }) });

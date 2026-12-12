@@ -121,9 +121,10 @@ export function useAppSettingsController({
         return;
       }
       const settings = settingsResponse.settings;
-      if (appliedWorkspacePathRef.current === undefined) {
-        appliedWorkspacePathRef.current = settings.workspace_path ?? null;
-      }
+      // get_settings may clear a stale path even when the user made no local edit.
+      const previousPath = appliedWorkspacePathRef.current;
+      const nextPath = settings.workspace_path ?? null;
+      appliedWorkspacePathRef.current = nextPath;
       setAppSettings(settings);
       settingsRevisionRef.current = settings.revision ?? 0;
       acknowledgeSaved(settings);
@@ -136,10 +137,17 @@ export function useAppSettingsController({
       applyThemeSettings(settings);
       setSettingsAutoSaveError(null);
       settingsLoadedRef.current = true;
+      if (previousPath !== undefined && previousPath !== nextPath) {
+        const generation = beginWorkspaceLoadGeneration(resetWorkspaceBoundState);
+        await Promise.all([loadWorkspaceDiagnostics(generation), loadWorkspaceResources(generation)]);
+      }
     } catch (error) {
       setError(`Settings: ${error}`);
     }
-  }, [acknowledgeSaved, appliedWorkspacePathRef, setError]);
+  }, [
+    acknowledgeSaved, appliedWorkspacePathRef, beginWorkspaceLoadGeneration,
+    loadWorkspaceDiagnostics, loadWorkspaceResources, resetWorkspaceBoundState, setAppSettings, setError,
+  ]);
 
   const persistAppSettings = useCallback(async (
     settings: AppSettings,
