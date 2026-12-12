@@ -1,6 +1,35 @@
 {
   "releases": [
     {
+      "version": "2026.12.5",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Claude Code now offers an optional Code Mode setting. It starts off. Preview the change before applying it.",
+            "When you request delegation, the delegate skill can use Antigravity via agy. Worker briefs specify which checks the worker may run."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Library waits for pack choices before offering Enable all or Disable all. If Riggverk cannot read the packs, it stops the change to protect skills you selected with Use mine.",
+            "Health clears old diagnostics when a refresh fails. Late results no longer replace newer checks or reappear after you turn an agent off.",
+            "Changing the data folder closes the previous install review. A write already in progress can finish without showing its receipt in the new folder.",
+            "Overview skips a second scan that only Library needs.",
+            "Review response now proceeds with verified fixes you already requested. It still asks before posting replies. Planning, review and testing instructions now agree on when to act."
+          ]
+        },
+        {
+          "title": "Other",
+          "items": [
+            "Claude Code uses a shorter list of skill instructions. Agents check the available skills before starting substantial work. TDD starts on an explicit request such as “test first”.",
+            "Plain answers skip implementation report headings. Agents use smaller excerpts of large outputs and change approach after repeated failures. Claude reserves advisor calls for unresolved high-risk decisions."
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.12.4",
       "sections": [
         {
