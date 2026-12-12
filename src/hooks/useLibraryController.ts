@@ -959,8 +959,9 @@ export function useLibraryController({
       const one = names.length === 1;
       // Own properties only: a skill may be named like an inherited member ("constructor").
       const referrers = skillChoices?.named_by;
+      const disabled = new Set(skillChoices?.disabled.map(entry => entry.name) ?? []);
       const namedBy = [...new Set(names.flatMap(name => (referrers && Object.prototype.hasOwnProperty.call(referrers, name) ? referrers[name] ?? [] : [])))]
-        .filter(name => !names.includes(name))
+        .filter(name => !names.includes(name) && !disabled.has(name))
         .sort();
       const ok = await confirm({
         title: `Disable ${list}?`,

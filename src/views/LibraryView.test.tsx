@@ -1258,6 +1258,36 @@ describe("Library disabled skills", () => {
     expect(bundledSection().queryAllByRole("button", { name: /^(Enable|Disable) all$/ })).toHaveLength(0);
   });
 
+  it("omits already disabled referrers from the Disable dialog and disabled row note", async () => {
+    fixture.choices = {
+      disabled: [
+        { name: "adversarial-test", source: "bundle", installed: true },
+        { name: "adversarial-implementation", source: "bundle", installed: true },
+      ],
+      named_by: { tdd: ["adversarial-test", "adversarial-implementation"] },
+      problem: null,
+    };
+    await renderLibrary({ topic: "skills" });
+    const disable = await waitFor(() => within(bundledRow("tdd")).getByRole("button", { name: "Disable" }));
+    fireEvent.click(disable);
+    const dialog = await screen.findByRole("dialog", { name: "Disable tdd?" });
+    expect(dialog.textContent).not.toContain("Named by");
+    expect(dialog.textContent).not.toContain("adversarial-test");
+    expect(dialog.textContent).not.toContain("adversarial-implementation");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disable" }));
+    await waitFor(() => expect(within(bundledRow("tdd")).getByText("Disabled")).toBeTruthy());
+    expect(bundledRow("tdd").textContent).not.toContain("named by");
+    expect(bundledRow("tdd").textContent).not.toContain("adversarial-test");
+    expect(bundledRow("tdd").textContent).not.toContain("adversarial-implementation");
+  });
+
+  it("shows a reserved name in Packs when the bundled skill is disabled", async () => {
+    fixture.choices = { disabled: [{ name: "tdd", source: "bundle", installed: false }], named_by: {}, problem: null };
+    await renderLibrary({ topic: "packs" });
+    expect(within(rowOf("tdd")).getByText("Name reserved")).toBeTruthy();
+    expect(within(rowOf("tdd")).queryByText("shadowed · bundle wins")).toBeNull();
+  });
+
   it("withholds bulk actions and commands when the pack list fails", async () => {
     fixture.packListFails = true;
     fixture.choices = { disabled: [{ name: "tdd", source: "bundle", installed: false }], named_by: {}, problem: null };

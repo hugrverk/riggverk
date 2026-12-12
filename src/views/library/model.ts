@@ -177,6 +177,7 @@ export interface LibraryModelInput {
 }
 
 const SHADOWED_TEXT = "A bundled skill has this name, so the bundle wins. Use mine installs yours in its place; or rename it in the pack.";
+const SHADOWED_DISABLED_TEXT = "The bundled skill of this name is disabled, but the bundle still reserves the name. Use mine chooses and enables yours; or use another name.";
 const REPLACES_BUNDLED = "used in place of the bundled skill";
 export const PACK_FOLDER_UNREADABLE = "The pack folder cannot be read.";
 
@@ -392,12 +393,22 @@ function canToggle(input: Pick<LibraryModelInput, "skillChoices" | "canToggleSki
   return input.canToggleSkills === true && !!input.skillChoices && !input.skillChoices.problem;
 }
 
-/** "named by ci-triage, security-review": the skills that point to `name`. */
+/** "named by ci-triage, security-review": the enabled skills that point to `name`. */
 function namedByText(input: Pick<LibraryModelInput, "skillChoices">, name: string): string | undefined {
   // An own-property check: a skill may be named like an inherited member ("constructor").
   const namedBy = input.skillChoices?.named_by;
-  const by = namedBy && Object.prototype.hasOwnProperty.call(namedBy, name) ? namedBy[name] ?? [] : [];
+  const disabled = new Set(input.skillChoices?.disabled.map(entry => entry.name) ?? []);
+  const by = (namedBy && Object.prototype.hasOwnProperty.call(namedBy, name) ? namedBy[name] ?? [] : [])
+    .filter(referrer => !disabled.has(referrer));
   return by.length > 0 ? `named by ${by.join(", ")}` : undefined;
+}
+
+/** Whether the bundled skill of `name` is disabled (and not currently replaced by a pack skill). */
+function isBundledDisabled(input: Pick<LibraryModelInput, "skillChoices" | "packLibrary">, name: string): boolean {
+  return (
+    input.skillChoices?.disabled.some(entry => entry.name === name) === true &&
+    input.packLibrary?.choices?.some(entry => entry.name === name && entry.in_use) !== true
+  );
 }
 
 /**
@@ -438,9 +449,10 @@ function withPackChoice(row: LibraryRow, name: string, input: SkillRowInput): Li
       haystack: `${row.haystack} replaced`,
     };
   }
+  const disabled = input.skillChoices?.disabled.some(entry => entry.name === name) === true;
   return {
     ...row,
-    note: `chosen from ${choice.pack}, which has no such skill now · the bundled skill is used`,
+    note: `chosen from ${choice.pack}, which has no such skill now · the bundled skill is ${disabled ? "disabled" : "used"}`,
     verbs: can ? [...row.verbs, { label: "Clear choice", action: { type: "unprefer", name } }] : row.verbs,
   };
 }
@@ -509,12 +521,13 @@ function skillRow(skill: SkillSummary, input: SkillRowInput, indent = false): Li
     }, skill, input);
   }
   if (skill.packState === "shadowed") {
+    const bundledDisabled = isBundledDisabled(input, skill.name);
     return {
       ...base,
       verbs: canPrefer ? [...verbs, { label: "Use mine…", action: { type: "prefer", name: skill.name, pack: skill.packName! } }] : verbs,
-      desc: SHADOWED_TEXT,
-      note: "shadowed · bundle wins",
-      state: { state: "off", label: "Shadowed" },
+      desc: bundledDisabled ? SHADOWED_DISABLED_TEXT : SHADOWED_TEXT,
+      note: bundledDisabled ? "name reserved · bundled skill disabled" : "shadowed · bundle wins",
+      state: { state: "off", label: bundledDisabled ? "Name reserved" : "Shadowed" },
     };
   }
   const label = skill.packState === "missing" ? "Pack missing" : "Needs a fix";

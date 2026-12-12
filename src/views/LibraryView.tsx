@@ -754,6 +754,7 @@ export function LibraryView(props: LibraryViewProps) {
           dropped={importing.dropped}
           dragging={dragging}
           skills={props.skills}
+          skillChoices={props.skillChoices}
           routingLines={importedPack?.routing ?? []}
           packsFolder={props.packLibrary?.folder ?? "~/.config/riggverk/packs"}
           onPreview={props.onPreviewImport}
