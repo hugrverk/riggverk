@@ -219,15 +219,21 @@ A shadowed, broken or missing pack skill cannot be disabled; a shadowed skill's 
 | --- | --- |
 | Claude Code | `~/.claude/skills` |
 | Codex | `~/.agents/skills`, and `$CODEX_HOME/skills` (deprecated) |
-| OpenCode | `~/.claude/skills`, `~/.agents/skills`, `~/.config/opencode/skills` |
+| OpenCode | `~/.claude/skills`, `~/.agents/skills`, `$XDG_CONFIG_HOME/opencode/skills` (default `~/.config/opencode/skills`) |
 | Cursor | `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills` |
 | GitHub Copilot (CLI) | `~/.copilot/skills`, `~/.agents/skills` (not `~/.claude/skills`; VS Code's Copilot also reads that one) |
 | Pi | `~/.pi/agent/skills`, `~/.agents/skills` (not `~/.claude/skills`) |
 | Kilo Code | `~/.kilo/skills`, `~/.agents/skills`, `~/.claude/skills` |
+| Google Antigravity | `~/.gemini/config/skills` (App, IDE and CLI; CLI also reads `~/.gemini/antigravity-cli/skills`, `~/.gemini/skills`, and from 1.5.16 discovers `~/.agents/skills`, where `~/.gemini/config/skills` wins; not `~/.claude/skills`) |
+| Grok Build | `~/.grok/skills`, `~/.agents/skills`, `~/.claude/skills` (with Claude compatibility on by default; deduplicated by name in that order) |
 
-The app installs into the fewest folders that every enabled harness reads, so one skill is not listed twice for a harness: `~/.claude/skills` when Claude Code is enabled, `~/.agents/skills` when Codex is enabled, `~/.agents/skills` for OpenCode, Cursor or Kilo when neither of those two folders is wanted already, and `~/.agents/skills` for Copilot or Pi, which read no other shared folder. The folders named after a harness (`~/.copilot/skills`, `~/.pi/agent/skills`, `~/.kilo/skills`, like `~/.config/opencode/skills`) are the harness's own: they are read to show what it loads and never installed into. With a customised `CODEX_HOME` (or `CODEX_SKILLS_PATH`) Codex's copy lives in `$CODEX_HOME/skills` instead, and nothing is installed in `~/.agents/skills` for Codex. If OpenCode, Cursor or Kilo is enabled with Codex but without Claude Code, `~/.claude/skills` is added for them rather than `~/.agents/skills`, so Codex never reads a copy outside its own home. Copilot and Pi cannot be served that way, so in that corner they are shown as `unserved` and get no skills from the app.
+The preview chooses install folders for the enabled harnesses.
 
-The folders are worked out again on every preview from the enabled harnesses; switching a harness on or off writes nothing by itself. The next update installs what a harness now needs and removes the app's copies from a folder nobody needs any more, in the same reviewed, backed-up and restorable transaction. A copy you edited stays and is reported, and files you added, your own skills and Codex's `.system` are never touched. Older versions installed a copy per harness: `~/.config/opencode/skills`, `~/.cursor/skills` and `$CODEX_HOME/skills` hold the app's copies until the first update removes them. `CLAUDE_SKILLS_PATH` moves the Claude folder (inside your home folder only).
+- Claude Code needs `~/.claude/skills` and Codex normally needs `~/.agents/skills`. OpenCode, Cursor, Kilo and Grok can use either folder. If neither exists in the plan, Riggverk adds `~/.agents/skills`. Copilot and Pi need that shared folder. Riggverk checks harness-specific folders for competing copies but does not install into them.
+- With a custom `CODEX_HOME` or `CODEX_SKILLS_PATH` and Codex enabled, Riggverk uses `$CODEX_HOME/skills` and skips `~/.agents/skills`. It serves OpenCode, Cursor, Kilo and Grok through `~/.claude/skills` even with Claude Code off. Health marks Copilot and Pi as unserved in this case.
+- Antigravity always needs `~/.gemini/config/skills` for the App. The IDE and CLI also read it. Riggverk checks the CLI-only `~/.gemini/antigravity-cli/skills` for competing copies and leaves `~/.gemini/skills` alone. Its Antigravity view follows the App for shared folders.
+
+The folders are worked out again on every preview from the enabled harnesses; switching a harness on or off writes nothing by itself. The next update installs what a harness now needs and removes the app's copies from a folder nobody needs any more (`~/.gemini/config/skills` included), in the same reviewed, backed-up and restorable transaction. A copy you edited stays and is reported, and files you added, your own skills and Codex's `.system` are never touched. Older versions installed copies into `$XDG_CONFIG_HOME/opencode/skills`, `~/.cursor/skills`, `$CODEX_HOME/skills` and `~/.gemini/antigravity-cli/skills`; those hold the app's copies until the first update removes them. `CLAUDE_SKILLS_PATH` moves the Claude folder (inside your home folder only).
 
 ### Where skills load
 

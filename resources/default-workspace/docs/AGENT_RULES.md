@@ -11,7 +11,7 @@ Installed rule targets:
 | Harness | Default path |
 | --- | --- |
 | Codex | `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`) |
-| OpenCode | `~/.config/opencode/AGENTS.md` |
+| OpenCode | `$XDG_CONFIG_HOME/opencode/AGENTS.md` (default `~/.config/opencode/AGENTS.md`) |
 | Claude Code | `~/.claude/CLAUDE.md` |
 | GitHub Copilot | `~/.copilot/copilot-instructions.md` |
 | Pi | `~/.pi/agent/AGENTS.md` |
@@ -66,7 +66,7 @@ Shared role instructions live under `agent-specs/`.
 
 ### OpenCode
 
-OpenCode Markdown agents live under `agents/` and install to `~/.config/opencode/agents/`.
+OpenCode Markdown agents live under `agents/` and install to `$XDG_CONFIG_HOME/opencode/agents/` (default `~/.config/opencode/agents/`).
 
 OpenCode includes:
 
@@ -91,11 +91,11 @@ Claude Code includes:
 - scribe
 - verifier
 
-Claude-specific tools, permission mode, and turn limits belong in Claude headers. Authentication, trust state, and MCP credentials remain Claude-managed, and so do Claude settings except `attribution.commit` and `attribution.pr`, which the opt-in `claude_config` target sets in `~/.claude/settings.json`.
+Claude headers define tools, permission mode and turn limits. Riggverk can manage attribution, name-only skill overrides and experimental code mode through separate opt-in targets. Claude Code retains control of all other settings, authentication and trust.
 
 ### Codex
 
-Codex custom agents are TOML files under `templates/codex/agents/` and install to `~/.codex/agents/`.
+Codex custom agents are TOML files under `templates/codex/agents/` and install to `$CODEX_HOME/agents/` (default `~/.codex/agents/`).
 
 Codex includes:
 
