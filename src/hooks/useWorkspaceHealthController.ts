@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useState, type MutableRefObject } from "react";
+import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import { isLightAgent } from "../lib/harnessInstallation";
 import { errorMessage, isInvalidWorkspaceError } from "../lib/workspaceErrors";
 import type {
@@ -32,15 +32,19 @@ export function useWorkspaceHealthController({
   const [claudeRuntimeHealth, setClaudeRuntimeHealth] = useState<ClaudeRuntimeHealth | null>(null);
   // Copilot, Pi, Kilo and Antigravity share one command and one page; a harness that is off has no entry.
   const [lightRuntimeHealth, setLightRuntimeHealth] = useState<Partial<Record<LightAgent, LightRuntimeHealth | null>>>({});
+  const workspaceDiagnosticsRequestRef = useRef(0);
 
   const loadWorkspaceDiagnostics = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    if (!isWorkspaceLoadCurrent(generation)) return;
+    const requestId = ++workspaceDiagnosticsRequestRef.current;
     try {
       const diagnostics = await invoke<WorkspaceDiagnostics>("get_workspace_diagnostics");
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!isWorkspaceLoadCurrent(generation) || workspaceDiagnosticsRequestRef.current !== requestId) return;
       setWorkspaceDiagnostics(diagnostics);
       setWorkspaceDiagnosticsFailed(false);
     } catch (e) {
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!isWorkspaceLoadCurrent(generation) || workspaceDiagnosticsRequestRef.current !== requestId) return;
+      setWorkspaceDiagnostics(null);
       setWorkspaceDiagnosticsFailed(true);
       setError(`Workspace diagnostics: ${errorMessage(e)}`);
     }
