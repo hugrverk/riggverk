@@ -510,6 +510,8 @@ describe("InstallPlanPane: band, map and states", () => {
       "Codex",
       "Grok Build desktop",
     ]);
+    expect(within(grid()).queryByText("every agent reads it")).toBeNull();
+    expect(within(grid()).getByRole("columnheader", { name: "Why" })).toBeTruthy();
   });
 
   it("lights the cursor row's agent on the map once the cursor moves with j and k", () => {
@@ -603,6 +605,7 @@ describe("InstallPlanPane: band, map and states", () => {
     expect(map().querySelector('.plan-ln[data-agent="claude"]')!.getAttribute("data-curve")).toBe("written");
     const wordOf = (file: string) => within(grid()).getByText(file).closest("tr")!.querySelector("td.op")!.firstChild!.nextSibling!.textContent;
     expect(wordOf("claude rules")).toBe("updated");
+    expect(within(grid()).getByRole("columnheader", { name: "Reason at preview" })).toBeTruthy();
     expect(within(pane).queryByRole("button", { name: "apply" })).toBeNull();
     fireEvent.click(within(pane).getByRole("button", { name: "Undo this update…" }));
     expect(onUndo).toHaveBeenCalledWith("tx-42");

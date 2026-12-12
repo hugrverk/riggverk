@@ -228,7 +228,7 @@ export function countPlanRows(groups: readonly PlanGroup[]): PlanCounts {
 
 /* ---- the plan per agent ---- */
 
-/** Whose a row is: an agent, or `shared` for what every agent reads (`~/.agents/skills`, the workspace bundle). */
+/** Whose a row is: an agent, or `shared` for paths outside a single agent's folder (`~/.agents/skills`, the workspace bundle). */
 export type PlanAgentId = InstallAgent | "shared";
 
 /** The skills surface writes into several agents' folders; its rows name the folder (`SkillRoot::display`). */

@@ -621,7 +621,7 @@ export function InstallPlanPane({
                   </th>
                   <th scope="col">Change</th>
                   <th scope="col">File</th>
-                  <th scope="col">Why</th>
+                  <th scope="col">{phase === "done" ? "Reason at preview" : "Why"}</th>
                   {columns === 5 && (
                     <th scope="col" className="state">
                       State
@@ -660,7 +660,6 @@ export function InstallPlanPane({
                           <div className="gh">
                             <GroupIcon agent={group.agent} />
                             <span className="gh-name">{group.label}</span>
-                            {group.agent === "shared" && <span className="gh-tag">every agent reads it</span>}
                             {word && <span className={cx("gh-state", `is-${word.tone}`)}>{word.text}</span>}
                             {group.unchanged.length > 0 && <span className="gh-end">{group.unchanged.join(", ")} · unchanged</span>}
                           </div>
