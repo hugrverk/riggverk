@@ -13,6 +13,12 @@ Recipes for changing the repository without breaking the release gate. Cutting a
 | `release-notes/` | one Markdown file per release; the source of the app's "what's new" |
 | `docs/` | maintainer and contract docs |
 
+### Resume a task in another tool
+
+Record the branch, base commit, scope, decisions, checks with exit status and next action in a short handoff. Keep private notes outside the tracked tree. For a linked checkout, `git rev-parse --path-format=absolute --git-common-dir` locates shared local Git storage. Other clones need a separate handoff.
+
+Use a separate checkout outside the parent project for parallel work. Follow Setup in each checkout so Node resolves its own dependencies. Check the current diff before resuming and confirm the base still matches the handoff.
+
 ### Source or generated
 
 Edit the source column. `python3 scripts/generate.py write` rewrites the generated column; never edit those files by hand, because `python3 scripts/generate.py check` fails while they differ. Paths without a top-level folder are under `resources/default-workspace/`.
@@ -95,6 +101,10 @@ Before a release and after upgrading a harness, run `python3 scripts/kit_listing
 
 - Codex shows the prompt itself. Claude Code shows token estimates, so "full" there means about the size of the description. OpenCode and Kilo show what they discovered, not what reaches the prompt.
 - Exit 1: a default setup lost a description. Exit 2: the run says nothing about the kit, because a harness is missing, a control failed or a model was retired or changed. Use `--harness` to run fewer, and update the model names at the top of the script.
+
+For a Codex listing failure, compare the same CLI and model on the base commit and the proposed change. Codex CLI 0.177.3 showed names and paths without descriptions in the default probe. It omitted the three skills with implicit invocation disabled. The probe checks prompt visibility only. Check explicit invocation separately before changing routing or policy.
+
+For selection experiments, use an empty working directory and separate temporary homes for the tool and its data, as in `Sandbox` in `scripts/kit_listing_probe.py`. Check that the empty control sees no bundled skills. Keep fixture runs separate from normal usage and compare correct selections, false activations and task outcomes on the same inputs.
 
 ### Add or change a posture check
 

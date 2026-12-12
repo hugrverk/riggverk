@@ -23,6 +23,10 @@ The digit keys below are fixed: `1` Overview, `2`-`5` the primary agents Codex, 
 - [ ] No secrets, private keys, names, or credential-bearing data in `resources/default-workspace/`
 - [ ] `./scripts/release-size-report.sh` sizes are in the expected range
 
+### Optional OpenCode check after a CLI change
+
+Use a wrapper that runs OpenCode in a throwaway home with isolated config and data directories. Set `RIGGVERK_LIVE_OPENCODE` to the wrapper path and `RIGGVERK_LIVE_AGENT` to an agent that setup provides. Run `cargo test --manifest-path src-tauri/Cargo.toml --locked live_default_agent_probe -- --ignored`. Confirm one test passes. It checks version detection, a known agent and a missing agent without a model call. Record a skip if the CLI is unavailable.
+
 ## 2. Launch and shell
 
 - [ ] First launch on a fresh profile: the Overview says `Nothing is set up yet.`, the Workspace folder cell reads Up to date (nothing to remove), no generic error line, no path chooser anywhere
