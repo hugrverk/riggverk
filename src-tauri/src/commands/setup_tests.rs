@@ -2303,6 +2303,26 @@ fn apply_refreshes_stale_record_of_unchanged_artifact_outside_the_selection() {
 
 #[cfg(unix)]
 #[test]
+fn pack_skill_snapshots_are_owner_only_at_creation() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = TempSetupEnv::new("private-pack-backups");
+    let backup = env.base.join("snapshot");
+    fs::create_dir(&backup).unwrap();
+    let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    crate::skill_sources::snapshot_record(&env.ws, &backup).unwrap();
+    let marker_mode = mode(backup.join("pack-skills.previous.absent"));
+
+    let state = crate::workspace_layout::state_dir(&env.ws);
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join(crate::skill_sources::PACK_SKILLS_FILE), b"{}").unwrap();
+    crate::skill_sources::snapshot_record(&env.ws, &backup).unwrap();
+    let record_mode = mode(backup.join("pack-skills.previous.json"));
+    assert_eq!((marker_mode, record_mode), (0o600, 0o600));
+}
+
+#[cfg(unix)]
+#[test]
 fn setup_transaction_backups_are_owner_only() {
     use std::os::unix::fs::PermissionsExt;
     let mode_of = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
