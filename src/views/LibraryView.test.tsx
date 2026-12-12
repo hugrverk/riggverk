@@ -1249,6 +1249,15 @@ describe("Library disabled skills", () => {
     await waitFor(() => expect(within(bundledRow("tdd")).getByRole("button", { name: "Disable" })).toBeTruthy());
   });
 
+  it("keeps individual skill actions but hides global actions in search results", async () => {
+    fixture.choices = { disabled: [{ name: "tdd", source: "bundle", installed: false }], named_by: {}, problem: null };
+    await renderLibrary({ topic: "skills" });
+    await waitFor(() => expect(bundledSection().getByRole("button", { name: "Enable all" })).toBeTruthy());
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "tdd" } });
+    expect(within(bundledRow("tdd")).getByRole("button", { name: "Enable" })).toBeTruthy();
+    expect(bundledSection().queryAllByRole("button", { name: /^(Enable|Disable) all$/ })).toHaveLength(0);
+  });
+
   it("withholds bulk actions and commands when the pack list fails", async () => {
     fixture.packListFails = true;
     fixture.choices = { disabled: [{ name: "tdd", source: "bundle", installed: false }], named_by: {}, problem: null };
