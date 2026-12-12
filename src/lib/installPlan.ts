@@ -392,17 +392,56 @@ export function rowFileCount(row: Pick<PlanRow, "note">): number {
   return Number(FILES_IN_NOTE.exec(row.note)?.[1] ?? 1);
 }
 
-/** A row for one key of a JSON file the user keeps ("opencode.json share", `opencode_review.rs`): the file, not the key. */
-const KEY_OF_FILE = /^(\S+\.json) \S+$/;
+/** A row for one key of a config file the user keeps ("opencode.json share", "mcp.json mcpServers.playwright", "config.toml mcp_servers.playwright"): the file, not the key. */
+const KEY_OF_FILE = /^(\S+\.(?:jsonc?|toml)) \S+$/i;
 
-/** How many files `rows` stand for (`rowFileCount`), a file with a row per changed key counted once. */
-function filesIn(rows: readonly PlanRow[]): number {
+function basenameOf(path: string): string {
+  const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return slash >= 0 ? path.slice(slash + 1) : path;
+}
+
+function hasPathSeparator(path: string): boolean {
+  return path.includes("/") || path.includes("\\");
+}
+
+function fileTargetIndex(rows: readonly PlanRow[]): { exact: Set<string>; basenames: Set<string> } {
+  const exact = new Set<string>();
+  const basenames = new Set<string>();
+  for (const row of rows) {
+    const file = row.file.trim();
+    if (KEY_OF_FILE.test(file) || FILES_IN_NOTE.test(row.note)) continue;
+    exact.add(`${row.surface}:${file}`);
+    basenames.add(`${row.surface}:${basenameOf(file)}`);
+  }
+  return { exact, basenames };
+}
+
+function matchesFileTarget(
+  surface: SetupSurfaceId,
+  keyFile: string,
+  targets: { exact: ReadonlySet<string>; basenames: ReadonlySet<string> },
+): boolean {
+  return hasPathSeparator(keyFile)
+    ? targets.exact.has(`${surface}:${keyFile}`)
+    : targets.basenames.has(`${surface}:${keyFile}`);
+}
+
+/**
+ * How many files `rows` stand for (`rowFileCount`): a file with a row per changed key is counted once, and a key row
+ * whose file already has a file row in the same surface (such as `+ ~/.cursor/mcp.json` beside `~ mcp.json ...`) is
+ * not counted as a second file.
+ */
+function filesIn(rows: readonly PlanRow[], coveredBy: readonly PlanRow[] = rows): number {
+  const fileTargets = fileTargetIndex(coveredBy);
   const keyed = new Set<string>();
   let total = 0;
   for (const row of rows) {
-    const file = KEY_OF_FILE.exec(row.file)?.[1];
-    if (file) keyed.add(`${row.surface}:${file}`);
-    else total += rowFileCount(row);
+    const keyFile = KEY_OF_FILE.exec(row.file.trim())?.[1];
+    if (keyFile) {
+      if (!matchesFileTarget(row.surface, keyFile, fileTargets)) keyed.add(`${row.surface}:${keyFile}`);
+    } else {
+      total += rowFileCount(row);
+    }
   }
   return total + keyed.size;
 }
@@ -413,11 +452,24 @@ export function planFileCount(rows: readonly PlanRow[]): number {
 }
 
 /**
+ * How many files a finished apply wrote: the backend's `applied` list is authoritative and matches history and
+ * progress; `planFileCount` is used only when no apply result is available.
+ */
+export function receiptFileCount(rows: readonly PlanRow[], result: Pick<SetupResult, "applied"> | null = null): number {
+  const applied = result?.applied;
+  return Array.isArray(applied) ? applied.length : planFileCount(rows);
+}
+
+/**
  * The band's backup sentence: the files that exist and are backed up before anything is written (the update and
- * remove rows, counted like `planFileCount`).
+ * remove rows, counted like `planFileCount`, excluding key rows for a file that is being created in the same surface).
  */
 export function backupSentence(rows: readonly PlanRow[]): string {
-  const existing = filesIn(rows.filter(row => row.kind === "update" || row.kind === "remove"));
+  const safe = rows.filter(row => row.safe);
+  const existing = filesIn(
+    safe.filter(row => row.kind === "update" || row.kind === "remove"),
+    safe,
+  );
   if (existing > 0) return `${plural(existing, "existing file")} ${existing === 1 ? "is" : "are"} backed up before anything is written`;
   return rows.some(row => row.kind === "create") ? "Nothing that exists is overwritten; Undo removes what is created" : "Nothing is written";
 }

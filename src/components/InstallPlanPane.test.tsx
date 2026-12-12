@@ -615,6 +615,34 @@ describe("InstallPlanPane: band, map and states", () => {
     expect(onDismiss).toHaveBeenCalledTimes(3);
     expect(flow.cancel).not.toHaveBeenCalled();
   });
+
+  it("does not double-count a newly created MCP file and its key row in preview, and uses the applied count in the receipt", () => {
+    const cleanOps: PlannedOperation[] = [
+      op("skills", "create", { details: ["+ ~/.agents/skills (17 skills, 170 files)"] }),
+      op("cursor_mcp", "create", {
+        details: ["+ ~/.cursor/mcp.json (new file, owner-only)", "~ mcp.json mcpServers.playwright (added)"],
+      }),
+    ];
+    const cleanRequest: InstallFlowRequest = { label: "update all", surfaces: ["skills", "cursor_mcp"] };
+    renderPane(makeFlow({ operations: cleanOps, request: cleanRequest }));
+    const ask = () => document.querySelector(".plan-band .plan-ask")!;
+    expect(ask().querySelector("b")!.textContent).toBe("3 safe changes · 171 files");
+    expect(ask().querySelector("span")!.textContent).toBe("Nothing that exists is overwritten; Undo removes what is created");
+    cleanup();
+
+    const review = buildInstallReview(cleanRequest, planOf(cleanOps));
+    const applied = Array.from({ length: 171 }, (_, index) => `Artifact${index}`);
+    const result: SetupResult = { success: true, transaction_id: "tx-171", applied, failed: [], rolled_back: [], manual_steps: [], message: "ok" };
+    const idle = { ...makeFlow(), status: "idle" as const, request: null, review: null };
+    renderPane(idle, { done: { review, result, at: Date.now(), actionResult: ACTION_RESULT }, onDismiss: vi.fn() });
+    expect(ask().querySelector("b")!.textContent).toBe("3 changes applied · 171 files");
+    cleanup();
+
+    // Even if preview prose ever differs from the backend apply list, the receipt trusts the applied count.
+    const mismatchResult: SetupResult = { ...result, applied: ["a", "b", "c"] };
+    renderPane(idle, { done: { review, result: mismatchResult, at: Date.now(), actionResult: ACTION_RESULT }, onDismiss: vi.fn() });
+    expect(ask().querySelector("b")!.textContent).toBe("3 changes applied · 3 files");
+  });
 });
 
 describe("InstallPlanPane: a done state with steps left", () => {

@@ -15,6 +15,7 @@ import {
   installReviewLabel,
   planFileCount,
   planRowAgent,
+  receiptFileCount,
   summaryTiles,
   type AgentPlanGroup,
   type PlanAgentId,
@@ -24,7 +25,7 @@ import {
 import { buildPlanFlow, type PlanCurve, type PlanPhase } from "../lib/planFlow";
 import { plural } from "../lib/plural";
 import { formatCheckedAt } from "../shell/Sidebar";
-import type { ApplyProgress, InstallAgent } from "../types";
+import type { ApplyProgress, InstallAgent, SetupResult } from "../types";
 import { AgentIcon } from "../ui/agentIcons";
 import { BindingButton } from "../ui/BindingButton";
 import { Pane } from "../ui/Pane";
@@ -97,10 +98,20 @@ function Counts({ counts }: { counts: PlanCounts }) {
  * The summary band: a proportional bar of the kinds, one count tile per kind (the conflict tile the one filled mark),
  * and what applying amounts to. The bar is decoration; the tiles say every number in words.
  */
-function SummaryBand({ counts, rows, phase }: { counts: PlanCounts; rows: readonly PlanRow[]; phase: PlanPhase }) {
+function SummaryBand({
+  counts,
+  rows,
+  phase,
+  result = null,
+}: {
+  counts: PlanCounts;
+  rows: readonly PlanRow[];
+  phase: PlanPhase;
+  result?: SetupResult | null;
+}) {
   const tiles = summaryTiles(counts);
   const safe = counts.create + counts.update + counts.remove;
-  const files = planFileCount(rows);
+  const files = phase === "done" ? receiptFileCount(rows, result) : planFileCount(rows);
   return (
     <div className="plan-band">
       <div className="plan-bar" aria-hidden="true">
@@ -596,7 +607,7 @@ export function InstallPlanPane({
 
       {hasTable && phase && (
         <>
-          <SummaryBand counts={counts} rows={rows} phase={phase} />
+          <SummaryBand counts={counts} rows={rows} phase={phase} result={done?.result ?? null} />
           <div className={cx("plan-split", !showMap && "no-map")}>
             {(showMap || phase !== "review") && (
               <div className="plan-side">

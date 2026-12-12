@@ -14,6 +14,7 @@ import {
   planFileCount,
   planRowAgent,
   planRows,
+  receiptFileCount,
   scopeForTarget,
   summaryTiles,
   surfaceTitle,
@@ -483,5 +484,107 @@ describe("the plan per agent", () => {
       "Nothing that exists is overwritten; Undo removes what is created",
     );
     expect(summaryTiles({ ...counts, manual: 1 }).map(tile => tile.kind)).toContain("manual");
+  });
+
+  it("counts a created config file and its added key rows as one new file, with nothing to back up", () => {
+    const clean = review(
+      [
+        op("cursor_mcp", "create", {
+          details: ["+ ~/.cursor/mcp.json (new file, owner-only)", "~ mcp.json mcpServers.playwright (added)"],
+        }),
+        op("claude_config", "create", {
+          details: [
+            "+ ~/.claude/settings.json (new file)",
+            "~ settings.json attribution.commit (added)",
+            "~ settings.json attribution.pr (added)",
+          ],
+        }),
+        op("grok_mcp", "create", {
+          details: ["+ ~/.grok/config.toml (new file, owner-only)", "~ config.toml mcp_servers.playwright (added)"],
+        }),
+        op("kilo_mcp", "create", {
+          details: ["+ ~/.config/kilo/kilo.jsonc (new file, owner-only)", "~ kilo.jsonc mcp.playwright (added)"],
+        }),
+      ],
+      ["cursor_mcp", "claude_config", "grok_mcp", "kilo_mcp"],
+    );
+    const rows = planRows(buildPlanGroups(clean));
+    expect(planFileCount(rows)).toBe(4);
+    expect(backupSentence(rows)).toBe("Nothing that exists is overwritten; Undo removes what is created");
+  });
+
+  it("deduplicates file and key rows within each surface without merging unrelated paths", () => {
+    const crossSurface = review(
+      [
+        op("cursor_mcp", "create", {
+          details: ["+ ~/.cursor/mcp.json (new file, owner-only)", "~ mcp.json mcpServers.playwright (added)"],
+        }),
+        op("pi_mcp", "update", {
+          details: ["~ mcp.json mcpServers.playwright (updated)"],
+        }),
+      ],
+      ["cursor_mcp", "pi_mcp"],
+    );
+    const crossRows = planRows(buildPlanGroups(crossSurface));
+    expect(planFileCount(crossRows)).toBe(2);
+    expect(backupSentence(crossRows)).toBe("1 existing file is backed up before anything is written");
+
+    const distinctFilePaths = review(
+      [
+        op("open_code_config", "update", {
+          details: ["+ ~/.a/config.json (new file)", "~ ~/.b/config.json (updated)"],
+        }),
+      ],
+      ["open_code_config"],
+    );
+    const distinctFileRows = planRows(buildPlanGroups(distinctFilePaths));
+    expect(planFileCount(distinctFileRows)).toBe(2);
+    expect(backupSentence(distinctFileRows)).toBe("1 existing file is backed up before anything is written");
+
+    const pathQualifiedKey = review(
+      [
+        op("cursor_mcp", "update", {
+          details: ["+ ~/.a/mcp.json (new file)", "~ ~/.b/mcp.json mcpServers.playwright (updated)"],
+        }),
+      ],
+      ["cursor_mcp"],
+    );
+    const pathQualifiedRows = planRows(buildPlanGroups(pathQualifiedKey));
+    expect(planFileCount(pathQualifiedRows)).toBe(2);
+    expect(backupSentence(pathQualifiedRows)).toBe("1 existing file is backed up before anything is written");
+
+    const matchingPathQualifiedKey = review(
+      [
+        op("cursor_mcp", "create", {
+          details: ["+ ~/.cursor/mcp.json (new file)", "~ ~/.cursor/mcp.json mcpServers.playwright (added)"],
+        }),
+      ],
+      ["cursor_mcp"],
+    );
+    const matchingRows = planRows(buildPlanGroups(matchingPathQualifiedKey));
+    expect(planFileCount(matchingRows)).toBe(1);
+    expect(backupSentence(matchingRows)).toBe("Nothing that exists is overwritten; Undo removes what is created");
+  });
+
+  it("preserves ordinary folder detail counts when one folder has both created and updated files", () => {
+    const skills = review(
+      [
+        op("skills", "update", {
+          details: ["+ ~/.claude/skills (3 skills, 5 files)", "~ ~/.claude/skills (2 skills, 2 files)"],
+        }),
+      ],
+      ["skills"],
+    );
+    const rows = planRows(buildPlanGroups(skills));
+    expect(planFileCount(rows)).toBe(7);
+    expect(backupSentence(rows)).toBe("2 existing files are backed up before anything is written");
+  });
+
+  it("uses the backend applied list for receipt file counts and falls back to the plan count only when absent", () => {
+    const rows = planRows(buildPlanGroups(UPDATE_ALL));
+    expect(receiptFileCount(rows, { applied: ["a", "b", "c"] })).toBe(3);
+    expect(receiptFileCount(rows, { applied: [] })).toBe(0);
+    expect(receiptFileCount(rows, null)).toBe(planFileCount(rows));
+    expect(receiptFileCount(rows)).toBe(planFileCount(rows));
   });
 });
