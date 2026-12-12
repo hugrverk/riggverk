@@ -84,4 +84,5 @@ Done when: every command in the proposed file ran with exit 0 here (or was cut),
 
 ### Light harnesses
 
-- Copilot, Pi, Kilo, Antigravity and Grok have no mapping agent: run every step inline and keep command output bounded. Pi loads one context file per folder (`AGENTS.override.md`, else `AGENTS.md`, else `CLAUDE.md`), so it never reads the pointer once `AGENTS.md` exists. For any harness whose file lookup you cannot confirm, check its current documentation with `current-docs` before telling the user it will read the file.
+- On Antigravity, use the built-in `research` agent for read-only mapping when available and the user requests delegation. Otherwise map inline.
+- On Copilot, Pi, Kilo and Grok, run every step inline and keep command output bounded. Pi loads one context file per folder (`AGENTS.override.md`, else `AGENTS.md`, else `CLAUDE.md`), so it never reads the pointer once `AGENTS.md` exists. For any harness whose file lookup you cannot confirm, check its current documentation with `current-docs` before telling the user it will read the file.
