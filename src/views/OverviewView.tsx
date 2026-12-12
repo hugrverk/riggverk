@@ -140,7 +140,7 @@ export function OverviewView({
     scopeKey: `${(savedSelection?.harnessIds ?? enabledHarnessIds).join(",")}|${(savedSelection?.targetIds ?? appSettings?.enabled_target_ids ?? []).join(",")}`,
   });
   // Before the first install, the bundled skills can be chosen: all, none or one by one in the Library.
-  const bundledChoice = flowSources.bundledNames && flowSources.disabledSkills
+  const bundledChoice = flowSources.bundledNames && flowSources.disabledSkills && flowSources.packs
     ? (() => {
         const all = bundledToggle(flowSources.bundledNames, flowSources.disabledSkills, flowSources.packs);
         return all.names.length > 0 ? { on: all.enabled.length, total: all.names.length } : null;

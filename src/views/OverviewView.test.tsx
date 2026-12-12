@@ -388,6 +388,23 @@ describe("Overview inspector", () => {
     expect(p.install.open).toHaveBeenCalledWith("all", { scope: "start" });
   });
 
+  it("withholds the first-install bulk choice when the pack list fails", async () => {
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: { harness?: InstallAgent }) => {
+      if (command === "list_skills") return [{ id: "tdd", name: "tdd" }];
+      if (command === "list_skill_choices") return { disabled: [], named_by: {}, problem: null };
+      if (command === "list_pack_skills") throw new Error("pack list unavailable");
+      return base(command, args);
+    });
+    const fresh = installationStatus("not_installed", [surfaceStatus("codex_rules", "not_installed"), surfaceStatus("skills", "not_installed")]);
+    await act(async () => {
+      renderOverview({ overview: overviewOf({ workspace: OVERVIEW.entries.workspace!.status, codex: fresh }), enabledHarnessIds: ["codex"], onSetBundledEnabled: vi.fn(), onChooseSkills: vi.fn() });
+    });
+    expect(invokeMock).toHaveBeenCalledWith("list_pack_skills");
+    expect(within(inspector()).queryByRole("group", { name: "Bundled skills" })).toBeNull();
+    expect(within(inspector()).getByRole("button", { name: "Install everything" })).toBeTruthy();
+  });
+
   it("offers all, none or a choice of the bundled skills before the first install", async () => {
     const base = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string, args?: { harness?: InstallAgent }) => {

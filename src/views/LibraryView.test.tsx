@@ -1249,6 +1249,19 @@ describe("Library disabled skills", () => {
     await waitFor(() => expect(within(bundledRow("tdd")).getByRole("button", { name: "Disable" })).toBeTruthy());
   });
 
+  it("withholds bulk actions and commands when the pack list fails", async () => {
+    fixture.packListFails = true;
+    fixture.choices = { disabled: [{ name: "tdd", source: "bundle", installed: false }], named_by: {}, problem: null };
+    renderInFrame(<Harness topic="skills" />, { view: "library" });
+    await screen.findByRole("heading", { name: "Bundled" });
+    expect(within(bundledRow("tdd")).getByRole("button", { name: "Enable" })).toBeTruthy();
+    expect(bundledSection().queryByRole("button", { name: "Disable all" })).toBeNull();
+    expect(bundledSection().queryByRole("button", { name: "Enable all" })).toBeNull();
+    run("disable --bundled");
+    expect(await screen.findByText(/bundled skills cannot be disabled now/)).toBeTruthy();
+    expect(callsTo("set_skills_enabled")).toEqual([]);
+  });
+
   it("Disable all asks once, leaves a name a pack skill stands in for, and Enable all goes back without asking", async () => {
     fixture.packs = { ...fixture.packs, choices: [{ name: "tdd", pack: "mine", in_use: true }] };
     await renderLibrary({ topic: "skills" });

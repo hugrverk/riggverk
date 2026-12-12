@@ -509,7 +509,7 @@ export function LibraryView(props: LibraryViewProps) {
       disableable: [...new Set(disableable)].sort(),
       enableable: [...disabled].sort(),
       set: onSet,
-      setBundled: props.onSetBundledEnabled,
+      setBundled: props.packLibrary ? props.onSetBundledEnabled : undefined,
     };
   }
 

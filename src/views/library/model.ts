@@ -664,7 +664,7 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
       const disabled = input.skillChoices?.disabled ?? [];
       const bundledDisabled = bundled.filter(skill => disabled.some(entry => entry.name === skill.name)).length;
       const all = bundledToggle(bundled.map(skill => skill.name), disabled.map(entry => entry.name), input.packLibrary);
-      const bundledActions = canToggle(input)
+      const bundledActions = input.packLibrary && canToggle(input)
         ? [
             ...(all.enabled.length > 0 ? [{ label: "Disable all", id: "disable-bundled" as const }] : []),
             ...(all.disabled.length > 0 ? [{ label: "Enable all", id: "enable-bundled" as const }] : []),
