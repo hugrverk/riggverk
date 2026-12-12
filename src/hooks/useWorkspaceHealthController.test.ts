@@ -39,6 +39,31 @@ describe("useWorkspaceHealthController workspace diagnostics", () => {
     invoke.mockReset();
   });
 
+  it("keeps the newest health per harness and discards results for a disabled harness", async () => {
+    const { deps } = createDeps();
+    const { result } = renderHook(() => useWorkspaceHealthController(deps));
+    const old = deferred<unknown>();
+    const disabled = deferred<unknown>();
+    invoke.mockReturnValueOnce(old.promise).mockReturnValueOnce(disabled.promise)
+      .mockResolvedValueOnce({ status: "new" }).mockResolvedValueOnce({ status: "other" });
+
+    const first = result.current.loadCodexRuntimeHealth();
+    const second = result.current.loadLightRuntimeHealth("antigravity");
+    await act(async () => {
+      await result.current.loadCodexRuntimeHealth();
+      await result.current.loadLightRuntimeHealth("pi");
+      result.current.clearHarnessHealth("antigravity");
+    });
+    await act(async () => {
+      old.reject("late");
+      disabled.resolve({ status: "old" });
+      await Promise.all([first, second]);
+    });
+    expect(result.current.codexRuntimeHealth).toEqual({ status: "new" });
+    expect(result.current.lightRuntimeHealth.antigravity).toBeNull();
+    expect(result.current.lightRuntimeHealth.pi).toEqual({ status: "other" });
+  });
+
   it("clears stale diagnostics on failure and restores them on recovery", async () => {
     const { deps } = createDeps();
     const { result } = renderHook(() => useWorkspaceHealthController(deps));
