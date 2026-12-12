@@ -73,4 +73,4 @@ Done when: every slice lists its files and a falsifying check (a command, or a m
 
 ### Claude Code
 
-- Call `advisor` (when available) after drafting the slices and before handing the plan over.
+- Use `advisor` only with short or compacted context, at most once per unresolved high-risk decision.

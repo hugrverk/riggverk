@@ -67,7 +67,7 @@ Repository state when this check loaded (reuse it for step 2 instead of running 
 
 ### Codex
 
-- No forked verifier exists here; run the gate in the current session and bound its output as step 1 describes, keeping the exit status.
+- Run the gate inline by default. When the user requests delegation and the bundled `verifier` is available, use it for non-destructive checks only. Bound output as in step 1, capture exit statuses and keep the final judgment in the main thread.
 
 ### OpenCode
 

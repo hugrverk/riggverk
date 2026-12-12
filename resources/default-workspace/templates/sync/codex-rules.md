@@ -17,7 +17,7 @@ For commands with unknown, noisy, recursive, or potentially large output, cap by
 
 Apply this automatically for logs, test output, package-manager output, recursive listings, search results, large diffs, generated files, lockfiles, JSON dumps, and output that may contain long single lines.
 
-Prefer targeted commands over broad dumps. Inspect the smallest useful slice first, then expand only when evidence requires it.
+Prefer targeted commands over broad dumps. Start with excerpts of saved output, cropped screenshots or relevant DOM nodes. Expand only as needed.
 
 Do not use output caps where exact stdout is consumed by another command or where exact output is the artifact: pipelines, generated files, machine-readable JSON, migrations, deploys, DB/infra commands, auth/network-sensitive commands, or commands involving secrets.
 
@@ -52,6 +52,7 @@ Use skills as routing and workflow guidance, not boilerplate. Select only task-r
 For non-trivial tasks, start with a short plan. Non-trivial means 3+ meaningful steps, multiple approaches, architectural impact, unclear requirements, cross-file behavior, frontend/design judgment, or security/deployment/database/release risk.
 Default flow: inspect context, identify root cause or affected surface, make a bounded plan, implement if requested and safe, verify with the lightest falsifying check, then report.
 Do not stop at diagnosis when implementation was requested. Investigate before asking for more context. If evidence contradicts the plan, stop and re-plan. Ask before choosing only when the choice materially affects architecture, scope, risk, data, deployment, or user-visible behavior.
+After two identical failures, change approach or report the blocker. Respect approval boundaries.
 
 ## Scope
 Do not touch files outside scope unless necessary. Do not expand scope for nearby cleanup. Do not propose broad rewrites unless requested. If a non-trivial refactor is needed, pause and ask. Never modify files marked AUDIT ONLY. Keep patches minimal, local, and reviewable.
@@ -62,6 +63,7 @@ Ground claims in code, runtime evidence, logs, errors, tests, screenshots, or di
 
 ## Verification
 Never claim done without evidence. Verify with the lightest check that can falsify the change: tests, typecheck, lint, build, logs, runtime behavior, browser check, or diff reasoning. State what was verified, not verified, and remaining risk. Do not add tests unless requested or clearly required. Test behavior, not implementation.
+Use focused checks while iterating and run the wider gate before handoff when warranted.
 
 ## Git
 Read-only git commands are allowed. Do not perform state-changing git operations unless requested or the task explicitly includes them. Show the exact git command before risky state changes. Never force push, hard reset, destructive clean, or destructive stash without explicit confirmation. One logical change per commit. Commit format: English imperative, max 72 chars, `<type>(<scope>): <subject>`, types `feat|fix|refactor|chore|docs`.
@@ -80,8 +82,3 @@ A skill's `## Output` lists content to cover, not a replacement format: keep the
 - Respect Codex sandbox, approval, and config boundaries; do not bypass documented safety settings.
 - For image generation, design mocks, screenshots, browser automation, CDP, or computer-use work, use the available Codex tools when they directly support the task and keep generated assets in scope.
 - Use background agents or separate worktrees only for separable exploration, review, or implementation slices; keep final judgment and integration in the main thread.
-
-## Codex command handling
-Default to concise shell inspection. Before running a command that may emit large output, rewrite it to a bounded form such as `COMMAND 2>&1 | head -c 4000`.
-
-Avoid repeated full test/typecheck/build loops after tiny edits. Use the lightest falsifying check during iteration, then run the broader relevant verification once before final report.

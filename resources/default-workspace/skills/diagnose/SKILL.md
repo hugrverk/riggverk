@@ -55,7 +55,7 @@ Commands, outputs, logs, and captured artifacts you show must carry no secrets. 
    - For performance bugs, measure first: baseline timing, profiler, query plan, or benchmark.
 
 6. **Fix.**
-   - If a test seam already exists at the call site (see `tdd`), turn the minimised repro into a failing test first, watch it fail, apply the smallest fix, then watch it pass.
+   - If a test seam already exists at the call site, turn the minimised repro into a failing test first, watch it fail, apply the smallest fix, then watch it pass.
    - If no such seam or test setup exists, do not build test infrastructure unprompted: fix, verify with the original loop, and record the missing seam as a gap.
 
 7. **Verify and clean up.**

@@ -55,6 +55,8 @@ const UNEXPECTED_TYPE_REASON: &str =
 /// The skills Claude Code lists by name only while `claude_skill_overrides` is on: the ones that
 /// start on request, in the order they are written. Measured with Claude Code 2.1.323: a
 /// name-only skill still starts when a request asks for it in plain words.
+/// The routing checker also excludes `tdd` from automatic routes. Keep its description
+/// visible here so Claude can recognize explicit requests such as "test first".
 pub const ON_REQUEST_SKILLS: [&str; 7] = [
     "grill-me",
     "raise-the-bar",

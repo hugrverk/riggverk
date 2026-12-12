@@ -46,4 +46,4 @@ Verify with the narrowest check that can falsify the change. Report what ran, wh
 
 ### Claude Code
 
-- When `advisor` is available, call it before the first edit when the approach is not dictated by the task, and before reporting done.
+- Use `advisor` only with short or compacted context, at most once per unresolved high-risk decision.
