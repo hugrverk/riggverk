@@ -1,6 +1,6 @@
 ---
 name: tdd
-description: Drives one specified behavior at a time, red-green-refactor. Use when expected behavior is known for a feature, fix or regression test. Not for unknown root causes (diagnose).
+description: Drives one specified behavior at a time, red-green-refactor. Use when explicitly asked for TDD or test-first work, never unasked. Not for unknown root causes (diagnose).
 license: MIT
 metadata:
   category: testing
@@ -15,6 +15,10 @@ metadata:
 Use tests to drive one useful behavior at a time. Prefer behavior through public interfaces over implementation checks.
 
 Done when: each specified behavior has a test seen failing for the right reason and then passing, and the refactor step ran green.
+
+## Invocation
+
+Run only on an explicit request: `/tdd`, "use TDD", "test first", "red-green-refactor". A request for a feature, a fix or tests is not one: write those tests the usual way, without this loop.
 
 ## Process
 
