@@ -79,7 +79,7 @@ class CheckSkillRoutingTests(unittest.TestCase):
 
     def test_catalog_row_is_required_even_if_skill_is_mentioned_elsewhere(self) -> None:
         catalog = self.tree / WS / "docs/SKILLS.md"
-        self.edit(catalog, "| `tdd` | Using", "| Testing | Using")
+        self.edit(catalog, "| `tdd` | Only", "| Testing | Only")
         self.assert_fails("bundled skills missing from catalog: ['tdd']")
 
     def test_catalog_row_without_skill_fails(self) -> None:
@@ -353,7 +353,7 @@ class CheckSkillRoutingTests(unittest.TestCase):
         self.assert_fails("description is")
 
     def test_description_without_use_when_fails(self) -> None:
-        self.edit(self.skill("tdd"), "Use when expected behavior", "Use if expected behavior")
+        self.edit(self.skill("tdd"), "Use when explicitly asked", "Use if explicitly asked")
         self.assert_fails("must contain 'Use when'")
 
     def test_block_scalar_description_fails(self) -> None:
@@ -404,8 +404,8 @@ class CheckSkillRoutingTests(unittest.TestCase):
             with self.subTest(rules=rules):
                 path = self.tree / WS / rules
                 original = path.read_text(encoding="utf-8")
-                self.edit(path, "`diagnose`.\n", "`diagnose`; add `tdd` for a regression test.\n")
-                self.assert_fails("bullet names exactly one bundled skill, found ['diagnose', 'tdd']")
+                self.edit(path, "`diagnose`.\n", "`diagnose`; add `zoom-out` for unfamiliar code.\n")
+                self.assert_fails("bullet names exactly one bundled skill, found ['diagnose', 'zoom-out']")
                 path.write_text(original, encoding="utf-8")
 
     def test_routing_bullet_naming_no_skill_fails(self) -> None:
@@ -417,7 +417,7 @@ class CheckSkillRoutingTests(unittest.TestCase):
         self.assert_fails("bullet names exactly one bundled skill, found []")
 
     def test_bullets_after_the_routing_section_are_not_routing_bullets(self) -> None:
-        self.append(self.tree / WS / "templates/global-agent-rules.md", "\n## Notes\n- Pair `diagnose` with `tdd` by hand.\n")
+        self.append(self.tree / WS / "templates/global-agent-rules.md", "\n## Notes\n- Pair `diagnose` with `zoom-out` by hand.\n")
         result = run(self.tree, "check-skill-routing.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

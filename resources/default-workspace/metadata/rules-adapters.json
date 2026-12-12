@@ -16,7 +16,6 @@
       "output": "templates/sync/claude-rules.md",
       "omit_routing": [
         "diagnose",
-        "tdd",
         "zoom-out",
         "implementation-plan",
         "delegate",

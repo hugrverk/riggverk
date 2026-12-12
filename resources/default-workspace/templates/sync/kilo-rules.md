@@ -27,7 +27,6 @@ Do not trade away correctness, security, or final verification quality to save t
 Use skills as routing and workflow guidance, not boilerplate. Select only task-relevant skills; usually 1-3. Do not paste full skill contents unless needed. Translate skill expectations into concrete actions, acceptance criteria, verification, and reporting; skill names alone are not enough. Prefer a repository's own `docs/SKILLS.md` for the full catalog when that file exists; do not go looking for it otherwise. Before you act on a task, look through the skill list and load the one skill whose description fits it; a one-line question or a trivial edit needs none.
 - Code implementation and refactoring: `minimal-implementation`.
 - Bugs, regressions, flakes, or slowness: `diagnose`.
-- A focused regression test, or test-first work on known behaviour: `tdd`.
 - Red CI runs or failing PR checks: `ci-triage`, which hands the root cause to diagnosis.
 - Unfamiliar or architectural code, before editing it: `zoom-out`.
 - Multi-step work, or scope that needs slicing before non-trivial edits: `implementation-plan`.

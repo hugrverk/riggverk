@@ -383,6 +383,7 @@ ON_REQUEST_SKILLS = (
     "orchestrate",
     "raise-the-bar",
     "retro",
+    "tdd",
 )
 
 

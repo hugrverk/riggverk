@@ -39,7 +39,7 @@ Do not duplicate full `SKILL.md` content here. This file is an index for choosin
 | `security-audit` | An explicit full codebase security audit or pen test: Cloudflare's six-phase workflow with independent verification and validated `findings.json`. Vendored (MIT); companion files and validators install next to its `SKILL.md`. |
 | `security-review` | Reviewing auth, authorization, input, secrets, uploads, API endpoints, payments, shell execution, or sensitive data. |
 | `status-report` | A one-file HTML status report for any repository: what happened, what is in progress and what comes next, with every item citing git, GitHub, CI or doc evidence. Ships `report.schema.json`, `assets/report-template.html` and `scripts/render-report.mjs` and `scripts/verify-report.mjs`. |
-| `tdd` | Using a narrow red-green-refactor loop for behavior changes, fixes, regressions, and tests. |
+| `tdd` | Only on explicit request (`/tdd`, "use TDD", "test first"): a narrow red-green-refactor loop, one specified behavior at a time. |
 | `zoom-out` | Explaining unfamiliar code in broader system context before editing. |
 
 Domain skills for a team's own projects and stack are not bundled: keep them in a skill pack (see Skill packs below), which can also carry their routing lines.
@@ -49,7 +49,7 @@ Domain skills for a team's own projects and stack are not bundled: keep them in 
 | Pair | Distinct roles |
 | --- | --- |
 | `ci-triage` / `diagnose` | Ci-triage turns a red CI run into a classified failure and a local reproduction; diagnose finds the root cause from that loop. |
-| `diagnose` / `tdd` | Diagnose finds root cause; TDD locks behavior with a narrow test once the contract is clear. |
+| `diagnose` / `tdd` | Diagnose finds root cause; TDD locks behavior with a narrow test once the contract is clear, only when the user asks for it. |
 | `minimal-implementation` / `adversarial-implementation` | `minimal-implementation` is one bounded patch by the current agent; `adversarial-implementation` runs that patch through a separate implementer and a fresh hostile critic per round, only when the user asks for it. |
 | `adversarial-review` / `/code-review` | `/code-review` (or the `inspector` agent) is the routine review; `adversarial-review` runs a fresh critic from another route and reports only findings the lead proved, only when the user asks for it. "Have a critic review it" about finished work or a plan means `adversarial-review`, not `adversarial-implementation`. |
 | `tdd` / `adversarial-test` | TDD has the current agent write each test and then the code; `adversarial-test` has a separate adversary write the tests and a separate implementer fix the code against them frozen, only when the user explicitly asks for it. |
@@ -81,7 +81,8 @@ Domain skills for a team's own projects and stack are not bundled: keep them in 
 
 ## Common Combinations
 
-- Bugs or regressions: `diagnose`; add `tdd` when a narrow regression test is useful.
+- Bugs or regressions: `diagnose`.
+- Test-first work: `tdd`, only when the user asks for it (`/tdd`, "use TDD" or "test first"; not routed by the rules).
 - Red CI run or failing PR checks: `ci-triage`, then `diagnose` for root cause.
 - Code implementation: `minimal-implementation`; add `implementation-plan` for larger slices.
 - Unfamiliar code: `zoom-out`, then `implementation-plan` if edits are needed.
