@@ -41,6 +41,7 @@ const RESULT: SetupResult = {
 
 // codex_config is off, as it is by default.
 const SETTINGS = {
+  workspace_path: null,
   enabled_harness_ids: ["codex", "claude"] as ("codex" | "claude")[],
   enabled_target_ids: ["codex_rules", "codex_agents", "claude_rules", "claude_agents"],
 };
@@ -180,6 +181,40 @@ describe("useInstallScreen", () => {
     await act(async () => {
       release(planOf([op("claude_rules", "update")]));
     });
+  });
+
+  it.each(["previewing", "review"] as const)("drops a %s plan on workspace reset without navigating", async status => {
+    const plan = planOf([op("workspace_bundle", "update")]);
+    let release!: (plan: SetupPlan) => void;
+    invokeMock.mockImplementation(() => new Promise<SetupPlan>(resolve => { release = resolve; }));
+    const h = harness("start");
+    const { result, rerender } = renderHook((path: string | null) =>
+      useInstallScreen({ ...h.options, settings: { ...SETTINGS, workspace_path: path } }),
+      { initialProps: "/custom" as string | null },
+    );
+    act(() => { void result.current.open("workspace"); });
+    if (status === "review") await act(async () => { release(plan); });
+    expect(result.current.flow.status).toBe(status);
+    rerender(null);
+    if (status === "previewing") await act(async () => { release(plan); });
+    expect(result.current.flow.status).toBe("idle");
+    expect(result.current.isOpenOn("start")).toBe(false);
+    act(() => result.current.apply());
+    expect(h.runWorkspaceTask).not.toHaveBeenCalled();
+  });
+
+  it("does not start an old workspace request after a delayed page switch", async () => {
+    let finish!: () => void;
+    const h = harness("library", { switchView: () => new Promise<void>(resolve => { finish = resolve; }) });
+    const { result, rerender } = renderHook((path: string | null) =>
+      useInstallScreen({ ...h.options, settings: { ...SETTINGS, workspace_path: path } }),
+      { initialProps: "/custom" as string | null },
+    );
+    const opening = result.current.open("workspace");
+    h.views.current = "start";
+    rerender(null);
+    await act(async () => { finish(); await opening; });
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it("applies the reviewed plan through the workspace task runner and reports the run", async () => {

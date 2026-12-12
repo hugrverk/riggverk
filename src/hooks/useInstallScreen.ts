@@ -10,7 +10,7 @@ import {
 import type { ActionResult, AppSettings, SetupResult } from "../types";
 import { useInstallFlow, type InstallFlow, type InstallReview } from "./useInstallFlow";
 
-type EnabledSettings = Pick<AppSettings, "enabled_target_ids" | "enabled_harness_ids">;
+type EnabledSettings = Pick<AppSettings, "enabled_target_ids" | "enabled_harness_ids" | "workspace_path">;
 
 /** The workspace task runner (`useWorkspaceActions().runWsTask`): action lock, run panel, min-running time. */
 export type RunWorkspaceTask = <T>(options: {
@@ -95,6 +95,16 @@ export function useInstallScreen({
   const flowRef = useRef(flow);
   flowRef.current = flow;
 
+  // A workspace reset can leave the user on the same page. Cancel also invalidates a late preview.
+  const workspacePath = settings?.workspace_path ?? null;
+  const previousPath = useRef(workspacePath);
+  useEffect(() => {
+    if (previousPath.current === workspacePath) return;
+    previousPath.current = workspacePath;
+    flowRef.current.cancel();
+    setDone(null);
+  }, [workspacePath]);
+
   useEffect(() => {
     if (scope === null || view === scope) return;
     const { status, cancel } = flowRef.current;
@@ -120,13 +130,13 @@ export function useInstallScreen({
       if (getView() !== nextScope) {
         await switchView(nextScope);
         // A dirty-library confirm may have kept the user where they were.
-        if (getView() !== nextScope) return;
+        if (getView() !== nextScope || previousPath.current !== workspacePath) return;
       }
       setScope(nextScope);
       setDone(null);
       await flowRef.current.start(installRequestFor(target, settings, { readOnly }));
     },
-    [settings, getView, switchView],
+    [settings, getView, switchView, workspacePath],
   );
 
   const apply = useCallback(() => {
