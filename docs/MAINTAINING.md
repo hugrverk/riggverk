@@ -15,7 +15,7 @@ Recipes for changing the repository without breaking the release gate. Cutting a
 
 ### Resume a task in another tool
 
-Record the branch, base commit, scope, decisions, checks with exit status and next action in a short handoff. Keep private notes outside the tracked tree. For a linked checkout, `git rev-parse --path-format=absolute --git-common-dir` locates shared local Git storage. Other clones need a separate handoff.
+Record the branch, base commit, scope, decisions, checks with exit status and next action in a short handoff. Keep private notes outside the tracked tree. For a linked checkout, `git rev-parse --path-format=absolute --git-common-dir` locates shared local Git storage. Look for `orchestrate/ACTIVE.md` there if the previous maintainer left a handoff. Other clones need a separate handoff.
 
 Use a separate checkout outside the parent project for parallel work. Follow Setup in each checkout so Node resolves its own dependencies. Check the current diff before resuming and confirm the base still matches the handoff.
 
@@ -58,7 +58,7 @@ python3 scripts/generate.py write   # rewrites generated files; never commits
 ./scripts/release-check.sh          # the gate
 ```
 
-The gate prints the seconds each step took. `cargo test` dominates: several minutes, because the suite runs single-threaded. Everything before the frontend typecheck finishes in about a minute. For a faster inner loop, `python3 scripts/generate.py write --no-history` skips the history generators (the gate never skips them).
+Capture the exit status of the gate itself, even when piping the output. Confirm that the log ends with `release-check passed`. The gate prints the seconds each step took. `cargo test` dominates: several minutes, because the suite runs single-threaded. Everything before the frontend typecheck finishes in about a minute. For a faster inner loop, `python3 scripts/generate.py write --no-history` skips the history generators (the gate never skips them).
 
 Every checker runs on its own from the repository root, for example `python3 scripts/check-source.py --group ui` or `python3 -m unittest scripts/test_check_source.py`.
 
@@ -100,9 +100,11 @@ The harness list lives in several places no compiler connects: `HarnessId` and t
 Before a release and after upgrading a harness, run `python3 scripts/kit_listing_probe.py`. It runs Claude Code, Codex, OpenCode and Kilo from a throwaway home with a placeholder key and no model call, and reports per skill whether the description is listed in full, plus what the kit adds to the always-loaded prompt. OpenCode 1.x answers `opencode debug skill`; OpenCode 2.x has no such command, so the probe starts `opencode serve` on a free local port with a random password, reads the server's skill list and stops the server. Harnesses can still contact their vendors for catalogs and telemetry. It stays out of `release-check.sh`, because it depends on the installed harnesses.
 
 - Codex shows the prompt itself. Claude Code shows token estimates, so "full" there means about the size of the description. OpenCode and Kilo show what they discovered, not what reaches the prompt.
-- Exit 1: a default setup lost a description. Exit 2: the run says nothing about the kit, because a harness is missing, a control failed or a model was retired or changed. Use `--harness` to run fewer, and update the model names at the top of the script.
+- Exit 1: a harness lost an expected skill or description, or listed a skill that its policy hides. Exit 2: the run says nothing about the kit, because a harness is missing, a control failed or a model was retired or changed. Use `--harness` to run fewer, and update the model names at the top of the script.
 
-For a Codex listing failure, compare the same CLI and model on the base commit and the proposed change. Codex CLI 0.177.3 showed names and paths without descriptions in the default probe. It omitted skills whose policy disabled implicit invocation. The probe checks prompt visibility only. Check explicit invocation separately before changing routing or policy.
+Codex CLI 0.177.3 enables `omit_skill_descriptions` by default. When every visible skill has only a name and path, the probe checks that list and requests descriptions with `features.omit_skill_descriptions=false` for the full-text and small-budget controls. It measures prompt growth with the default settings. A skill whose `agents/openai.yaml` disables implicit invocation should stay out of the default prompt. The probe never changes the user's settings or tests actual invocation. Compare the same CLI and model on the base commit and the proposed change before revising routing.
+
+The routing checker reports the largest skill bodies in UTF-8 bytes, excluding frontmatter. Use this to identify large reads. Measure actual selection and outcomes before splitting a skill.
 
 For selection experiments, use an empty working directory and separate temporary homes for the tool and its data, as in `Sandbox` in `scripts/kit_listing_probe.py`. Check that the empty control sees no bundled skills. Keep fixture runs separate from normal usage and compare correct selections, false activations and task outcomes on the same inputs.
 
