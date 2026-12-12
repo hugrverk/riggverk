@@ -160,7 +160,9 @@ CODEX_BODY = """
 short = any("max_context_tokens" in arg for arg in sys.argv)
 rules = os.path.exists(os.path.join(os.environ["CODEX_HOME"], "AGENTS.md"))
 lines = {kit_lines!r} if kit_skills else []
-if short:
+if kit_skills and {default_rows!r} is not None and "features.omit_skill_descriptions=false" not in sys.argv:
+    lines = {default_rows!r}
+elif short:
     lines = {short_lines!r}
 text = "<skills_instructions>\\n" + "\\n".join(lines) + "\\n</skills_instructions>" + ("x" * 500 if rules else "")
 print(json.dumps([{{"content": [{{"text": text}}]}}]))
@@ -249,10 +251,10 @@ class FakeHarnessTest(unittest.TestCase):
     def install_claude(self, kit_rows: str = "| alpha | User | ~80 |\n", tiny_rows: str = "| alpha | User | < 20 |\n") -> None:
         self.install("claude", CLAUDE_BODY.format(kit_rows=kit_rows, tiny_rows=tiny_rows))
 
-    def install_codex(self, kit_lines: list[str] | None = None, short_lines: list[str] | None = None) -> None:
+    def install_codex(self, kit_lines: list[str] | None = None, short_lines: list[str] | None = None, default_rows: list[str] | None = None) -> None:
         full = [f"- {name}: {description} (file: r0/{name}/SKILL.md)" for name, description in self.SMALL_KIT.items()]
         cut = ["- alpha: Alpha  (file: r0/alpha/SKILL.md)"]
-        self.install("codex", CODEX_BODY.format(kit_lines=full if kit_lines is None else kit_lines, short_lines=cut if short_lines is None else short_lines))
+        self.install("codex", CODEX_BODY.format(default_rows=default_rows, kit_lines=full if kit_lines is None else kit_lines, short_lines=cut if short_lines is None else short_lines))
 
     def install_discovery(self, name: str = "kilo", entries: list[dict[str, str]] | None = None, version: str = "1.19.5") -> None:
         self.install(name, DISCOVERY_BODY.format(entries=self.discovered if entries is None else entries, version=version))
@@ -364,6 +366,36 @@ class FakeHarnessTest(unittest.TestCase):
         code, _, err = self.main("codex")
         self.assertEqual(code, 1)
         self.assertIn("codex: retro: missing", err)
+
+    def test_codex_checks_default_names_and_restores_omitted_descriptions(self) -> None:
+        names = ["- alpha: (file: r0/alpha/SKILL.md)", "- retro: (file: r0/retro/SKILL.md)"]
+        self.install_codex(default_rows=names)
+        code, out, err = self.main("codex")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("2 name-only", out)
+        self.assertIn("2 full", out)
+        self.assertIn("shortened", out)
+        self.install_codex(default_rows=names[:1])
+        code, _, err = self.main("codex")
+        self.assertEqual(code, 1)
+        self.assertIn("codex: retro: missing by default", err)
+
+    def test_codex_still_fails_if_descriptions_do_not_return(self) -> None:
+        self.install_codex(kit_lines=["- alpha: (file: r0/alpha/SKILL.md)", "- retro: (file: r0/retro/SKILL.md)"])
+        code, _, err = self.main("codex")
+        self.assertEqual(code, 1)
+        self.assertIn("codex: alpha: name-only", err)
+
+    def test_codex_checks_explicit_only_policy_separately_from_claude_frontmatter(self) -> None:
+        folder = self.skills / "retro/agents"
+        folder.mkdir()
+        (folder / "openai.yaml").write_text("policy:\n  allow_implicit_invocation: false\n")
+        self.install_codex(kit_lines=[f"- alpha: {self.SMALL_KIT['alpha']} (file: r0/alpha/SKILL.md)"])
+        code, out, err = self.main("codex")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("explicit only: retro", out)
+        self.install_codex()
+        self.assertIn("codex: retro: explicit-only but listed", self.main("codex")[2])
 
     def test_codex_controls_exit_2(self) -> None:
         full = [f"- {name}: {description} (file: r0/{name}/SKILL.md)" for name, description in self.SMALL_KIT.items()]
