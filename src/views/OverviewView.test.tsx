@@ -404,6 +404,7 @@ describe("Overview inspector", () => {
     renderOverview({ overview: overviewOf({ workspace: OVERVIEW.entries.workspace!.status, codex: fresh }), enabledHarnessIds: ["codex"], onSetBundledEnabled, onChooseSkills });
     // tdd stands in for a pack skill of the user's and is not counted; retro is off.
     const choice = await within(inspector()).findByRole("group", { name: "Bundled skills" });
+    expect(invokeMock).toHaveBeenCalledWith("list_skill_choices", { includeNamedBy: false });
     expect(choice.textContent).toContain("Bundled skills: 1 of 2");
     expect((within(choice).getByRole("button", { name: "All" }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(within(choice).getByRole("button", { name: "None" }));

@@ -754,7 +754,7 @@ mod tests {
                 Err(UNUSABLE.to_string())
             );
         }
-        let choices = crate::commands::list_skill_choices().expect("choices");
+        let choices = crate::commands::list_skill_choices(None).expect("choices");
         assert_eq!(choices.problem.as_deref(), Some(UNUSABLE));
         assert!(choices.disabled.is_empty());
     }
@@ -766,7 +766,7 @@ mod tests {
         env.pack_skill("mine", "my-checklist");
         env.apply();
         set_skills_enabled(names(&["my-checklist", "tdd"]), false).expect("disable");
-        let choices = list_skill_choices().expect("choices");
+        let choices = list_skill_choices(None).expect("choices");
         let listed: Vec<(&str, &str, bool)> = choices
             .disabled
             .iter()
@@ -779,13 +779,13 @@ mod tests {
 
         // The pack goes: the name stays disabled and is listed as not in the catalog.
         fs::remove_dir_all(env.ws.join("packs")).expect("remove packs");
-        let choices = list_skill_choices().expect("choices");
+        let choices = list_skill_choices(None).expect("choices");
         assert_eq!(choices.disabled[0].name, "my-checklist");
         assert_eq!(choices.disabled[0].source, "unknown");
         assert!(env.sources().is_disabled("my-checklist"));
 
         set_skills_enabled(names(&["my-checklist"]), true).expect("enable");
-        let choices = list_skill_choices().expect("choices");
+        let choices = list_skill_choices(None).expect("choices");
         assert_eq!(
             choices
                 .disabled
@@ -802,7 +802,7 @@ mod tests {
     #[test]
     fn named_by_lists_the_ci_skill_for_diagnose() {
         let env = Env::new("named-by");
-        let choices = crate::commands::list_skill_choices().expect("choices");
+        let choices = crate::commands::list_skill_choices(None).expect("choices");
         let by = choices.named_by.get("diagnose").expect("diagnose is named");
         assert!(by.contains(&"ci-triage".to_string()), "{by:?}");
         assert!(!by.contains(&"diagnose".to_string()), "not by itself");
@@ -811,6 +811,17 @@ mod tests {
         assert_eq!(by, &sorted);
         assert!(choices.problem.is_none());
         assert!(choices.disabled.is_empty());
+
+        env.disable(&["tdd"]);
+        let full = crate::commands::list_skill_choices(None).expect("choices");
+        let skipped = crate::commands::list_skill_choices(Some(false)).expect("choices");
+        assert!(!full.named_by.is_empty());
+        assert!(skipped.named_by.is_empty());
+        assert!(full.problem.is_none());
+        assert_eq!(skipped.problem, full.problem);
+        assert_eq!(full.disabled.len(), 1);
+        assert_eq!(full.disabled[0].name, "tdd");
+        assert_eq!(skipped.disabled, full.disabled);
         drop(env);
     }
 

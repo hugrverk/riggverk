@@ -2356,16 +2356,18 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       if (pack !== null) disabledSkills.delete(name);
       return null;
     }
-    case "list_skill_choices":
+    case "list_skill_choices": {
+      const includeNamedBy = arg<boolean | null | undefined>(args, "includeNamedBy") ?? true;
       return {
         disabled: [...disabledSkills].sort().map(name => ({
           name,
           source: skills.some(s => s.name === name) ? "bundle" : packLibrary.skills.some(s => s.name === name && s.state === "active") ? `pack:${packLibrary.skills.find(s => s.name === name)!.pack}` : "unknown",
           installed: true,
         })),
-        named_by: { diagnose: ["ci-triage"] },
+        named_by: includeNamedBy ? { diagnose: ["ci-triage"] } : {},
         problem: null,
       } satisfies SkillChoices;
+    }
     case "get_own_rules":
       return {
         source: ownRulesSource,

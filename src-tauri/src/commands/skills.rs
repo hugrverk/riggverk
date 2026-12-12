@@ -196,7 +196,7 @@ const MAX_NAMES_PER_CALL: usize = 200;
 const MAX_NAMED_BY_BYTES: u64 = 256 * 1024;
 
 /// A skill the user disabled.
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct DisabledSkillChoice {
     pub(crate) name: String,
     /// `bundle`, `pack:<pack>`, or `unknown` for a name the catalog no longer holds.
@@ -270,6 +270,7 @@ fn named_by<R: crate::skill_sources::SourceRoot + ?Sized>(
 fn skill_choices(
     workspace_root: &Path,
     sources: &crate::skill_sources::SkillSources,
+    include_named_by: bool,
 ) -> SkillChoices {
     use crate::skill_sources::SourceRoot;
     let installed = crate::skill_sources::installed_skill_names(workspace_root);
@@ -296,17 +297,22 @@ fn skill_choices(
     };
     SkillChoices {
         disabled,
-        named_by: named_by(sources),
+        named_by: if include_named_by {
+            named_by(sources)
+        } else {
+            std::collections::BTreeMap::new()
+        },
         problem,
     }
 }
 
-/// The disabled skills and the skills that name each skill. Read-only.
+/// The disabled skills and, unless opted out, the skills that name each skill. Read-only.
 #[tauri::command(async)]
-pub fn list_skill_choices() -> Result<SkillChoices, String> {
+pub fn list_skill_choices(include_named_by: Option<bool>) -> Result<SkillChoices, String> {
     let workspace_root = setup_workspace_target_path()?;
     let sources = crate::skill_sources::SkillSources::for_workspace(&workspace_root)?;
-    Ok(skill_choices(&workspace_root, &sources))
+    let include_named_by = include_named_by.unwrap_or(true);
+    Ok(skill_choices(&workspace_root, &sources, include_named_by))
 }
 
 /// Why `name` cannot be disabled, or `None` when it can: a bundled skill or an active pack skill.

@@ -543,7 +543,7 @@ mod tests {
         // Disabled: once the other agents' copies are gone, nothing reads it as installed.
         set_skills_enabled(vec!["foo".to_string()], false).expect("disable");
         env.update();
-        let choices = crate::commands::list_skill_choices().expect("choices");
+        let choices = crate::commands::list_skill_choices(None).expect("choices");
         let foo = choices
             .disabled
             .iter()
