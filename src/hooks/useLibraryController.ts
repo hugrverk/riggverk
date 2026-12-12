@@ -995,7 +995,7 @@ export function useLibraryController({
       const [bundled, choices, packs] = await Promise.all([
         invoke<SkillSummary[]>("list_skills"),
         invoke<SkillChoices>("list_skill_choices"),
-        invoke<PackLibrary>("list_pack_skills").catch(() => null),
+        invoke<PackLibrary>("list_pack_skills"),
       ]);
       if (choices.problem) throw new Error(choices.problem);
       toggle = bundledToggle(

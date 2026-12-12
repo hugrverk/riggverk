@@ -1070,6 +1070,27 @@ describe("useLibraryController pack changes", () => {
     confirm.mockResolvedValue(true);
   });
 
+  it.each([false, true])("aborts a bulk change (enabled=%s) if the pack list fails", async enabled => {
+    const { deps } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "list_skills") return Promise.resolve([{ name: "tdd" }]);
+      if (cmd === "list_skill_choices") return Promise.resolve({
+        disabled: enabled ? [{ name: "tdd", source: "bundle", installed: false }] : [],
+        named_by: {}, problem: null,
+      });
+      if (cmd === "list_pack_skills") return Promise.reject(new Error("pack failed"));
+      return Promise.reject(new Error(`unexpected invoke: ${cmd}`));
+    });
+
+    await act(async () => {
+      expect(await result.current.setBundledEnabled(enabled)).toBe(false);
+    });
+    expect(deps.setError).toHaveBeenCalledWith(`${enabled ? "Enable" : "Disable"} all bundled skills: pack failed`);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain("set_skills_enabled");
+  });
+
   function renderWithPackChanges(answer: (cmd: string) => Promise<unknown>) {
     const { deps } = createDeps();
     const onPacksChanged = vi.fn();
