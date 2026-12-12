@@ -597,11 +597,12 @@ def validate_spec_frontmatter(path: Path, frontmatter: str) -> None:
             fail(f"{rel(path)}: metadata.{key} must be a non-empty string on one safe plain YAML line")
 
 
-def validate_canonical_skill_files(discovered: dict[str, Path]) -> None:
+def validate_canonical_skill_files(discovered: dict[str, Path]) -> dict[str, int]:
     """Every harness installs the canonical SKILL.md byte for byte, so it must be clean as written."""
     for retired in RETIRED_ADAPTER_PATHS:
         if retired.exists():
             fail(f"{rel(retired)} is retired: harnesses install skills/<name>/SKILL.md directly; delete it")
+    body_sizes: dict[str, int] = {}
     for name, path in discovered.items():
         for candidate in (path, *path.parents):
             if candidate == SKILLS_ROOT.parent:
@@ -617,6 +618,8 @@ def validate_canonical_skill_files(discovered: dict[str, Path]) -> None:
             fail(f"{rel(path)}: duplicate frontmatter keys {duplicated}")
         validate_spec_frontmatter(path, frontmatter)
         validate_harness_notes(path, frontmatter, body)
+        body_sizes[name] = len("\n".join(body).encode("utf-8"))
+    return body_sizes
 
 
 def validate_no_sibling_references(discovered: dict[str, Path]) -> None:
@@ -825,7 +828,7 @@ def main() -> None:
     validate_skill_metadata(discovered_map)
     validate_related(discovered_map)
     validate_descriptions(discovered_map)
-    validate_canonical_skill_files(discovered_map)
+    body_sizes = validate_canonical_skill_files(discovered_map)
     validate_no_sibling_references(discovered_map)
     validate_required_support_files(discovered_map)
     validate_shared_reference_copies(discovered_map)
@@ -838,6 +841,9 @@ def main() -> None:
     scan_repo_for_removed_skills()
 
     print(f"PASS: {len(discovered)} bundled skills and routing sources aligned")
+    largest = sorted(body_sizes, key=lambda name: (-body_sizes[name], name))[:3]
+    summary = ", ".join(f"{name} {body_sizes[name]}" for name in largest)
+    print(f"INFO: largest skill bodies (UTF-8 bytes): {summary}")
 
 
 if __name__ == "__main__":
