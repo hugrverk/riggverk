@@ -538,7 +538,7 @@ def main() -> None:
     )
     if flow.count('"apply_setup"') != 1:
         fail("useInstallFlow must be the only apply_setup caller in the install flow")
-    require(FRONTEND / "hooks/useInstallScreen.ts", "useInstallFlow()")
+    require(FRONTEND / "hooks/useInstallScreen.ts", "useInstallFlow(workspacePath)")
     # One preview/apply/rollback command surface.
     require(TAURI / "lib.rs", "preview_setup", "apply_setup", "rollback_setup_transaction")
     require(FRONTEND / "components/InstallPlanPane.tsx", "conflict")
