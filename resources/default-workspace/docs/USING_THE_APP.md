@@ -171,14 +171,14 @@ Right under that, **Decisions** sets how agents put the decisions that are yours
 
 Right under that, **Your own rules** brings the rules you keep in an agent's own file to every other agent. **Off** is the default. **From Claude Code** (or another agent with a rules file) copies your text in that file, outside Riggverk's block, or the whole file when it has none: **Use** saves the choice (in `.riggverk/own-rules.json`), and the next Update puts that text last in Riggverk's block of every other agent's rules file and of the Cursor User Rules, under `## Your own rules`. The source file itself is never changed. An edit of your text there shows as an Update of the others, with a diff and undo; edit your rules in the source, since a change inside another file's block is a conflict. The row shows the file and how many lines it holds, or why it cannot be read; while it cannot, the other rules files wait. Everything in that file reaches every agent, so keep secrets out of it.
 
-Open **Library → Packs** to choose individual workflows or switch presets. **Base only** selects everyday workflows. **Standard** keeps the previous default for new desktop setups. **All bundled** selects every bundled workflow. Upgrades keep your choices. The Library shows current counts and accounts for personal skills that replace bundled names.
+Open **Library → Packs** to choose individual workflows or switch presets. **Base only** selects everyday workflows. **Standard** adds Frontend, Delivery and selected Specialist groups. **All bundled** selects every bundled workflow. Upgrades keep your choices. The Library shows current counts and accounts for personal skills that replace bundled names.
 
 | Pack | Standard selection |
 |---|---|
-| Riggverk Base | All everyday workflows, including frontend design |
+| Riggverk Base | Everyday workflows, including frontend design and explicit interviews with `grill-me` |
 | Frontend | Accessibility, screenshot, browser and journey checks |
 | Delivery | CI, pull requests, release notes and reporting |
-| Specialist | Research, design, data, security and agent workflows. Adversarial, planning and reflection, orchestration and test-first groups start off. |
+| Specialist | Research, design, data, security, context and handoff. **All bundled** also includes `delegate`, `orchestrate`, `retro`, `tdd` and the adversarial group. |
 | Personal packs | Presets preserve your choices |
 
 **Review selection** lists the proposed names. **Discard selection** drops the draft. **Save and preview** stores your choices and opens a separate file review. Cancelling there keeps your choices. Only **Apply** updates the agents.

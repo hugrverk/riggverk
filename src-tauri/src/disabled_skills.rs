@@ -107,7 +107,7 @@ fn skill_groups() -> impl Iterator<Item = SkillGroup> {
     packs.into_iter().flat_map(|pack| pack.groups)
 }
 
-/// Standard retains the same eight exclusions as earlier profiles.
+/// Standard omits the optional groups in the shared catalog.
 pub(crate) fn optional_names() -> BTreeSet<String> {
     skill_groups()
         .filter(|group| group.optional)

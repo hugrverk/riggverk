@@ -2,8 +2,9 @@
   {
     "id": "base",
     "label": "Riggverk Base",
-    "description": "Eight everyday workflows. Base only keeps this set and your personal choices.",
+    "description": "Everyday workflows and grill-me interviews on request. Presets preserve your personal skills.",
     "groups": [
+      {"label": "Clarify a request", "skills": ["grill-me"]},
       {"label": "Build & debug", "skills": ["diagnose", "minimal-implementation", "implementation-plan", "frontend-design"]},
       {"label": "Review & ship", "skills": ["security-review", "release-check", "pr-workflow", "agents-md"]}
     ]
@@ -29,15 +30,15 @@
   {
     "id": "specialist",
     "label": "Specialist",
-    "description": "Standard includes eight supporting workflows. Add request-only groups when needed.",
+    "description": "Standard includes research, data, security and agent workflows. Add delegation, retrospectives or test-first work as needed.",
     "groups": [
       {"label": "Adversarial", "optional": true, "skills": ["adversarial-implementation", "adversarial-review", "adversarial-test"]},
-      {"label": "Planning & reflection", "optional": true, "skills": ["grill-me", "raise-the-bar", "retro"]},
-      {"label": "Orchestration", "optional": true, "skills": ["orchestrate"]},
+      {"label": "Retrospective", "optional": true, "skills": ["retro"]},
+      {"label": "Orchestration", "optional": true, "skills": ["delegate", "orchestrate"]},
       {"label": "Test-first", "optional": true, "skills": ["tdd"]},
       {"label": "Research & design", "skills": ["current-docs", "prototype", "zoom-out"]},
       {"label": "Data & security", "skills": ["database-migrations", "security-audit"]},
-      {"label": "Agent workflows", "skills": ["context-budget", "delegate", "handoff"]}
+      {"label": "Agent workflows", "skills": ["context-budget", "handoff"]}
     ]
   }
 ]

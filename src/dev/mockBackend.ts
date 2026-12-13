@@ -1586,7 +1586,7 @@ const SKILL_ROWS: Array<[string, string, string, string]> = [
   ["current-docs", "security · data · domain", "research", "low"],
   ["zoom-out", "security · data · domain", "research", "low"],
   ["retro", "workflow · diagnosis", "workflow", "low"],
-  ...["adversarial-implementation", "adversarial-review", "adversarial-test", "grill-me", "raise-the-bar", "orchestrate",
+  ...["adversarial-implementation", "adversarial-review", "adversarial-test", "grill-me", "orchestrate",
     "pr-modernize", "ci-triage", "delegate", "release-notes", "agents-md", "journey-qa", "review-response", "security-audit", "pr-workflow", "status-report"]
     .map((name): [string, string, string, string] => [name, "workflow", "workflow", "low"]),
 ];

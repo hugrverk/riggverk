@@ -9,7 +9,7 @@ import { SkillPacks } from "./SkillPacks";
 afterEach(cleanup);
 
 const optional = [...optionalSkills];
-const bundled = ["diagnose", "delegate", ...optional];
+const bundled = ["grill-me", "diagnose", "handoff", ...optional];
 const empty: PackLibrary = { packs: [], skills: [], ignored: [], folder: "~/packs" };
 const choices: SkillChoices = {
   selection_revision: "original",
@@ -26,15 +26,15 @@ function Harness({ current = choices, packs = empty }: { current?: SkillChoices;
 describe("Library pack selection", () => {
   it("stages the three visible workflows, updates active references and discards without saving", () => {
     render(<Harness />);
-    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+    expect(screen.getByRole("status")).toHaveTextContent("3 selected");
     expect(screen.queryByText("adversarial-test → tdd")).toBeNull();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "adversarial" } });
     fireEvent.click(screen.getByRole("button", { name: "Enable 3 shown" }));
-    expect(screen.getByRole("status")).toHaveTextContent("5 selected");
+    expect(screen.getByRole("status")).toHaveTextContent("6 selected");
     expect(screen.getByText("adversarial-test → tdd")).toBeTruthy();
     expect(screen.getAllByRole("switch", { checked: true })).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Discard selection" }));
-    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+    expect(screen.getByRole("status")).toHaveTextContent("3 selected");
     expect(screen.queryByRole("button", { name: "Review selection" })).toBeNull();
   });
 
@@ -48,8 +48,8 @@ describe("Library pack selection", () => {
     expect(screen.getByRole("status")).toHaveTextContent("10 selected");
     expect(screen.queryByRole("switch", { name: "Test-first" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Base only/ }));
-    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
-    expect(screen.getByText(/8 pending/)).toBeTruthy();
+    expect(screen.getByRole("status")).toHaveTextContent("3 selected");
+    expect(screen.getByText(/7 pending/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^All bundled/ }));
     expect(screen.queryByRole("button", { name: "Review selection" })).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("10 selected");
@@ -58,13 +58,13 @@ describe("Library pack selection", () => {
   it("preserves Standard across packs and supports toggling a single package", () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: /^Base only/ }));
-    expect(screen.getByRole("status")).toHaveTextContent("1 selected");
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
     fireEvent.click(screen.getByRole("button", { name: /^Standard/ }));
     expect(screen.getByRole("status")).toHaveTextContent("No pending choices");
     fireEvent.click(screen.getByRole("button", { name: "Enable Specialist" }));
     expect(screen.getByRole("status")).toHaveTextContent("10 selected");
     fireEvent.click(screen.getByRole("button", { name: "Disable Specialist" }));
-    expect(screen.getByRole("status")).toHaveTextContent("1 selected");
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
   });
 
   it("explains shared destinations and blocks a draft whose revision has changed", () => {
@@ -77,6 +77,6 @@ describe("Library pack selection", () => {
     expect(screen.getByText(/Skill sources or choices changed/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Review selection" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Discard selection" }));
-    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+    expect(screen.getByRole("status")).toHaveTextContent("3 selected");
   });
 });

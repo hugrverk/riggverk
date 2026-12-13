@@ -768,7 +768,10 @@ mod tests {
         crate::settings::initialize_skill_profile().unwrap();
         let initial = crate::commands::list_skill_choices(None).unwrap();
         let off = crate::disabled_skills::optional_names();
-        assert_eq!(initial.disabled.len(), 8);
+        assert_eq!(initial.disabled.len(), 7);
+        assert!(off.contains("delegate") && off.contains("orchestrate"));
+        assert!(off.contains("tdd") && off.contains("retro"));
+        assert!(!off.contains("grill-me"));
         assert!(initial
             .disabled
             .iter()
@@ -866,6 +869,22 @@ mod tests {
         let current = list_skill_choices(None).unwrap().selection_revision;
         assert!(set_bundled_selection(names(&["tdd"]), names(&["diagnose"]), current).is_err());
         assert_eq!(fs::read(env.disabled_file()).unwrap(), before);
+    }
+
+    #[test]
+    fn retired_exclusion_returns_only_when_a_pack_supplies_it() {
+        let env = Env::new("retired-exclusion");
+        env.disable(&["raise-the-bar", "missing-pack-skill"]);
+        let choices = crate::commands::list_skill_choices(None).unwrap();
+        assert_eq!(choices.disabled.len(), 1);
+        assert_eq!(choices.disabled[0].name, "missing-pack-skill");
+        assert!(env.sources().is_disabled("raise-the-bar"));
+        env.pack_skill("mine", "raise-the-bar");
+        let choices = crate::commands::list_skill_choices(None).unwrap();
+        assert!(choices
+            .disabled
+            .iter()
+            .any(|entry| { entry.name == "raise-the-bar" && entry.source == "pack:mine" }));
     }
 
     #[test]

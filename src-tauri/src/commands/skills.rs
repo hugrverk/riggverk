@@ -300,6 +300,13 @@ fn skill_choices(
         Ok(names) => (
             names
                 .iter()
+                // Keep old exclusions on disk for future personal packs. An absent, retired
+                // skill has no actionable Enable button unless a pack supplies that name.
+                .filter(|name| {
+                    name.as_str() != "raise-the-bar"
+                        || installed.contains(*name)
+                        || catalog.iter().any(|entry| &entry.skill.name == *name)
+                })
                 .map(|name| DisabledSkillChoice {
                     name: name.clone(),
                     source: match catalog.iter().find(|entry| &entry.skill.name == name) {

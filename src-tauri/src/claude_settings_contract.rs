@@ -508,7 +508,7 @@ mod tests {
         env.set_target(OVERRIDES_TARGET, true);
         // The rules file is removable, so the uninstall has something to remove.
         env.apply_surfaces(&[SURFACE, "claude_rules"]);
-        assert_eq!(overrides_of(&env.read_settings()).len(), 7);
+        assert_eq!(overrides_of(&env.read_settings()).len(), ON_REQUEST.len());
 
         let plan = preview_uninstall().expect("uninstall preview");
         let path = env.settings().display().to_string();
@@ -973,9 +973,8 @@ mod tests {
         env.assert_nothing_to_apply();
     }
     /// The skills that start only when asked for, in the order the app writes them.
-    const ON_REQUEST: [&str; 7] = [
+    const ON_REQUEST: [&str; 6] = [
         "grill-me",
-        "raise-the-bar",
         "retro",
         "orchestrate",
         "adversarial-implementation",
@@ -1145,7 +1144,7 @@ mod tests {
     }
 
     #[test]
-    fn a_value_the_user_set_for_one_of_the_seven_is_never_written_recorded_or_removed() {
+    fn a_value_the_user_set_for_one_of_the_skills_is_never_written_recorded_or_removed() {
         let env = Env::new("overrides-users");
         env.set_target(SURFACE, false);
         env.set_target(OVERRIDES_TARGET, true);
@@ -1161,9 +1160,9 @@ mod tests {
             overrides.get("my-skill"),
             Some(&Value::String("off".into()))
         );
-        assert_eq!(overrides.len(), 8);
+        assert_eq!(overrides.len(), ON_REQUEST.len() + 1);
         let owned = env.owned_paths();
-        assert_eq!(owned.len(), 5, "{owned:?}");
+        assert_eq!(owned.len(), ON_REQUEST.len() - 2, "{owned:?}");
         for path in [
             "skillOverrides",
             "skillOverrides.retro",
@@ -1172,13 +1171,13 @@ mod tests {
             assert!(!owned.contains(&path.to_string()), "{path}: {owned:?}");
         }
 
-        // Off: only the five the app wrote go; the user's three and the object stay.
+        // Off: only the entries the app wrote go; the user's three and the object stay.
         env.set_target(OVERRIDES_TARGET, false);
         let review = env.plan_text();
         assert!(
             !review.contains("skillOverrides.retro")
                 && !review.contains("skillOverrides.grill-me")
-                && review.contains("~ settings.json skillOverrides.raise-the-bar (removed)"),
+                && review.contains("~ settings.json skillOverrides.orchestrate (removed)"),
             "{review}"
         );
         env.apply();
@@ -1234,7 +1233,7 @@ mod tests {
         let restored = parse(&env.read_settings());
         assert_eq!(restored.get("theme"), Some(&Value::String("dark".into())));
         let overrides = overrides_of(&env.read_settings());
-        assert_eq!(overrides.len(), 8, "{overrides:?}");
+        assert_eq!(overrides.len(), ON_REQUEST.len() + 1, "{overrides:?}");
         assert_eq!(overrides.get("retro"), Some(&Value::String("off".into())));
         assert_eq!(
             overrides.get("grill-me"),
@@ -1462,7 +1461,7 @@ mod tests {
         env.set_target(OVERRIDES_TARGET, true);
         env.write_settings(USER_FILE);
         let result = env.apply();
-        assert_eq!(env.owned_paths().len(), 8);
+        assert_eq!(env.owned_paths().len(), ON_REQUEST.len() + 1);
         let mut config = parse(&env.read_settings());
         config.insert("theme".into(), Value::String("dark".into()));
         env.write_settings(&serde_json::to_string_pretty(&Value::Object(config)).unwrap());
@@ -1627,7 +1626,7 @@ mod tests {
         env.set_target(OVERRIDES_TARGET, true);
         assert_eq!(env.planned().kind, OperationKind::Create);
         env.apply();
-        assert_eq!(overrides_of(&env.read_settings()).len(), 7);
+        assert_eq!(overrides_of(&env.read_settings()).len(), ON_REQUEST.len());
         env.set_target(OVERRIDES_TARGET, false);
         env.apply();
         assert_eq!(env.read_settings(), "{}\n");
@@ -1638,7 +1637,7 @@ mod tests {
         let env = Env::new("overrides-old-record");
         env.write_settings(USER_FILE);
         env.apply();
-        // The user writes one of the seven values by hand; the record is as an older version
+        // The user writes one of the values by hand; the record is as an older version
         // wrote it.
         env.make_legacy();
         let mut config = parse(&env.read_settings());
@@ -1926,7 +1925,7 @@ mod tests {
         env.set_target(OVERRIDES_TARGET, true);
         env.apply();
         assert_eq!(env.attribution_paths(), ATTRIBUTION_LEAVES);
-        assert_eq!(env.owned_paths().len(), 10);
+        assert_eq!(env.owned_paths().len(), ON_REQUEST.len() + 3);
         assert_eq!(env.record(), Some(env.source_digest()));
 
         // A record of 2026.11.14 whose hash no longer says it owns attribution.
@@ -1961,7 +1960,7 @@ mod tests {
         assert!(env.attribution_paths().is_empty());
         env.apply_rules();
         assert_eq!(env.attribution_paths(), ATTRIBUTION_LEAVES);
-        assert_eq!(env.owned_paths().len(), 10);
+        assert_eq!(env.owned_paths().len(), ON_REQUEST.len() + 3);
     }
 
     #[test]
@@ -2258,7 +2257,7 @@ mod tests {
         env.apply();
         env.set_target(OVERRIDES_TARGET, false);
         let result = env.apply();
-        // The user writes one of the seven by hand after the strip.
+        // The user writes one of the entries by hand after the strip.
         env.edit_settings(|config| {
             config.insert(
                 "skillOverrides".into(),
@@ -2267,15 +2266,15 @@ mod tests {
         });
         let rolled = rollback_setup_transaction(result.transaction_id, false).expect("rollback");
         assert!(rolled.success, "rollback: {}", rolled.message);
-        assert_eq!(overrides_of(&env.read_settings()).len(), 7);
+        assert_eq!(overrides_of(&env.read_settings()).len(), ON_REQUEST.len());
         let owned = env.owned_paths();
-        assert_eq!(owned.len(), 6, "{owned:?}");
+        assert_eq!(owned.len(), ON_REQUEST.len() - 1, "{owned:?}");
         assert!(
             !owned.contains(&"skillOverrides.retro".to_string()),
             "{owned:?}"
         );
         assert!(!owned.contains(&"skillOverrides".to_string()), "{owned:?}");
-        // The next Update with the target still off takes out the six and keeps the user's.
+        // The next Update with the target still off takes out the managed entries and keeps the user's.
         env.apply();
         assert_eq!(
             parse(&env.read_settings()).get("skillOverrides"),

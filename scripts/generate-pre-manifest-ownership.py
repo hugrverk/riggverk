@@ -59,6 +59,7 @@ NEVER_RELEASED_SKILLS = ("sync-agent-rules",)
 # that ships the same name, so they take no removed-skill identity; their committed `skill:` entries
 # stay (append-only) and still prove a pre-manifest copy for a pack that ships the skill.
 RETIRED_AFTER_MANIFEST = (
+    "raise-the-bar",
     # Renamed after 2026.11.12 and named back before 2026.11.13: no tagged build shipped them, and
     # a copy a development build installed is retired through its managed record.
     "accessibility",

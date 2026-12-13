@@ -88,7 +88,7 @@ REQUIRED_SUPPORT_FILES = {
     "journey-qa": ("journey-template.md",),
 }
 # Codex starts these skills only on an explicit `$name`: its own per-skill policy file says so.
-CODEX_POLICY_SKILLS = ("retro", "grill-me", "raise-the-bar")
+CODEX_POLICY_SKILLS = ("retro", "grill-me")
 CODEX_POLICY_FILE = "agents/openai.yaml"
 CODEX_POLICY_TEXT = "policy:\n  allow_implicit_invocation: false\n"
 URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -382,7 +382,6 @@ ON_REQUEST_SKILLS = (
     "adversarial-test",
     "grill-me",
     "orchestrate",
-    "raise-the-bar",
     "retro",
     "tdd",
 )
