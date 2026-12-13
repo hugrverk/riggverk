@@ -828,6 +828,23 @@ mod tests {
     }
 
     #[test]
+    fn bundled_selection_refuses_a_pack_record_that_became_unreadable() {
+        let env = Env::new("bulk-unreadable");
+        let revision = crate::commands::list_skill_choices(None)
+            .unwrap()
+            .selection_revision;
+        let record =
+            crate::workspace_layout::state_file(&env.ws, crate::skill_sources::PACK_SKILLS_FILE);
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        fs::write(record, "invalid").unwrap();
+        let before = files_below(&env.ws);
+        assert!(
+            crate::commands::set_bundled_selection(vec![], names(&["diagnose"]), revision).is_err()
+        );
+        assert_eq!(files_below(&env.ws), before);
+    }
+
+    #[test]
     fn bundled_selection_refuses_unbundled_and_ambiguous_names_without_writing() {
         let env = Env::new("bundled-only");
         env.pack_skill("mine", "my-notes");

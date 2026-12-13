@@ -217,7 +217,15 @@ function installBackend() {
         return Promise.resolve({ id, title: id, path: `skills/${id}/SKILL.md`, section: "", source: "curated", content: `# ${id} skill\n\nBody of ${id}.` });
       }
       case "list_skill_choices":
-        return Promise.resolve(fixture.choices);
+        return Promise.resolve({ selection_revision: "current", ...fixture.choices });
+      case "set_bundled_selection": {
+        const enable = args!.enable as string[];
+        const disable = args!.disable as string[];
+        const kept = fixture.choices.disabled.filter(entry => !enable.includes(entry.name));
+        const added = disable.map(name => ({ name, source: "bundle", installed: true }));
+        fixture.choices = { ...fixture.choices, disabled: [...kept, ...added] };
+        return Promise.resolve(null);
+      }
       case "set_skills_enabled": {
         const names = args!.names as string[];
         const kept = fixture.choices.disabled.filter(entry => !names.includes(entry.name));
@@ -1301,6 +1309,15 @@ describe("Library disabled skills", () => {
     expect(callsTo("set_skills_enabled")).toEqual([]);
   });
 
+  it("blocks both bulk actions and the command on an unreadable pack record", async () => {
+    fixture.packs = { ...fixture.packs, record_problem: "unreadable" };
+    await renderLibrary({ topic: "skills" });
+    expect(bundledSection().queryByRole("button", { name: "Disable all" })).toBeNull();
+    run("disable --bundled");
+    expect(await screen.findByText(/bundled skills cannot be disabled now/)).toBeTruthy();
+    expect(callsTo("set_bundled_selection")).toEqual([]);
+  });
+
   it("Disable all asks once, leaves a name a pack skill stands in for, and Enable all goes back without asking", async () => {
     fixture.packs = { ...fixture.packs, choices: [{ name: "tdd", pack: "mine", in_use: true }] };
     await renderLibrary({ topic: "skills" });
@@ -1310,13 +1327,13 @@ describe("Library disabled skills", () => {
     const dialog = await screen.findByRole("dialog", { name: "Disable the bundled skill?" });
     expect(dialog.textContent).toContain("The skills of your packs stay. Enable all brings them back.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Disable all" }));
-    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([{ names: ["diagnose"], enabled: false }]));
+    await waitFor(() => expect(callsTo("set_bundled_selection")).toEqual([{ enable: [], disable: ["diagnose"], revision: "current" }]));
     const enable = await waitFor(() => bundledSection().getByRole("button", { name: "Enable all" }));
     expect(bundledSection().queryByRole("button", { name: "Disable all" })).toBeNull();
     fireEvent.click(enable);
-    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([
-      { names: ["diagnose"], enabled: false },
-      { names: ["diagnose"], enabled: true },
+    await waitFor(() => expect(callsTo("set_bundled_selection")).toEqual([
+      { enable: [], disable: ["diagnose"], revision: "current" },
+      { enable: ["diagnose"], disable: [], revision: "current" },
     ]));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -1327,7 +1344,7 @@ describe("Library disabled skills", () => {
     run("disable --bundled");
     const dialog = await screen.findByRole("dialog", { name: "Disable all 2 bundled skills?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Disable all" }));
-    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([{ names: ["diagnose", "tdd"], enabled: false }]));
+    await waitFor(() => expect(callsTo("set_bundled_selection")).toEqual([{ enable: [], disable: ["diagnose", "tdd"], revision: "current" }]));
   });
 
   it("`:disable a b` disables both", async () => {

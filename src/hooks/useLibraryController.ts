@@ -278,6 +278,7 @@ export function useLibraryController({
 
   const skillsLoadSeqRef = useRef(0);
   const loadSkills = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    if (!isWorkspaceLoadCurrent(generation)) return;
     const sequence = ++skillsLoadSeqRef.current;
     const isCurrent = () => sequence === skillsLoadSeqRef.current && isWorkspaceLoadCurrent(generation);
     try {
@@ -1012,7 +1013,8 @@ export function useLibraryController({
    * leave or come back. Resolves true once the choice is saved.
    */
   const setSkillsEnabled = useCallback(async (names: string[], enabled: boolean): Promise<boolean> => {
-    if (names.length === 0) return false;
+    if (!names.length || savingPackRef.current || draftRef.current) return false;
+    const generation = workspaceLoadGenerationRef.current;
     if (!enabled) {
       const list = names.join(", ");
       const one = names.length === 1;
@@ -1033,15 +1035,17 @@ export function useLibraryController({
       });
       if (!ok) return false;
     }
+    if (!isWorkspaceLoadCurrent(generation) || savingPackRef.current || draftRef.current) return false;
     try {
       await invoke("set_skills_enabled", { names, enabled });
+      if (!isWorkspaceLoadCurrent(generation)) return false;
       await reloadChangedPacks();
       return true;
     } catch (e) {
-      setError(`${enabled ? "Enable" : "Disable"} skill: ${e}`);
+      if (isWorkspaceLoadCurrent(generation)) setError(`${enabled ? "Enable" : "Disable"} skill: ${e}`);
       return false;
     }
-  }, [confirm, reloadChangedPacks, setError, skillChoices]);
+  }, [confirm, isWorkspaceLoadCurrent, reloadChangedPacks, setError, skillChoices, workspaceLoadGenerationRef]);
 
   /**
    * Turns every bundled skill off or on at once, except a name a pack skill of the user's stands in for (see
@@ -1050,21 +1054,30 @@ export function useLibraryController({
    * true once the choice is saved, and true without a write when there is nothing to change.
    */
   const setBundledEnabled = useCallback(async (enabled: boolean, ask = true): Promise<boolean> => {
+    if (draftRef.current || savingPackRef.current) return false;
+    const generation = workspaceLoadGenerationRef.current;
+    const current = () => isWorkspaceLoadCurrent(generation) && !draftRef.current && !savingPackRef.current;
     let toggle;
+    let revision: string;
     try {
       const [bundled, choices, packs] = await Promise.all([
         invoke<SkillSummary[]>("list_skills"),
         invoke<SkillChoices>("list_skill_choices"),
         invoke<PackLibrary>("list_pack_skills"),
       ]);
+      if (!current()) return false;
       if (choices.problem) throw new Error(choices.problem);
+      if (packs.record_problem || !choices.selection_revision) {
+        throw new Error("Cannot verify personal pack choices. Reload the Library.");
+      }
+      revision = choices.selection_revision;
       toggle = bundledToggle(
         bundled.map(skill => skill.name),
         choices.disabled.map(entry => entry.name),
         packs,
       );
     } catch (e) {
-      setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e instanceof Error ? e.message : e}`);
+      if (current()) setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e instanceof Error ? e.message : e}`);
       return false;
     }
     const names = enabled ? toggle.disabled : toggle.enabled;
@@ -1078,15 +1091,17 @@ export function useLibraryController({
       });
       if (!ok) return false;
     }
+    if (!current()) return false;
     try {
-      await invoke("set_skills_enabled", { names, enabled });
+      await invoke("set_bundled_selection", { enable: enabled ? names : [], disable: enabled ? [] : names, revision });
+      if (!isWorkspaceLoadCurrent(generation)) return false;
       await reloadChangedPacks();
       return true;
     } catch (e) {
-      setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e}`);
+      if (current()) setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e}`);
       return false;
     }
-  }, [confirm, reloadChangedPacks, setError]);
+  }, [confirm, isWorkspaceLoadCurrent, reloadChangedPacks, setError, workspaceLoadGenerationRef]);
 
   /**
    * Chooses how much agents comment code, for every harness, then reads the policy and the base template (which carries

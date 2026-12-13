@@ -1091,6 +1091,21 @@ describe("useLibraryController pack changes", () => {
     expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain("set_skills_enabled");
   });
 
+  it.each(["record", "workspace", "draft"])("rejects unsafe bulk changes (%s)", async reason => {
+    const { deps, workspaceLoadGenerationRef } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_skills") return [{ name: "diagnose" }];
+      if (cmd === "list_skill_choices") return { disabled: [], selection_revision: "original" };
+      if (cmd === "list_pack_skills") return { ...emptyPacks, record_problem: reason === "record" ? "unreadable" : null };
+    });
+    if (reason === "draft") act(() => result.current.setPackDraft({ revision: "original", enable: [], disable: ["diagnose"] }));
+    if (reason === "workspace") confirm.mockImplementationOnce(async () => { workspaceLoadGenerationRef.current++; return true; });
+    await act(async () => { expect(await result.current.setBundledEnabled(false)).toBe(false); });
+    expect(invoke.mock.calls.map(([cmd]) => cmd).filter(cmd => cmd.startsWith("set_"))).toEqual([]);
+    if (reason !== "workspace") expect(confirm).not.toHaveBeenCalled();
+  });
+
   function renderWithPackChanges(answer: (cmd: string) => Promise<unknown>) {
     const { deps } = createDeps();
     const onPacksChanged = vi.fn();

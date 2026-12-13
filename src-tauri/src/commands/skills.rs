@@ -417,7 +417,8 @@ pub fn set_bundled_selection(
     let sources = SkillSources::for_workspace(&root)?;
     let catalog = sources.catalog()?;
     let disabled = sources.disabled()?;
-    if revision != selection_revision(&root, &catalog, disabled)
+    if sources.record_problem().is_some()
+        || revision != selection_revision(&root, &catalog, disabled)
         || names.iter().any(|name| {
             !catalog
                 .iter()

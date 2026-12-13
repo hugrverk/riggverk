@@ -240,6 +240,8 @@ export function LibraryView(props: LibraryViewProps) {
 
   const confirmLeave = async (): Promise<boolean> => (onConfirmLeave ? onConfirmLeave() : true);
 
+  // A second mutation would invalidate the saved revision under an open selection.
+  const canChangeCatalog = !props.packEditor?.draft && !props.packEditor?.busy;
   const input: LibraryModelInput = {
     dataFolderOk,
     dataFolderVerdict: props.dataFolderVerdict,
@@ -253,12 +255,12 @@ export function LibraryView(props: LibraryViewProps) {
     packLibrary: props.packLibrary ?? null,
     packError: props.packError ?? null,
     skillChoices: props.skillChoices ?? null,
-    canToggleSkills: props.onSetSkillsEnabled !== undefined,
-    canCopySkill: props.onCopySkill !== undefined,
-    canForgetPack: props.onForgetPack !== undefined,
-    canPreferPackSkill: props.onPreferPackSkill !== undefined,
+    canToggleSkills: canChangeCatalog && props.onSetSkillsEnabled !== undefined,
+    canCopySkill: canChangeCatalog && props.onCopySkill !== undefined,
+    canForgetPack: canChangeCatalog && props.onForgetPack !== undefined,
+    canPreferPackSkill: canChangeCatalog && props.onPreferPackSkill !== undefined,
     canOpenHarness: props.onOpenHarnessView !== undefined,
-    canImportSkill: props.onPreviewImport !== undefined && props.onCommitImport !== undefined,
+    canImportSkill: canChangeCatalog && props.onPreviewImport !== undefined && props.onCommitImport !== undefined,
     commentPolicy: props.commentPolicy ?? null,
     canSetCommentPolicy: props.onSetCommentPolicy !== undefined,
     answerStyle: props.answerStyle ?? null,
@@ -501,7 +503,7 @@ export function LibraryView(props: LibraryViewProps) {
   function skillToggle() {
     const choices = props.skillChoices;
     const onSet = props.onSetSkillsEnabled;
-    if (!onSet || !choices || choices.problem) return null;
+    if (!canChangeCatalog || !onSet || !choices || choices.problem) return null;
     const disabled = new Set(choices.disabled.map(entry => entry.name));
     const disableable = props.skills
       .filter(skill => skill.packState === undefined || skill.packState === "active")
@@ -511,7 +513,7 @@ export function LibraryView(props: LibraryViewProps) {
       disableable: [...new Set(disableable)].sort(),
       enableable: [...disabled].sort(),
       set: onSet,
-      setBundled: props.packLibrary ? props.onSetBundledEnabled : undefined,
+      setBundled: props.packLibrary && !props.packLibrary.record_problem ? props.onSetBundledEnabled : undefined,
     };
   }
 
@@ -737,7 +739,7 @@ export function LibraryView(props: LibraryViewProps) {
           rulesMode={rulesMode}
           onRulesMode={setRulesMode}
           onRequestClose={() => void requestClose()}
-          onCopySkill={props.onCopySkill ? openCopy : undefined}
+          onCopySkill={input.canCopySkill ? openCopy : undefined}
           onOpenHarness={props.onOpenHarnessView}
         />
       )}

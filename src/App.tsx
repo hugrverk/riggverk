@@ -186,6 +186,7 @@ function AppShell() {
     selectConfigTarget,
     selectConfigSourceType,
     loadDocs,
+    loadSkills,
     loadWorkspaceLibraryResources,
     loadLibraryView,
     resetLibraryState,
@@ -420,8 +421,11 @@ function AppShell() {
     if (savedSelectionKey === null) return;
     const previous = healthSelectionRef.current;
     healthSelectionRef.current = savedSelectionKey;
-    if (previous !== null && previous !== savedSelectionKey) void loadEnabledHarnessHealth();
-  }, [savedSelectionKey, loadEnabledHarnessHealth]);
+    if (previous !== null && previous !== savedSelectionKey) {
+      void loadEnabledHarnessHealth();
+      if (viewRef.current === "library") void loadSkills();
+    }
+  }, [savedSelectionKey, loadEnabledHarnessHealth, loadSkills]);
 
   const [packSource, setPackSource] = useState<string>();
   const lastWorkspaceRefreshRef = useRef(0);
@@ -534,6 +538,7 @@ function AppShell() {
         await Promise.all([
           loadWorkspaceDiagnostics(gen),
           loadDocs(gen),
+          viewRef.current === "library" ? loadSkills(gen) : null,
         ]);
       },
     }).then((result) => {
@@ -548,6 +553,7 @@ function AppShell() {
     clearUninstallRecovery,
     loadWorkspaceDiagnostics,
     loadDocs,
+    loadSkills,
     loadEnabledHarnessHealth,
     workspaceLoadGenerationRef,
   ]);
