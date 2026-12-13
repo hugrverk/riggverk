@@ -17,7 +17,8 @@ export function useWorkspaceActions(opts: UseWorkspaceActionsOptions) {
   const resetTerminalOutput = useCallback(() => {
     setWsLog(null);
     setWsLogCompletedAt(null);
-    setWsRunning(null);
+    // Resetting the view does not release an in-flight write.
+    if (!workspaceActionLockRef.current) setWsRunning(null);
   }, []);
 
   const [wsLog, setWsLog] = useState<ActionResult | null>(null);
@@ -78,7 +79,7 @@ export function useWorkspaceActions(opts: UseWorkspaceActionsOptions) {
     } finally {
       const remaining = MIN_RUNNING_MS - (performance.now() - startedAt);
       if (remaining > 0) await wait(remaining);
-      if (isCurrent()) setWsRunning(null);
+      setWsRunning(null);
       workspaceActionLockRef.current = false;
     }
   }, []);

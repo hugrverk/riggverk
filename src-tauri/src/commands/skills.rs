@@ -196,7 +196,7 @@ const MAX_NAMES_PER_CALL: usize = 200;
 const MAX_NAMED_BY_BYTES: u64 = 256 * 1024;
 
 /// A skill the user disabled.
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct DisabledSkillChoice {
     pub(crate) name: String,
     /// `bundle`, `pack:<pack>`, or `unknown` for a name the catalog no longer holds.
@@ -208,6 +208,10 @@ pub struct DisabledSkillChoice {
 /// Which skills are disabled, and which skills name which others, for the Library.
 #[derive(Debug, Serialize)]
 pub struct SkillChoices {
+    /// Binds a draft to the folder, active sources and saved exclusions it was based on.
+    pub(crate) selection_revision: String,
+    /// Folders shared by the enabled harnesses, using the install planner's root selection.
+    pub(crate) destinations: Option<std::collections::BTreeMap<&'static str, Vec<&'static str>>>,
     pub(crate) disabled: Vec<DisabledSkillChoice>,
     /// Skill name to the skills whose `SKILL.md` names it in backticks, both sorted. Only names
     /// some skill names.
@@ -267,9 +271,27 @@ fn named_by<R: crate::skill_sources::SourceRoot + ?Sized>(
         .collect()
 }
 
+fn selection_revision(
+    root: &Path,
+    catalog: &[crate::skill_sources::CatalogSkill],
+    disabled: &std::collections::BTreeSet<String>,
+) -> String {
+    let sources: std::collections::BTreeMap<_, _> = catalog
+        .iter()
+        .map(|entry| (&entry.skill.name, &entry.pack))
+        .collect();
+    // A first write can rename the legacy default after the draft was read.
+    let root = crate::workspace_layout::canonical_workspace_path(root);
+    crate::stable_digest::bytes(
+        &serde_json::to_vec(&(root.as_os_str().as_encoded_bytes(), sources, disabled))
+            .expect("serializable selection"),
+    )
+}
+
 fn skill_choices(
     workspace_root: &Path,
     sources: &crate::skill_sources::SkillSources,
+    include_named_by: bool,
 ) -> SkillChoices {
     use crate::skill_sources::SourceRoot;
     let installed = crate::skill_sources::installed_skill_names(workspace_root);
@@ -278,6 +300,13 @@ fn skill_choices(
         Ok(names) => (
             names
                 .iter()
+                // Keep old exclusions on disk for future personal packs. An absent, retired
+                // skill has no actionable Enable button unless a pack supplies that name.
+                .filter(|name| {
+                    name.as_str() != "raise-the-bar"
+                        || installed.contains(*name)
+                        || catalog.iter().any(|entry| &entry.skill.name == *name)
+                })
                 .map(|name| DisabledSkillChoice {
                     name: name.clone(),
                     source: match catalog.iter().find(|entry| &entry.skill.name == name) {
@@ -294,19 +323,45 @@ fn skill_choices(
         ),
         Err(problem) => (Vec::new(), Some(problem.to_string())),
     };
+    let destinations = crate::agent_targets::home_dir()
+        .and_then(|home| crate::skill_roots::SkillScope::current(&home))
+        .ok()
+        .map(|scope| {
+            scope
+                .harnesses()
+                .iter()
+                .map(|&agent| {
+                    let folders = crate::skill_roots::roots_read_by(agent, &scope)
+                        .into_iter()
+                        .map(|root| root.display())
+                        .collect();
+                    (agent.as_str(), folders)
+                })
+                .collect()
+        });
     SkillChoices {
+        destinations,
+        selection_revision: sources
+            .disabled()
+            .map(|names| selection_revision(workspace_root, &catalog, names))
+            .unwrap_or_default(),
         disabled,
-        named_by: named_by(sources),
+        named_by: if include_named_by {
+            named_by(sources)
+        } else {
+            std::collections::BTreeMap::new()
+        },
         problem,
     }
 }
 
-/// The disabled skills and the skills that name each skill. Read-only.
+/// The disabled skills and, unless opted out, the skills that name each skill. Read-only.
 #[tauri::command(async)]
-pub fn list_skill_choices() -> Result<SkillChoices, String> {
+pub fn list_skill_choices(include_named_by: Option<bool>) -> Result<SkillChoices, String> {
     let workspace_root = setup_workspace_target_path()?;
     let sources = crate::skill_sources::SkillSources::for_workspace(&workspace_root)?;
-    Ok(skill_choices(&workspace_root, &sources))
+    let include_named_by = include_named_by.unwrap_or(true);
+    Ok(skill_choices(&workspace_root, &sources, include_named_by))
 }
 
 /// Why `name` cannot be disabled, or `None` when it can: a bundled skill or an active pack skill.
@@ -336,6 +391,45 @@ fn disable_refusal(sources: &crate::skill_sources::SkillSources, name: &str) -> 
         return Some(format!("{name} is not in use: {}", skill.reason));
     }
     Some(format!("no skill named {name} is bundled or in a pack"))
+}
+
+/// Save one reviewed draft. Reject changed inputs or personal overrides before any list write.
+#[tauri::command(async)]
+pub fn set_bundled_selection(
+    enable: Vec<String>,
+    disable: Vec<String>,
+    revision: String,
+) -> Result<(), String> {
+    use crate::skill_sources::{SkillSources, SourceRoot};
+    let names = enable
+        .iter()
+        .chain(&disable)
+        .collect::<std::collections::BTreeSet<_>>();
+    if names.is_empty()
+        || names.len() > MAX_NAMES_PER_CALL
+        || names.len() != enable.len() + disable.len()
+    {
+        return Err("Choose distinct bundled skills to change.".into());
+    }
+    let _mutation = crate::mutation_lock::acquire()?;
+    let _guard = crate::setup_mutation_guard::try_acquire_setup_mutation_guard()?;
+    let root = workspace_target_for_write()?;
+    let sources = SkillSources::for_workspace(&root)?;
+    let catalog = sources.catalog()?;
+    let disabled = sources.disabled()?;
+    if sources.record_problem().is_some()
+        || revision != selection_revision(&root, &catalog, disabled)
+        || names.iter().any(|name| {
+            !catalog
+                .iter()
+                .any(|entry| entry.pack.is_none() && &entry.skill.name == *name)
+        })
+    {
+        return Err(
+            "Skill sources or choices changed. Reload the Library and review again.".into(),
+        );
+    }
+    crate::disabled_skills::change(&root, &enable, &disable)
 }
 
 /// Disables (`enabled` false) or enables the skills `names` for every harness. Writes only

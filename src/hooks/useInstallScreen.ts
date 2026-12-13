@@ -10,7 +10,7 @@ import {
 import type { ActionResult, AppSettings, SetupResult } from "../types";
 import { useInstallFlow, type InstallFlow, type InstallReview } from "./useInstallFlow";
 
-type EnabledSettings = Pick<AppSettings, "enabled_target_ids" | "enabled_harness_ids">;
+type EnabledSettings = Pick<AppSettings, "enabled_target_ids" | "enabled_harness_ids" | "workspace_path">;
 
 /** The workspace task runner (`useWorkspaceActions().runWsTask`): action lock, run panel, min-running time. */
 export type RunWorkspaceTask = <T>(options: {
@@ -89,11 +89,18 @@ export function useInstallScreen({
   onApplied,
   running = null,
 }: UseInstallScreenOptions): InstallScreen {
-  const flow = useInstallFlow();
+  const workspacePath = settings?.workspace_path ?? null;
+  const flow = useInstallFlow(workspacePath);
   const [scope, setScope] = useState<InstallScope | null>(null);
   const [done, setDone] = useState<InstallDone | null>(null);
   const flowRef = useRef(flow);
   flowRef.current = flow;
+
+  const workspaceGeneration = useRef(0);
+  useEffect(() => {
+    workspaceGeneration.current += 1;
+    setDone(null);
+  }, [workspacePath]);
 
   useEffect(() => {
     if (scope === null || view === scope) return;
@@ -118,9 +125,10 @@ export function useInstallScreen({
       if (status === "previewing" || status === "applying") return;
       const nextScope = requestedScope ?? scopeForTarget(target);
       if (getView() !== nextScope) {
+        const generation = workspaceGeneration.current;
         await switchView(nextScope);
         // A dirty-library confirm may have kept the user where they were.
-        if (getView() !== nextScope) return;
+        if (getView() !== nextScope || generation !== workspaceGeneration.current) return;
       }
       setScope(nextScope);
       setDone(null);
@@ -133,6 +141,7 @@ export function useInstallScreen({
     const current = flowRef.current;
     const review = current.review;
     if (current.status !== "review" || !review?.canApply) return;
+    const generation = workspaceGeneration.current;
     void runWorkspaceTask<{ review: InstallReview; result: SetupResult | null }>({
       label: review.request.label,
       action: "apply_setup",
@@ -153,12 +162,12 @@ export function useInstallScreen({
           };
         }
         const actionResult = { success: result.success, action, ...formatApplyOutput(reviewed, result), exit_code: result.success ? 0 : 1 };
-        if (result.success) setDone({ review: reviewed, result, at: Date.now(), actionResult });
+        if (result.success && generation === workspaceGeneration.current) setDone({ review: reviewed, result, at: Date.now(), actionResult });
         return actionResult;
       },
       refresh,
     }).then(outcome => {
-      if (outcome?.result?.success) onApplied(outcome.result);
+      if (outcome?.result?.success && generation === workspaceGeneration.current) onApplied(outcome.result);
     });
   }, [runWorkspaceTask, refresh, onApplied]);
 

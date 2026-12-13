@@ -1070,6 +1070,42 @@ describe("useLibraryController pack changes", () => {
     confirm.mockResolvedValue(true);
   });
 
+  it.each([false, true])("aborts a bulk change (enabled=%s) if the pack list fails", async enabled => {
+    const { deps } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "list_skills") return Promise.resolve([{ name: "tdd" }]);
+      if (cmd === "list_skill_choices") return Promise.resolve({
+        disabled: enabled ? [{ name: "tdd", source: "bundle", installed: false }] : [],
+        named_by: {}, problem: null,
+      });
+      if (cmd === "list_pack_skills") return Promise.reject(new Error("pack failed"));
+      return Promise.reject(new Error(`unexpected invoke: ${cmd}`));
+    });
+
+    await act(async () => {
+      expect(await result.current.setBundledEnabled(enabled)).toBe(false);
+    });
+    expect(deps.setError).toHaveBeenCalledWith(`${enabled ? "Enable" : "Disable"} all bundled skills: pack failed`);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain("set_skills_enabled");
+  });
+
+  it.each(["record", "workspace", "draft"])("rejects unsafe bulk changes (%s)", async reason => {
+    const { deps, workspaceLoadGenerationRef } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_skills") return [{ name: "diagnose" }];
+      if (cmd === "list_skill_choices") return { disabled: [], selection_revision: "original" };
+      if (cmd === "list_pack_skills") return { ...emptyPacks, record_problem: reason === "record" ? "unreadable" : null };
+    });
+    if (reason === "draft") act(() => result.current.setPackDraft({ revision: "original", enable: [], disable: ["diagnose"] }));
+    if (reason === "workspace") confirm.mockImplementationOnce(async () => { workspaceLoadGenerationRef.current++; return true; });
+    await act(async () => { expect(await result.current.setBundledEnabled(false)).toBe(false); });
+    expect(invoke.mock.calls.map(([cmd]) => cmd).filter(cmd => cmd.startsWith("set_"))).toEqual([]);
+    if (reason !== "workspace") expect(confirm).not.toHaveBeenCalled();
+  });
+
   function renderWithPackChanges(answer: (cmd: string) => Promise<unknown>) {
     const { deps } = createDeps();
     const onPacksChanged = vi.fn();
@@ -1710,5 +1746,65 @@ describe("useLibraryController decision style", () => {
       await older;
     });
     expect(result.current.decisionStyle).toEqual({ level: "as_questions", problem: null });
+  });
+});
+
+describe("reviewing bundled skill choices", () => {
+  const draft = { revision: "saved", enable: ["tdd"], disable: ["diagnose"] };
+  beforeEach(() => {
+    invoke.mockReset();
+    confirm.mockReset().mockResolvedValue(true);
+  });
+
+  it("saves a mixed choice once and clears the leave guard before preview", async () => {
+    const { deps } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_skills") return [];
+      if (cmd === "list_pack_skills") return { packs: [], skills: [], ignored: [] };
+      if (cmd === "list_skill_choices") return { disabled: [], named_by: {} };
+      if (cmd !== "set_bundled_selection") throw Error(cmd);
+    });
+    act(() => result.current.setPackDraft(draft));
+    confirm.mockResolvedValueOnce(false);
+    await act(async () => { expect(await result.current.reviewPackSelection()).toBe(false); });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(result.current.libraryDirty).toBe(true);
+    await act(async () => { expect(await result.current.reviewPackSelection()).toBe(true); });
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "set_bundled_selection")).toEqual([["set_bundled_selection", draft]]);
+    expect(result.current.libraryDirty).toBe(false);
+    expect(await result.current.confirmLeave()).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores an older choices response when a newer reload has finished", async () => {
+    const { deps } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    let resolveOld!: (value: unknown) => void;
+    const pending = new Promise(resolve => { resolveOld = resolve; });
+    const current = { disabled: [], named_by: {}, selection_revision: "new" };
+    let reads = 0;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_skills") return [];
+      if (cmd === "list_pack_skills") return { packs: [], skills: [], ignored: [] };
+      if (cmd === "list_skill_choices") return ++reads === 1 ? pending : current;
+      throw new Error(cmd);
+    });
+    let older!: Promise<void>;
+    await act(async () => { older = result.current.loadSkills(); });
+    await act(async () => { await result.current.loadSkills(); });
+    await act(async () => { resolveOld({ ...current, selection_revision: "old" }); await older; });
+    expect(result.current.skillChoices?.selection_revision).toBe("new");
+  });
+
+  it("does not submit a confirmation for a previous workspace", async () => {
+    const { deps, workspaceLoadGenerationRef } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    act(() => result.current.setPackDraft(draft));
+    confirm.mockImplementationOnce(async () => { workspaceLoadGenerationRef.current++; return true; });
+    await act(async () => { expect(await result.current.reviewPackSelection()).toBe(false); });
+    expect(invoke).not.toHaveBeenCalled();
+    act(() => result.current.resetLibraryState());
+    expect(result.current.packDraft).toBeNull();
   });
 });

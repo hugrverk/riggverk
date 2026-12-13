@@ -1,3 +1,5 @@
+import { builtInPacks } from "./builtInPacks";
+import { bundledToggle } from "./bundledSkills";
 import type { ApplyProgress, InstallAgent, PackLibrary, RulesFileSummary, SetupHistoryEntry } from "../types";
 import { HARNESS_LABELS, HARNESS_NAV_ORDER, HARNESS_SURFACES, harnessForSurface } from "./harnessInstallation";
 import { surfaceShortName } from "./installationView";
@@ -30,6 +32,7 @@ export interface FlowSource {
   /** `fix`: a pack whose skills are held or missing, or that cannot be read. */
   state: "ok" | "fix";
   items: FlowItem[];
+  subtitle?: string;
   /** The items added up: what "N items" in the map says. */
   total: number;
   notes: string[];
@@ -150,7 +153,7 @@ interface PackSummary {
   reasons: string[];
 }
 
-function packSummaries(library: PackLibrary | null): PackSummary[] {
+function packSummaries(library: PackLibrary | null, disabled: ReadonlySet<string>): PackSummary[] {
   if (!library) return [];
   return library.packs.map(pack => {
     const skills = library.skills.filter(skill => skill.pack === pack.name);
@@ -161,7 +164,7 @@ function packSummaries(library: PackLibrary | null): PackSummary[] {
     ];
     return {
       name: pack.name,
-      active: skills.filter(skill => skill.state === "active").length,
+      active: skills.filter(skill => skill.state === "active" && !disabled.has(skill.name)).length,
       held: held.length,
       shadowed: skills.filter(skill => skill.state === "shadowed").length,
       listed: skills.length,
@@ -238,7 +241,16 @@ export function buildFlowModel(input: {
   personalDocs: number | null;
   lastUpdate: SetupHistoryEntry | null;
 }): FlowModel {
-  const { cards, sources: data, personalDocs, lastUpdate } = input;
+  const { cards, sources: catalog, personalDocs, lastUpdate } = input;
+  const disabled = new Set(catalog?.disabledSkills);
+  const names = catalog?.bundledNames && catalog.disabledSkills && catalog.packs && !catalog.packs.record_problem
+    ? bundledToggle(catalog.bundledNames, catalog.disabledSkills, catalog.packs)
+    : null;
+  const packages = builtInPacks(names?.names ?? []);
+  const count = (skills: string[]) => skills.filter(n => !disabled.has(n)).length;
+  const baseCount = count(packages.find(pack => pack.id === BASE_SOURCE_ID)!.names);
+  // A catalog-wide count cannot stand in for Base when the split failed.
+  const data = catalog?.bundledNames ? { ...catalog, bundledSkills: names ? baseCount : null } : catalog;
   const allAgents = HARNESS_NAV_ORDER.map(harness => flowAgent(harness, cards.find(card => card.harness === harness)));
   const agents = allAgents.filter(agent => agent.status !== "off");
   const offAgents = allAgents.filter(agent => agent.status === "off");
@@ -267,6 +279,11 @@ export function buildFlowModel(input: {
     state: "ok",
     items: baseItems.filter(entry => entry.n > 0),
     total: sum(baseItems),
+    subtitle: names
+      ? data?.bundledAgents != null && data.rulesFiles
+        ? `${countText(baseCount, SKILLS_UNIT)} · ${sum(baseItems)} total`
+        : countText(baseCount, SKILLS_UNIT)
+      : undefined,
     notes: [],
   };
   sources.push(baseSource);
@@ -301,7 +318,22 @@ export function buildFlowModel(input: {
   }
 
   // One node per skill pack: its active skills reach every enabled agent that installs skills. A pack that is held shows a fix ring.
-  for (const pack of packSummaries(data?.packs ?? null)) {
+  for (const pack of packages) {
+    if (!pack.names.length || pack.id === BASE_SOURCE_ID) continue;
+    const on = count(pack.names);
+    const items = on ? [item("skills", SURFACE_LABEL.skills, on, SKILLS_UNIT)] : [];
+    sources.push({
+      id: pack.id, label: pack.label, kind: "pack", state: "ok", items, total: on,
+      subtitle: `${on} of ${pack.names.length} selected`,
+      notes: [on ? pack.description : "Off. Choose individual workflows in Library."],
+    });
+    for (const agent of active) {
+      if (managedSurfaces(agent.card, agent.id).includes("skills")) {
+        push({ source: pack.id, agent: agent.id, items, status: flowStatus(agent) });
+      }
+    }
+  }
+  for (const pack of packSummaries(data?.packs ?? null, disabled)) {
     const id = packSourceId(pack.name);
     const flowing = pack.broken ? Math.max(1, pack.listed) : pack.active;
     const items = [item("skills", SURFACE_LABEL.skills, pack.broken ? flowing : pack.active, SKILLS_UNIT)].filter(entry => entry.n > 0);

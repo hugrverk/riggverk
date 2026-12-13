@@ -8,6 +8,7 @@ import { WorthALookCell } from "../components/overview/WorthALookCell";
 import { useFlowRoom } from "../components/overview/useFlowRoom";
 import { InstallPlanPane } from "../components/InstallPlanPane";
 import { useFlowSources } from "../hooks/useFlowSources";
+import { packPresets } from "../lib/builtInPacks";
 import { bundledToggle } from "../lib/bundledSkills";
 import { useLastUpdate } from "../hooks/useLastUpdate";
 import { usePostureOverview } from "../hooks/usePostureOverview";
@@ -64,6 +65,7 @@ export interface OverviewViewProps extends PageOutputProps, PageInstallProps {
    */
   onSetBundledEnabled?: (enabled: boolean, ask: boolean) => Promise<boolean>;
   onChooseSkills?: () => void;
+  onChoosePacks?: (source: string) => void;
 }
 
 /**
@@ -104,6 +106,7 @@ export function OverviewView({
   onUndo,
   onSetBundledEnabled,
   onChooseSkills,
+  onChoosePacks,
   wsLogCompletedAt,
   wsRunning,
   wsProgress,
@@ -139,11 +142,13 @@ export function OverviewView({
     refreshKey: `${refreshKey}:${checkedAt?.getTime() ?? 0}`,
     scopeKey: `${(savedSelection?.harnessIds ?? enabledHarnessIds).join(",")}|${(savedSelection?.targetIds ?? appSettings?.enabled_target_ids ?? []).join(",")}`,
   });
-  // Before the first install, the bundled skills can be chosen: all, none or one by one in the Library.
-  const bundledChoice = flowSources.bundledNames && flowSources.disabledSkills
+  // The initial picker and the Undo receipt describe saved choices, independent of installed files.
+  const bundledChoice = flowSources.bundledNames && flowSources.disabledSkills && flowSources.packs && !flowSources.packs.record_problem
     ? (() => {
         const all = bundledToggle(flowSources.bundledNames, flowSources.disabledSkills, flowSources.packs);
-        return all.names.length > 0 ? { on: all.enabled.length, total: all.names.length } : null;
+        if (!all.names.length) return null;
+        const { label } = packPresets(all.names, new Set(all.enabled));
+        return { on: all.enabled.length, total: all.names.length, label };
       })()
     : null;
   const dataFolder =
@@ -281,6 +286,7 @@ export function OverviewView({
             installDisabled={updateDisabled}
             onInstall={() => void install.open("all", { scope: "start" })}
             bundledChoice={bundledChoice}
+            onChoosePacks={onChoosePacks}
             onBundledChoice={onSetBundledEnabled && onChooseSkills ? choice => {
               if (choice === "choose") onChooseSkills();
               else void onSetBundledEnabled(choice === "all", false);

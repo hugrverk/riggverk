@@ -274,6 +274,16 @@ pub fn legacy_skill_artifacts(
                         }
                     }
                 }
+                // This post-manifest retirement keeps its original digest keys. Only probe
+                // the two shipped files when no current bundle or personal pack supplies it.
+                None if sn.as_str() == "raise-the-bar" => {
+                    let rel = crate::artifact_registry::SkillRelPath::new("agents/openai.yaml")
+                        .expect("fixed Codex policy path");
+                    if fs::symlink_metadata(entry.path().join(rel.as_str())).is_ok() {
+                        artifacts.push(ArtifactId::skill_file(root, sn.clone(), rel));
+                    }
+                    artifacts.push(ArtifactId::skill_md(root, sn));
+                }
                 None if retired => artifacts.push(ArtifactId::skill_md(root, sn)),
                 _ => {}
             }

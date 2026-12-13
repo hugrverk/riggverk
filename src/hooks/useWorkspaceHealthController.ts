@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useState, type MutableRefObject } from "react";
+import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import { isLightAgent } from "../lib/harnessInstallation";
 import { errorMessage, isInvalidWorkspaceError } from "../lib/workspaceErrors";
 import type {
@@ -32,77 +32,99 @@ export function useWorkspaceHealthController({
   const [claudeRuntimeHealth, setClaudeRuntimeHealth] = useState<ClaudeRuntimeHealth | null>(null);
   // Copilot, Pi, Kilo and Antigravity share one command and one page; a harness that is off has no entry.
   const [lightRuntimeHealth, setLightRuntimeHealth] = useState<Partial<Record<LightAgent, LightRuntimeHealth | null>>>({});
+  // A toggle and its autosave can both start probes in the same workspace generation.
+  const latest = useRef(new Map<InstallAgent | "diagnostics", symbol>());
+  const beginProbe = useCallback((key: InstallAgent | "diagnostics", generation: number) => {
+    if (!isWorkspaceLoadCurrent(generation)) return null;
+    const id = Symbol();
+    latest.current.set(key, id);
+    return () => isWorkspaceLoadCurrent(generation) && latest.current.get(key) === id;
+  }, [isWorkspaceLoadCurrent]);
 
   const loadWorkspaceDiagnostics = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    const current = beginProbe("diagnostics", generation);
+    if (!current) return;
     try {
       const diagnostics = await invoke<WorkspaceDiagnostics>("get_workspace_diagnostics");
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setWorkspaceDiagnostics(diagnostics);
       setWorkspaceDiagnosticsFailed(false);
     } catch (e) {
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
+      setWorkspaceDiagnostics(null);
       setWorkspaceDiagnosticsFailed(true);
       setError(`Workspace diagnostics: ${errorMessage(e)}`);
     }
-  }, [isWorkspaceLoadCurrent, setError, workspaceLoadGenerationRef]);
+  }, [beginProbe, setError, workspaceLoadGenerationRef]);
 
   const loadCodexRuntimeHealth = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    const current = beginProbe("codex", generation);
+    if (!current) return;
     try {
       const health = await invoke<CodexRuntimeHealth>("get_codex_runtime_health");
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setCodexRuntimeHealth(health);
     } catch {
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setCodexRuntimeHealth(null);
     }
-  }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
+  }, [beginProbe, workspaceLoadGenerationRef]);
 
   const loadOpenCodeRuntimeHealth = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    const current = beginProbe("opencode", generation);
+    if (!current) return;
     try {
       const health = await invoke<OpenCodeRuntimeHealth>("get_opencode_runtime_health");
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setOpencodeRuntimeHealth(health);
     } catch {
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setOpencodeRuntimeHealth(null);
     }
-  }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
+  }, [beginProbe, workspaceLoadGenerationRef]);
 
   const loadCursorProfileHealth = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    const current = beginProbe("cursor", generation);
+    if (!current) return;
     try {
       const health = await invoke<CursorProfileHealth>("get_cursor_profile_health");
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setCursorProfileHealth(health);
     } catch (e) {
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setCursorProfileHealth(null);
       if (!isInvalidWorkspaceError(e)) setError(`Grok Build desktop profile: ${errorMessage(e)}`);
     }
-  }, [isWorkspaceLoadCurrent, setError, workspaceLoadGenerationRef]);
+  }, [beginProbe, setError, workspaceLoadGenerationRef]);
 
   const loadClaudeRuntimeHealth = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    const current = beginProbe("claude", generation);
+    if (!current) return;
     try {
       const health = await invoke<ClaudeRuntimeHealth>("get_claude_runtime_health");
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setClaudeRuntimeHealth(health);
     } catch {
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setClaudeRuntimeHealth(null);
     }
-  }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
+  }, [beginProbe, workspaceLoadGenerationRef]);
 
   const loadLightRuntimeHealth = useCallback(async (harness: LightAgent, generation = workspaceLoadGenerationRef.current) => {
+    const current = beginProbe(harness, generation);
+    if (!current) return;
     try {
       const health = await invoke<LightRuntimeHealth>("get_light_runtime_health", { harness });
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setLightRuntimeHealth(previous => ({ ...previous, [harness]: health }));
     } catch {
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!current()) return;
       setLightRuntimeHealth(previous => ({ ...previous, [harness]: null }));
     }
-  }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
+  }, [beginProbe, workspaceLoadGenerationRef]);
 
   const resetWorkspaceHealthState = useCallback(() => {
+    latest.current.clear();
     setWorkspaceDiagnostics(null);
     setWorkspaceDiagnosticsFailed(false);
     setOpencodeRuntimeHealth(null);
@@ -113,6 +135,7 @@ export function useWorkspaceHealthController({
   }, []);
 
   const clearHarnessHealth = useCallback((harness: InstallAgent) => {
+    latest.current.delete(harness);
     if (isLightAgent(harness)) {
       setLightRuntimeHealth(previous => ({ ...previous, [harness]: null }));
       return;

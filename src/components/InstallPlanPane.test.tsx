@@ -510,6 +510,8 @@ describe("InstallPlanPane: band, map and states", () => {
       "Codex",
       "Grok Build desktop",
     ]);
+    expect(within(grid()).queryByText("every agent reads it")).toBeNull();
+    expect(within(grid()).getByRole("columnheader", { name: "Why" })).toBeTruthy();
   });
 
   it("lights the cursor row's agent on the map once the cursor moves with j and k", () => {
@@ -603,6 +605,7 @@ describe("InstallPlanPane: band, map and states", () => {
     expect(map().querySelector('.plan-ln[data-agent="claude"]')!.getAttribute("data-curve")).toBe("written");
     const wordOf = (file: string) => within(grid()).getByText(file).closest("tr")!.querySelector("td.op")!.firstChild!.nextSibling!.textContent;
     expect(wordOf("claude rules")).toBe("updated");
+    expect(within(grid()).getByRole("columnheader", { name: "Reason at preview" })).toBeTruthy();
     expect(within(pane).queryByRole("button", { name: "apply" })).toBeNull();
     fireEvent.click(within(pane).getByRole("button", { name: "Undo this update…" }));
     expect(onUndo).toHaveBeenCalledWith("tx-42");
@@ -611,6 +614,34 @@ describe("InstallPlanPane: band, map and states", () => {
     fireEvent.click(within(pane).getByRole("button", { name: "dismiss" }));
     expect(onDismiss).toHaveBeenCalledTimes(3);
     expect(flow.cancel).not.toHaveBeenCalled();
+  });
+
+  it("does not double-count a newly created MCP file and its key row in preview, and uses the applied count in the receipt", () => {
+    const cleanOps: PlannedOperation[] = [
+      op("skills", "create", { details: ["+ ~/.agents/skills (17 skills, 170 files)"] }),
+      op("cursor_mcp", "create", {
+        details: ["+ ~/.cursor/mcp.json (new file, owner-only)", "~ mcp.json mcpServers.playwright (added)"],
+      }),
+    ];
+    const cleanRequest: InstallFlowRequest = { label: "update all", surfaces: ["skills", "cursor_mcp"] };
+    renderPane(makeFlow({ operations: cleanOps, request: cleanRequest }));
+    const ask = () => document.querySelector(".plan-band .plan-ask")!;
+    expect(ask().querySelector("b")!.textContent).toBe("3 safe changes · 171 files");
+    expect(ask().querySelector("span")!.textContent).toBe("Nothing that exists is overwritten; Undo removes what is created");
+    cleanup();
+
+    const review = buildInstallReview(cleanRequest, planOf(cleanOps));
+    const applied = Array.from({ length: 171 }, (_, index) => `Artifact${index}`);
+    const result: SetupResult = { success: true, transaction_id: "tx-171", applied, failed: [], rolled_back: [], manual_steps: [], message: "ok" };
+    const idle = { ...makeFlow(), status: "idle" as const, request: null, review: null };
+    renderPane(idle, { done: { review, result, at: Date.now(), actionResult: ACTION_RESULT }, onDismiss: vi.fn() });
+    expect(ask().querySelector("b")!.textContent).toBe("3 changes applied · 171 files");
+    cleanup();
+
+    // Even if preview prose ever differs from the backend apply list, the receipt trusts the applied count.
+    const mismatchResult: SetupResult = { ...result, applied: ["a", "b", "c"] };
+    renderPane(idle, { done: { review, result: mismatchResult, at: Date.now(), actionResult: ACTION_RESULT }, onDismiss: vi.fn() });
+    expect(ask().querySelector("b")!.textContent).toBe("3 changes applied · 3 files");
   });
 });
 

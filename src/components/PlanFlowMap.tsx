@@ -72,7 +72,7 @@ export function PlanFlowMap({ flow, phase, highlight }: PlanFlowMapProps) {
       <div className="plan-map-cap">
         <span>{CAPTION[phase]}</span>
         <span>
-          base → {agentCount} {agentCount === 1 ? "agent" : "agents"}
+          bundle → {agentCount} {agentCount === 1 ? "agent" : "agents"}
         </span>
       </div>
       <div ref={wrapRef} className="plan-map-fig">

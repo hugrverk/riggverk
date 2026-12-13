@@ -88,11 +88,53 @@ fn read_stored(workspace_root: &Path) -> Stored {
     Stored::Usable(document.disabled.into_iter().collect())
 }
 
-/// The disabled skill names. No file is none disabled; a file that cannot be used is an error with
+#[derive(Deserialize)]
+struct SkillPack {
+    groups: Vec<SkillGroup>,
+}
+
+#[derive(Deserialize)]
+struct SkillGroup {
+    #[serde(default)]
+    optional: bool,
+    skills: Vec<String>,
+}
+
+fn skill_groups() -> impl Iterator<Item = SkillGroup> {
+    let packs: Vec<SkillPack> =
+        serde_json::from_str(include_str!("../../src/lib/skillPackages.json"))
+            .expect("built-in skill packages");
+    packs.into_iter().flat_map(|pack| pack.groups)
+}
+
+/// Standard omits the optional groups in the shared catalog.
+pub(crate) fn optional_names() -> BTreeSet<String> {
+    skill_groups()
+        .filter(|group| group.optional)
+        .flat_map(|group| group.skills)
+        .collect()
+}
+
+/// Only a new desktop profile defaults to Standard. Explicit choices, even an empty list,
+/// always win. A file that cannot be used is an error with
 /// a fixed phrase that quotes nothing of it.
 pub fn load(workspace_root: &Path) -> Result<BTreeSet<String>, String> {
     match read_stored(workspace_root) {
-        Stored::Absent => Ok(BTreeSet::new()),
+        Stored::Absent => {
+            let settings = crate::settings::try_load().map_err(|_| {
+                "Cannot read settings to determine the initial skill selection.".to_string()
+            })?;
+            let base = settings.base_skill_workspace.is_some_and(|path| {
+                path == workspace_root
+                    || matches!((path.canonicalize(), workspace_root.canonicalize()),
+                    (Ok(saved), Ok(current)) if saved == current)
+            });
+            Ok(if base {
+                optional_names()
+            } else {
+                BTreeSet::new()
+            })
+        }
         Stored::Usable(names) => Ok(names),
         Stored::Foreign => Err(FOREIGN.to_string()),
         Stored::Unusable => Err(UNUSABLE.to_string()),
@@ -104,21 +146,33 @@ pub fn load(workspace_root: &Path) -> Result<BTreeSet<String>, String> {
 /// choice it cannot read is never overwritten. Which names may be disabled is the caller's to
 /// decide; this checks only that each is a skill name.
 pub fn set(workspace_root: &Path, names: &[String], enabled: bool) -> Result<(), String> {
-    if let Some(name) = names
+    let (enable, disable) = if enabled {
+        (names, &[][..])
+    } else {
+        (&[][..], names)
+    };
+    change(workspace_root, enable, disable)
+}
+
+/// Apply both sides of a pack selection in one atomic replacement.
+pub(crate) fn change(
+    workspace_root: &Path,
+    enable: &[String],
+    disable: &[String],
+) -> Result<(), String> {
+    if let Some(name) = enable
         .iter()
+        .chain(disable)
         .find(|name| SkillName::new(name.as_str()).is_none())
     {
         return Err(format!("not a skill name: {name:?}"));
     }
     let before = load(workspace_root)?;
     let mut after = before.clone();
-    for name in names {
-        if enabled {
-            after.remove(name);
-        } else {
-            after.insert(name.clone());
-        }
+    for name in enable {
+        after.remove(name);
     }
+    after.extend(disable.iter().cloned());
     if after == before {
         return Ok(());
     }
@@ -150,6 +204,19 @@ pub fn set(workspace_root: &Path, names: &[String], enabled: bool) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn built_in_groups_cover_each_shipped_skill_exactly_once() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/default-workspace");
+        let shipped: BTreeSet<_> =
+            crate::skills_install::discover_workspace_skills(&root.join("skills"))
+                .unwrap()
+                .into_keys()
+                .collect();
+        let grouped: Vec<_> = skill_groups().flat_map(|group| group.skills).collect();
+        assert_eq!(grouped.len(), shipped.len());
+        assert_eq!(grouped.into_iter().collect::<BTreeSet<_>>(), shipped);
+    }
 
     fn temp(label: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()

@@ -1,6 +1,6 @@
 ---
 name: status-report
-description: Builds a one-file HTML status report of what happened and comes next. Use when a status report or a sprint or weekly summary is asked for. Not for a handoff (handoff).
+description: Use when asked for a status report, sprint or weekly summary. Builds one cited HTML file. Not for handoffs (handoff), release notes (release-notes) or chat replies.
 license: MIT
 compatibility: Needs git, an authenticated gh CLI and Node.js for the bundled render and verify scripts; the browser check uses Playwright when it resolves.
 allowed-tools: Bash(git tag --list *)

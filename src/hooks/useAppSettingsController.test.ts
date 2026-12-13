@@ -74,6 +74,23 @@ describe("useAppSettingsController loadSettings", () => {
     expect(result.current.settingsMsg).toEqual({ ok: false, text: warning });
   });
 
+  it("resets workspace resources once when a reload drops a stale custom path", async () => {
+    const deps = createDeps();
+    deps.beginWorkspaceLoadGeneration.mockReturnValue(7);
+    mockInitialLoad({ ...baseSettings, workspace_path: "/custom" });
+    const { result } = renderHook(() => useAppSettingsController(deps));
+    await act(async () => { await result.current.loadSettings(); });
+    expect(deps.beginWorkspaceLoadGeneration).not.toHaveBeenCalled();
+
+    mockInitialLoad();
+    await act(async () => { await result.current.loadSettings(); });
+    await act(async () => { await result.current.loadSettings(); });
+    expect(deps.appliedWorkspacePathRef.current).toBeNull();
+    expect(deps.beginWorkspaceLoadGeneration).toHaveBeenCalledExactlyOnceWith(deps.resetWorkspaceBoundState);
+    expect(deps.loadWorkspaceDiagnostics).toHaveBeenCalledExactlyOnceWith(7);
+    expect(deps.loadWorkspaceResources).toHaveBeenCalledExactlyOnceWith(7);
+  });
+
   it("clears settings status when load has no warning", async () => {
     mockInitialLoad();
     const { result } = renderHook(() => useAppSettingsController(createDeps()));

@@ -1,6 +1,6 @@
 ---
 name: current-docs
-description: Checks official, version-matched docs before relying on recalled API, SDK, CLI or config behavior. Use when a version matters, an option seems renamed, or a dependency is upgraded.
+description: Use when API, SDK, CLI or config depends on a version, upgrade or renamed option. Checks version-matched official docs. Not for local repo facts or broad research.
 license: MIT
 metadata:
   category: docs

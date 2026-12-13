@@ -1,6 +1,6 @@
 ---
 name: journey-qa
-description: Walks user stories end to end in the running app and proves each step with a screenshot. Use when asked to verify user journeys or flows. Not for one UI change (browser-qa).
+description: Use when verifying multi-step user flows in a running app with a screenshot per step. Not for one UI check (browser-qa) or screenshot critique (screenshot-review).
 license: MIT
 compatibility: Needs a way to drive the app - browser automation for a web app, computer use for a desktop app, a simulator tool for a mobile app - and a place outside the repo for screenshots.
 metadata:

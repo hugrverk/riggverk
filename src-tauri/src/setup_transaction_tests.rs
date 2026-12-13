@@ -413,13 +413,15 @@ fn a_flagged_pack_skill_gets_its_own_review_line_naming_its_keys() {
         },
     )]);
     let packs = std::collections::BTreeMap::from([("deploy".to_string(), "team".to_string())]);
-    let (lines, writes) = skill_plan_details(
+    let (lines, writes, readers) = skill_plan_details(
         &planned,
         &SkillScope::all(),
         &flagged,
         &Default::default(),
         &packs,
     );
+    assert_eq!(readers.len(), 1);
+    assert_eq!(readers[&0], writes[0].harnesses);
     // The flagged pack skill is counted on its own line, not in the folder's.
     assert_eq!(
         writes
@@ -457,7 +459,8 @@ fn a_flagged_pack_skill_gets_its_own_review_line_naming_its_keys() {
                 pack: "team".to_string(),
                 skills: 1,
                 harnesses: writes[0].harnesses.clone(),
-            }]
+            }],
+            readers,
         )
     );
 }

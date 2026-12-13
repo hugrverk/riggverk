@@ -1,3 +1,4 @@
+import { optionalSkills } from "../lib/builtInPacks";
 /**
  * Browser-only mock of the Tauri backend for visual QA (`vite dev` + `?mock=<scenario>`).
  *
@@ -1089,6 +1090,7 @@ function plannedOperation(surface: SetupSurfaceId): PlannedOperation {
     conflict_description:
       kind === "conflict" ? `${path} was modified locally since install; it is preserved and skipped.` : null,
     manual_step: kind === "manual" ? `${path} is left as is; convert it in the app or hand it back to take base updates` : null,
+    ...(skillsUpdate && inFolders > packSkills.length ? { bundled_readers: { 0: readersOf("agents"), 1: readersOf("claude") } } : {}),
     ...(skillsUpdate && activePack.length > 0 ? { pack_writes: [...packWritesOn(0, "agents"), ...packWritesOn(1, "claude"), ...removedWrites(3)] } : {}),
   };
 }
@@ -1585,6 +1587,9 @@ const SKILL_ROWS: Array<[string, string, string, string]> = [
   ["current-docs", "security · data · domain", "research", "low"],
   ["zoom-out", "security · data · domain", "research", "low"],
   ["retro", "workflow · diagnosis", "workflow", "low"],
+  ...["adversarial-implementation", "adversarial-review", "adversarial-test", "grill-me", "orchestrate",
+    "pr-modernize", "ci-triage", "delegate", "release-notes", "agents-md", "journey-qa", "review-response", "security-audit", "pr-workflow", "status-report"]
+    .map((name): [string, string, string, string] => [name, "workflow", "workflow", "low"]),
 ];
 
 const skills: SkillSummary[] = scenario === "empty"
@@ -1605,7 +1610,8 @@ const skills: SkillSummary[] = scenario === "empty"
 // stays installed, and one whose `routing.md` is refused as a whole.
 const MINE_ROUTING = ["- Release checklists: `my-checklist`."];
 /** Skills disabled in this session (`set_skills_enabled`). */
-const disabledSkills = new Set<string>();
+const disabledSkills = new Set<string>(scenario === "fresh" ? optionalSkills : []);
+const selectionRevision = () => JSON.stringify([[...disabledSkills].sort(), packLibrary.choices]);
 
 const packLibrary: PackLibrary = scenario === "empty" || scenario === "fresh"
   ? { folder: "~/.config/riggverk/packs", packs: [], skills: [], ignored: [] }
@@ -1744,7 +1750,7 @@ let answerStyleLevel: AnswerStyleLevel = "harness_default";
 /** The section each answer style level adds to the rules, as the backend's `answer_style` writes it. */
 const ANSWER_SECTIONS: Record<AnswerStyleLevel, string> = {
   harness_default: "",
-  plain: "## Answer style\nWrite answers in plain technical language, in the user's language. Lead with the answer. Aim for sentences of about 20 words or fewer, with one idea each. Use active voice in every sentence and list item: make the one who acts the subject (\"I removed the file\", \"the test skips Windows\"), not the thing acted on (\"the file was removed\", \"Windows is skipped\"). Say \"I\" for your own actions. Use the passive only when the actor is unknown. Use one term for one thing. Write prose in full sentences. Write a procedure as numbered steps, one action per step. Put a warning or a condition in its own sentence before the step it affects. Keep lists, tables and code blocks where the content is parallel or meant to be copied; a list item may be a fragment. Keep every fact, number, path and caveat: cut words, not content. About one sentence in five may break the length and one-idea rules when a reason or a trade-off reads better as one longer sentence; the active-voice rule has no such allowance. Leave code, commands, identifiers, quoted output and required report headings unchanged.\n",
+  plain: "## Answer style\nLead with the answer in plain technical language. Use consistent terms and full sentences. Aim for one idea and about 20 words per sentence. Allow occasional longer explanations. Use active voice even in lists, except when the actor is unknown. Say \"I\" for your actions. Number procedures, one action per step. Use lists, tables or code blocks for parallel or copyable material. List fragments are fine. Preserve facts, numbers, paths and caveats. Leave code, commands, identifiers, quoted output and required report headings unchanged. Before showing a risky command or step, write its warning or condition on a separate line above it.\n",
 };
 
 /** The agent whose own rules every other rules file gets in this session (`set_own_rules`); null is off. */
@@ -1766,7 +1772,7 @@ let decisionStyleLevel: DecisionStyleLevel = "harness_default";
 /** The section each decision style level adds to the rules, as the backend's `decision_style` writes it. */
 const DECISION_SECTIONS: Record<DecisionStyleLevel, string> = {
   harness_default: "",
-  as_questions: "## Decisions\nWhen a decision is the user's to make, ask it as a question instead of describing the options in prose. Give two to four answers with your recommended answer first, and one line per answer on what it leads to. Use the harness's question tool when it has one. Ask questions that do not depend on each other together, and carry on with the work that does not depend on the answer. Do not ask about what you can look up or decide by convention.\n",
+  as_questions: "## Decisions\nAsk each decision only the user can make as a direct question. Use the question tool when available. Give two to four options with one line per outcome, recommendation first. Group independent questions and continue unblocked work. Resolve facts and conventions yourself.\n",
 };
 
 /** The bundled base as the Library shows it, composed per read like the backend's. */
@@ -2356,16 +2362,22 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       if (pack !== null) disabledSkills.delete(name);
       return null;
     }
-    case "list_skill_choices":
+    case "list_skill_choices": {
+      const includeNamedBy = arg<boolean | null | undefined>(args, "includeNamedBy") ?? true;
       return {
         disabled: [...disabledSkills].sort().map(name => ({
           name,
           source: skills.some(s => s.name === name) ? "bundle" : packLibrary.skills.some(s => s.name === name && s.state === "active") ? `pack:${packLibrary.skills.find(s => s.name === name)!.pack}` : "unknown",
           installed: true,
         })),
-        named_by: { diagnose: ["ci-triage"] },
+        selection_revision: selectionRevision(),
+        destinations: Object.fromEntries(settings.enabled_harness_ids.map(agent => [
+          agent, installedSkillFolders(settings.enabled_harness_ids).filter(folder => SKILL_READ_FOLDERS[agent].includes(folder)).map(folder => SKILL_FOLDER_PATHS[folder]),
+        ])),
+        named_by: includeNamedBy ? { diagnose: ["ci-triage"], tdd: ["adversarial-test", "adversarial-implementation"], orchestrate: ["delegate"] } : {},
         problem: null,
       } satisfies SkillChoices;
+    }
     case "get_own_rules":
       return {
         source: ownRulesSource,
@@ -2402,6 +2414,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const level = arg<DecisionStyleLevel>(args, "level");
       if (!Object.prototype.hasOwnProperty.call(DECISION_SECTIONS, level)) throw new Error(`unknown decision style: ${String(level)}`);
       decisionStyleLevel = level;
+      return null;
+    }
+    case "set_bundled_selection": {
+      if (arg<string>(args, "revision") !== selectionRevision()) throw new Error("Skill choices changed");
+      for (const name of arg<string[]>(args, "enable")) disabledSkills.delete(name);
+      for (const name of arg<string[]>(args, "disable")) disabledSkills.add(name);
       return null;
     }
     case "set_skills_enabled": {

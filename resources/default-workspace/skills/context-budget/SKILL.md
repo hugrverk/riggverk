@@ -1,6 +1,6 @@
 ---
 name: context-budget
-description: Audits agent rules, skills and prompts for token cost, duplication and contradictions. Use when adding skills or rules, or instructions feel bloated or conflicting.
+description: Use when adding or auditing agent rules, skills or prompts for bloat, duplication, conflicts or token cost. Preserves safety rules. Not for session retros (retro).
 license: MIT
 metadata:
   category: workflow

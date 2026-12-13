@@ -81,7 +81,7 @@ export function useRollbackRequest({
     const entry = await findRun(target);
     const approved = await confirm({
       title: "Roll back",
-      message: `Undo ${describeRun(entry)}? ${undoEffect(dryRun.applied.length, entry)}`,
+      message: `Undo ${describeRun(entry)}? ${undoEffect(dryRun.applied.length, entry)} Your saved skill and rule choices stay the same.`,
       confirmLabel: "roll back",
     });
     if (approved) await runRollback(target);

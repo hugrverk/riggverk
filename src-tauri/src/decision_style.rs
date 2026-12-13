@@ -34,6 +34,14 @@ pub const SECTION_HEADING: &str = "## Decisions";
 /// The section of `as_questions`.
 pub const AS_QUESTIONS_SECTION: &str = concat!(
     "## Decisions\n",
+    "Ask each decision only the user can make as a direct question. Use the question tool when ",
+    "available. Give two to four options with one line per outcome, recommendation first. Group ",
+    "independent questions and continue unblocked work. Resolve facts and conventions yourself.\n",
+);
+
+// Conversion must recognize earlier, unedited sections without treating user edits as ours.
+pub(crate) const LEGACY_AS_QUESTIONS_SECTION: &str = concat!(
+    "## Decisions\n",
     "When a decision is the user's to make, ask it as a question instead of describing the ",
     "options in prose. Give two to four answers with your recommended answer first, and one line ",
     "per answer on what it leads to. Use the harness's question tool when it has one. Ask ",
@@ -65,7 +73,9 @@ impl DecisionStyle {
 /// level adds, unchanged: the app's text, never the user's.
 pub fn is_app_section(text: &str) -> bool {
     let text = text.replace("\r\n", "\n");
-    AS_QUESTIONS_SECTION.trim_end() == text.trim_end()
+    [AS_QUESTIONS_SECTION, LEGACY_AS_QUESTIONS_SECTION]
+        .iter()
+        .any(|section| section.trim_end() == text.trim_end())
 }
 
 /// Both fields are required: a file without the level must not read as harness default, or a plan
@@ -194,6 +204,12 @@ mod tests {
             .chars()
             .all(|c| c == '\n' || (!c.is_control() && c.is_ascii())));
         assert!(is_app_section(section));
+        let legacy = LEGACY_AS_QUESTIONS_SECTION;
+        assert!(is_app_section(&format!(
+            "{}\r\n",
+            legacy.replace('\n', "\r\n")
+        )));
+        assert!(!is_app_section(&legacy.replacen('\n', "\nMine. ", 1)));
         assert!(is_app_section(&format!(
             "{}\r\n\r\n",
             section.replace('\n', "\r\n")

@@ -172,12 +172,12 @@ export function buildInstallReview(request: InstallFlowRequest, plan: SetupPlan)
   return { request, plan, counts, safeOperations, conflicts, manualSteps, applySurfaces, canApply };
 }
 
-export function useInstallFlow(): InstallFlow {
+export function useInstallFlow(workspacePath: string | null = null): InstallFlow {
   const [flow, setFlow] = useState<FlowState>(IDLE);
   const [outcome, setOutcome] = useState<InstallFlowOutcome | null>(null);
   // The ref is the source of truth for gating: two keypresses can land before React re-renders.
   const flowRef = useRef<FlowState>(IDLE);
-  const previewIdRef = useRef(0);
+  const requestIdRef = useRef(0);
   const applyingRef = useRef(false);
 
   const commit = useCallback((next: FlowState) => {
@@ -185,10 +185,12 @@ export function useInstallFlow(): InstallFlow {
     setFlow(next);
   }, []);
 
-  useEffect(() => () => {
-    // A preview that resolves after unmount must not update state.
-    previewIdRef.current += 1;
-  }, []);
+  // An external path change can outlive a running write. Drop its UI state without cancelling the write.
+  useEffect(() => {
+    commit(IDLE);
+    setOutcome(null);
+    return () => { requestIdRef.current += 1; };
+  }, [workspacePath, commit]);
 
   const runPreview = useCallback(async (request: InstallFlowRequest): Promise<InstallReview | null> => {
     const surfaces = [...new Set(request.surfaces)];
@@ -200,16 +202,16 @@ export function useInstallFlow(): InstallFlow {
       });
       return null;
     }
-    const id = ++previewIdRef.current;
+    const id = ++requestIdRef.current;
     commit({ status: "previewing", request });
     try {
       const plan = await invoke<SetupPlan>("preview_setup", { surfaces });
-      if (id !== previewIdRef.current) return null;
+      if (id !== requestIdRef.current) return null;
       const review = buildInstallReview(request, plan);
       commit({ status: "review", request, review });
       return review;
     } catch (e) {
-      if (id !== previewIdRef.current) return null;
+      if (id !== requestIdRef.current) return null;
       commit({
         status: "error",
         request,
@@ -221,7 +223,8 @@ export function useInstallFlow(): InstallFlow {
 
   const start = useCallback(async (request: InstallFlowRequest): Promise<InstallReview | null> => {
     const status = flowRef.current.status;
-    if (status === "previewing" || status === "applying") return null;
+    // A folder change can clear the review while its old write still holds the lock.
+    if (applyingRef.current || status === "previewing" || status === "applying") return null;
     setOutcome(null);
     return runPreview(request);
   }, [runPreview]);
@@ -236,7 +239,7 @@ export function useInstallFlow(): InstallFlow {
   const cancel = useCallback(() => {
     const status = flowRef.current.status;
     if (status === "idle" || status === "applying") return;
-    previewIdRef.current += 1;
+    requestIdRef.current += 1;
     commit(IDLE);
   }, [commit]);
 
@@ -245,6 +248,7 @@ export function useInstallFlow(): InstallFlow {
     if (current.status !== "review" || applyingRef.current) return null;
     const { request, review } = current;
     if (!review.canApply) return null;
+    const id = requestIdRef.current;
     applyingRef.current = true;
     commit({ status: "applying", request, review });
     try {
@@ -254,10 +258,12 @@ export function useInstallFlow(): InstallFlow {
         planFingerprint: review.plan.plan_fingerprint,
         previewToken: review.plan.preview_token,
       });
+      if (id !== requestIdRef.current) return result;
       setOutcome({ request, result });
       commit(IDLE);
       return result;
     } catch (e) {
+      if (id !== requestIdRef.current) return null;
       const message = errorText(e);
       const kind = classifyApplyError(message);
       commit({ status: "error", request, error: { kind, message, canRepreview: true } });

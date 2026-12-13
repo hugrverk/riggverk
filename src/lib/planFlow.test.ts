@@ -196,6 +196,46 @@ describe("buildPlanFlow", () => {
       expect(flow.writes).toBe(3);
     });
 
+    it.each(["manual", "conflict"] as const)("shows a shared write alongside a %s rule", kind => {
+      const plan = agentPlanOf([
+        op("skills", "update", {
+          details: ["~ ~/.agents/skills (1 skill, 2 files)"],
+          bundled_readers: { 0: ["codex", "opencode"] },
+        }),
+        op("codex_rules", kind),
+      ]);
+      for (const phase of ["review", "applying", "done"] as const) {
+        const flow = buildPlanFlow(plan, { base: PACKS, phase });
+        const reader = flow.agents.find(a => a.id === "codex")!;
+        expect(reader.curve).toBe(phase === "done" ? "written" : "write");
+        expect(reader.sub).toContain(phase === "done" ? "written" : phase === "applying" ? "writing" : "to write");
+        expect(reader.decision).toBe(kind === "conflict");
+        if (kind === "conflict") expect(reader.tone).toBe("conflict");
+        else expect(reader.sub).toContain("manual");
+        expect(flow.writes).toBe(1);
+      }
+    });
+
+    it.each(["+", "~", "-"])("shows every reader of a shared bundled %s once", sign => {
+      const row = op("skills", "update", {
+        details: [`${sign} ~/.agents/skills (1 skill, 2 files)`],
+        bundled_readers: { 0: ["codex", "opencode"] },
+      });
+      const shared = agentPlanOf([row]);
+      expect(buildPlanFlow(shared, { base: PACKS, phase: "review" }).agents.map(a => a.id)).toContain("codex");
+      const mixed = agentPlanOf([row, op("codex_rules", "no_change"), op("claude_rules", "no_change")]);
+      for (const phase of ["review", "applying", "done"] as const) {
+        const flow = buildPlanFlow(mixed, { base: PACKS, phase });
+        expect(flow.writes).toBe(1);
+        for (const id of ["codex", "opencode"]) {
+          expect(flow.agents.find(a => a.id === id)).toMatchObject({
+            chip: null, curve: phase === "done" ? "written" : "write",
+          });
+        }
+        expect(flow.agents.find(a => a.id === "claude")?.curve).toBe("sync");
+      }
+    });
+
     it("give an agent reached only through a shared folder the pack curve's state, not in sync", () => {
       const node = (phase: "review" | "applying" | "done") => {
         const entry = buildPlanFlow(packPlan, { base: PACKS, phase, trace: phase === "applying" ? EMPTY_TRACE : null }).agents.find(a => a.id === "codex")!;
@@ -268,4 +308,17 @@ describe("buildPlanFlow", () => {
     expect(flow.model.offGroup).toBeNull();
     expect(buildPlanFlow(agentPlanOf([op("workspace_bundle", "update")]), { base: BASE, phase: "review" }).agents).toEqual([]);
   });
+});
+
+it("reviews bundled writes together without marking Specialist in sync", () => {
+  const full: FlowModel = {
+    ...BASE,
+    sources: [...BASE.sources, { id: "specialist", kind: "pack", label: "Specialist", state: "ok", items: [], total: 3, notes: [] }],
+    edges: [...BASE.edges, { ...BASE.edges[0]!, id: "specialist>codex", source: "specialist" }],
+  };
+  const flow = buildPlanFlow(PLAN, { base: full, phase: "review" });
+  expect(flow.model.sources.find(s => s.id === "base")).toMatchObject({ label: "Riggverk bundle", total: 28 });
+  expect(flow.sourceSub.specialist).toBeUndefined();
+  expect(flow.model.edges.some(edge => edge.source === "specialist")).toBe(false);
+  expect(full.sources[0]!.total).toBe(25);
 });

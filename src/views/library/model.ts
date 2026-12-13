@@ -177,6 +177,7 @@ export interface LibraryModelInput {
 }
 
 const SHADOWED_TEXT = "A bundled skill has this name, so the bundle wins. Use mine installs yours in its place; or rename it in the pack.";
+const SHADOWED_DISABLED_TEXT = "The bundled skill of this name is disabled, but the bundle still reserves the name. Use mine chooses and enables yours; or use another name.";
 const REPLACES_BUNDLED = "used in place of the bundled skill";
 export const PACK_FOLDER_UNREADABLE = "The pack folder cannot be read.";
 
@@ -234,7 +235,7 @@ export const COMMENT_POLICY_LEVELS: readonly { level: CommentPolicyLevel; name: 
   { level: "off", name: "Off", desc: "No new comments beyond what the language, tooling or repository requires." },
 ];
 
-/** The "Code comments" group: one row per level, the one in use marked, the others offering Use. */
+/** The "Code comments" group: one row per level, the selected level marked, the others offering Use. */
 function commentPolicyGroup(input: LibraryModelInput): LibraryGroup | null {
   const choice = input.commentPolicy;
   if (!choice) return null;
@@ -249,9 +250,9 @@ function commentPolicyGroup(input: LibraryModelInput): LibraryGroup | null {
         key: `comments:${level}`,
         name,
         desc,
-        state: inUse ? { state: "ok" as const, label: "In use" } : undefined,
+        state: inUse ? { state: "ok" as const, label: "Selected" } : undefined,
         verbs: canSet && !inUse ? [{ label: "Use", action: { type: "comment-policy", level } as RowAction }] : [],
-        haystack: haystack(name, desc, "code comments", "comment policy", "rules", inUse ? "in use" : undefined),
+        haystack: haystack(name, desc, "code comments", "comment policy", "rules", inUse ? "selected" : undefined),
       };
     }),
     notes: choice.problem ? [{ key: "comment-policy", label: "comment policy", text: `unavailable: ${choice.problem}` }] : undefined,
@@ -265,7 +266,7 @@ export const ANSWER_STYLE_LEVELS: readonly { level: AnswerStyleLevel; name: stri
   { level: "plain", name: "Plain", desc: "Asks agents for the answer first, short active sentences and numbered steps. A repository's own rules still win." },
 ];
 
-/** The "Answer style" group: one row per level, the one in use marked, the others offering Use. */
+/** The "Answer style" group: one row per level, the selected level marked, the others offering Use. */
 function answerStyleGroup(input: LibraryModelInput): LibraryGroup | null {
   const choice = input.answerStyle;
   if (!choice) return null;
@@ -280,9 +281,9 @@ function answerStyleGroup(input: LibraryModelInput): LibraryGroup | null {
         key: `answers:${level}`,
         name,
         desc,
-        state: inUse ? { state: "ok" as const, label: "In use" } : undefined,
+        state: inUse ? { state: "ok" as const, label: "Selected" } : undefined,
         verbs: canSet && !inUse ? [{ label: "Use", action: { type: "answer-style", level } as RowAction }] : [],
-        haystack: haystack(name, desc, "answer style", "rules", inUse ? "in use" : undefined),
+        haystack: haystack(name, desc, "answer style", "rules", inUse ? "selected" : undefined),
       };
     }),
     notes: choice.problem ? [{ key: "answer-style", label: "answer style", text: `unavailable: ${choice.problem}` }] : undefined,
@@ -296,7 +297,7 @@ export const DECISION_STYLE_LEVELS: readonly { level: DecisionStyleLevel; name: 
   { level: "as_questions", name: "As questions", desc: "Your decisions come as questions, recommended answer first, in the agent's question tool when it has one." },
 ];
 
-/** The "Decisions" group: one row per level, the one in use marked, the others offering Use. */
+/** The "Decisions" group: one row per level, the selected level marked, the others offering Use. */
 function decisionStyleGroup(input: LibraryModelInput): LibraryGroup | null {
   const choice = input.decisionStyle;
   if (!choice) return null;
@@ -311,9 +312,9 @@ function decisionStyleGroup(input: LibraryModelInput): LibraryGroup | null {
         key: `decisions:${level}`,
         name,
         desc,
-        state: inUse ? { state: "ok" as const, label: "In use" } : undefined,
+        state: inUse ? { state: "ok" as const, label: "Selected" } : undefined,
         verbs: canSet && !inUse ? [{ label: "Use", action: { type: "decision-style", level } as RowAction }] : [],
-        haystack: haystack(name, desc, "decisions", "rules", inUse ? "in use" : undefined),
+        haystack: haystack(name, desc, "decisions", "rules", inUse ? "selected" : undefined),
       };
     }),
     notes: choice.problem ? [{ key: "decision-style", label: "decisions", text: `unavailable: ${choice.problem}` }] : undefined,
@@ -362,9 +363,9 @@ function ownRulesGroup(input: LibraryModelInput): LibraryGroup | null {
         key: `own-rules:${source ?? "off"}`,
         name,
         desc: detail ? `${detail} · ${desc}` : desc,
-        state: inUse ? { state: choice.problem ? ("fix" as const) : ("ok" as const), label: choice.problem ? "Cannot be read" : "In use" } : undefined,
+        state: inUse ? { state: choice.problem ? ("fix" as const) : ("ok" as const), label: choice.problem ? "Cannot be read" : "Selected" } : undefined,
         verbs: canSet && !inUse ? [{ label: "Use", action: { type: "own-rules", source } as RowAction }] : [],
-        haystack: haystack(name, desc, "own rules", "rules", inUse ? "in use" : undefined),
+        haystack: haystack(name, desc, "own rules", "rules", inUse ? "selected" : undefined),
       };
     }),
     notes: choice.problem ? [{ key: "own-rules", label: "own rules", text: `unavailable: ${choice.problem}` }] : undefined,
@@ -392,12 +393,22 @@ function canToggle(input: Pick<LibraryModelInput, "skillChoices" | "canToggleSki
   return input.canToggleSkills === true && !!input.skillChoices && !input.skillChoices.problem;
 }
 
-/** "named by ci-triage, security-review": the skills that point to `name`. */
+/** "named by ci-triage, security-review": the enabled skills that point to `name`. */
 function namedByText(input: Pick<LibraryModelInput, "skillChoices">, name: string): string | undefined {
   // An own-property check: a skill may be named like an inherited member ("constructor").
   const namedBy = input.skillChoices?.named_by;
-  const by = namedBy && Object.prototype.hasOwnProperty.call(namedBy, name) ? namedBy[name] ?? [] : [];
+  const disabled = new Set(input.skillChoices?.disabled.map(entry => entry.name) ?? []);
+  const by = (namedBy && Object.prototype.hasOwnProperty.call(namedBy, name) ? namedBy[name] ?? [] : [])
+    .filter(referrer => !disabled.has(referrer));
   return by.length > 0 ? `named by ${by.join(", ")}` : undefined;
+}
+
+/** Whether the bundled skill of `name` is disabled (and not currently replaced by a pack skill). */
+function isBundledDisabled(input: Pick<LibraryModelInput, "skillChoices" | "packLibrary">, name: string): boolean {
+  return (
+    input.skillChoices?.disabled.some(entry => entry.name === name) === true &&
+    input.packLibrary?.choices?.some(entry => entry.name === name && entry.in_use) !== true
+  );
 }
 
 /**
@@ -438,9 +449,10 @@ function withPackChoice(row: LibraryRow, name: string, input: SkillRowInput): Li
       haystack: `${row.haystack} replaced`,
     };
   }
+  const disabled = input.skillChoices?.disabled.some(entry => entry.name === name) === true;
   return {
     ...row,
-    note: `chosen from ${choice.pack}, which has no such skill now · the bundled skill is used`,
+    note: `chosen from ${choice.pack}, which has no such skill now · the bundled skill is ${disabled ? "disabled" : "used"}`,
     verbs: can ? [...row.verbs, { label: "Clear choice", action: { type: "unprefer", name } }] : row.verbs,
   };
 }
@@ -509,12 +521,13 @@ function skillRow(skill: SkillSummary, input: SkillRowInput, indent = false): Li
     }, skill, input);
   }
   if (skill.packState === "shadowed") {
+    const bundledDisabled = isBundledDisabled(input, skill.name);
     return {
       ...base,
       verbs: canPrefer ? [...verbs, { label: "Use mine…", action: { type: "prefer", name: skill.name, pack: skill.packName! } }] : verbs,
-      desc: SHADOWED_TEXT,
-      note: "shadowed · bundle wins",
-      state: { state: "off", label: "Shadowed" },
+      desc: bundledDisabled ? SHADOWED_DISABLED_TEXT : SHADOWED_TEXT,
+      note: bundledDisabled ? "name reserved · bundled skill disabled" : "shadowed · bundle wins",
+      state: { state: "off", label: bundledDisabled ? "Name reserved" : "Shadowed" },
     };
   }
   const label = skill.packState === "missing" ? "Pack missing" : "Needs a fix";
@@ -664,7 +677,7 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
       const disabled = input.skillChoices?.disabled ?? [];
       const bundledDisabled = bundled.filter(skill => disabled.some(entry => entry.name === skill.name)).length;
       const all = bundledToggle(bundled.map(skill => skill.name), disabled.map(entry => entry.name), input.packLibrary);
-      const bundledActions = canToggle(input)
+      const bundledActions = input.packLibrary && !input.packLibrary.record_problem && canToggle(input)
         ? [
             ...(all.enabled.length > 0 ? [{ label: "Disable all", id: "disable-bundled" as const }] : []),
             ...(all.disabled.length > 0 ? [{ label: "Enable all", id: "enable-bundled" as const }] : []),
@@ -739,12 +752,12 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
       return [
         {
           key: "packs",
-          label: "Skill packs",
-          hint: "the bundle wins on a name collision",
+          label: "Personal packs",
+          hint: "Use mine selects a personal copy",
           action: input.canImportSkill && input.dataFolderOk ? { label: "Import skill…", id: "import-skill" } : undefined,
           rows: packRows(input),
           notes: packNoticeLines(input.packLibrary, input.packError),
-          empty: "No packs",
+          empty: "No personal packs",
           emptyPath: input.packLibrary?.folder,
         },
       ];
@@ -760,7 +773,7 @@ export function searchGroups(query: string, input: LibraryModelInput): { topic: 
     topic: topic.id,
     label: topic.label,
     groups: topicGroups(topic.id, input)
-      .map(group => ({ ...group, action: undefined, notes: undefined, rows: group.rows.filter(row => row.haystack.includes(q)).map(row => ({ ...row, indent: false })) }))
+      .map(group => ({ ...group, action: undefined, actions: undefined, notes: undefined, rows: group.rows.filter(row => row.haystack.includes(q)).map(row => ({ ...row, indent: false })) }))
       .filter(group => group.rows.length > 0),
   })).filter(section => section.groups.length > 0);
 }

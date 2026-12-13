@@ -18,6 +18,30 @@ describe("useWorkspaceActions", () => {
     vi.useRealTimers();
   });
 
+  it("keeps the task busy through a workspace reset and drops its old log", async () => {
+    const { result } = renderHook(() => useWorkspaceActions({ setError: vi.fn() }));
+    let finish!: (value: ActionResult) => void;
+    let handle!: Promise<ActionResult | null>;
+    act(() => {
+      handle = result.current.runWsTask({
+        label: "demo", action: "demo", toActionResult: r => r,
+        task: () => new Promise<ActionResult>(resolve => { finish = resolve; }),
+      });
+    });
+    act(() => {
+      result.current.workspaceActionRequestIdRef.current++;
+      result.current.resetTerminalOutput();
+    });
+    expect(result.current.wsRunning).toBe("demo");
+    await act(async () => {
+      finish(okResult);
+      await vi.advanceTimersByTimeAsync(1000);
+      await handle;
+    });
+    expect(result.current.wsRunning).toBeNull();
+    expect(result.current.wsLog).toBeNull();
+  });
+
   it("does not re-render its owner on an animation tick while a task runs", async () => {
     let renders = 0;
     const { result } = renderHook(() => {

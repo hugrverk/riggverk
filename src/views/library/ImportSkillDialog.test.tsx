@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { ImportCandidate, SkillImportPreview, SkillSummary } from "../../types";
+import type { ImportCandidate, SkillChoices, SkillImportPreview, SkillSummary } from "../../types";
 import { ImportSkillDialog } from "./ImportSkillDialog";
 
 beforeAll(() => {
@@ -30,12 +30,12 @@ function candidate(extra: Partial<ImportCandidate> = {}): ImportCandidate {
 
 const SKILLS: SkillSummary[] = [{ id: "tdd", name: "tdd", description: "", path: "", group: "bundled", category: "", risk: "", targets: [], related: [] }];
 
-function renderDialog(preview: SkillImportPreview, routingLines: string[] = []) {
+function renderDialog(preview: SkillImportPreview, routingLines: string[] = [], skillChoices?: SkillChoices | null) {
   const onPreview = vi.fn(async () => preview);
   const onCommit = vi.fn(async () => ({ imported: ["git-context"], updated: [] }));
   const onDone = vi.fn();
   render(
-    <ImportSkillDialog routingLines={routingLines} dropped={null} dragging={false} skills={SKILLS} packsFolder="~/.config/riggverk/packs" onPreview={onPreview} onCommit={onCommit} onDone={onDone} onClose={() => {}} />,
+    <ImportSkillDialog routingLines={routingLines} skillChoices={skillChoices} dropped={null} dragging={false} skills={SKILLS} packsFolder="~/.config/riggverk/packs" onPreview={onPreview} onCommit={onCommit} onDone={onDone} onClose={() => {}} />,
   );
   const previewPath = async (path: string) => {
     fireEvent.change(screen.getByLabelText("Or give its path"), { target: { value: path } });
@@ -89,6 +89,26 @@ describe("ImportSkillDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(onCommit).toHaveBeenCalledWith("t2", ["0"], { "0": "tdd" }, {});
+  });
+
+  it("explains the reserved name and Use mine when importing a skill whose bundled copy is disabled", async () => {
+    const tdd = candidate({ name: "tdd", collision: "bundled", flags: [], description: "Use when driving tests. More." });
+    const choices: SkillChoices = {
+      disabled: [{ name: "tdd", source: "bundle", installed: false }],
+      named_by: {},
+      problem: null,
+    };
+    const { previewPath } = renderDialog({ token: "t-disabled", candidates: [tdd], problems: [], folder: "" }, [], choices);
+    await previewPath("~/.claude/skills/tdd");
+    expect(screen.getByText("new · bundled skill disabled, name reserved")).toBeInTheDocument();
+    expect(screen.queryByText(/bundled tdd stays in use/)).not.toBeInTheDocument();
+    expect(screen.getByText(/bundled tdd is disabled but reserves this name/i)).toBeInTheDocument();
+    expect(screen.getByText(/Use mine… to enable your copy/i)).toBeInTheDocument();
+    expect(screen.getByText("A Use when line can be added after you pick Use mine… on its row.")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Add a routing line" })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Import as"), { target: { value: "my-tdd" } });
+    expect(screen.getByRole("checkbox", { name: "Add a routing line" })).toBeInTheDocument();
   });
 
   it("sends selected routing edits and previews the renamed skill", async () => {

@@ -33,8 +33,8 @@ export interface FlowInspectorProps extends InspectorActions {
   /** Why Install everything cannot start right now, or false. */
   installDisabled: string | false;
   onInstall: () => void;
-  /** Before the first install: how many bundled skills are on, of how many; null while unknown. */
-  bundledChoice?: { on: number; total: number } | null;
+  /** Saved selection, independent of which files are currently installed. */
+  bundledChoice?: { on: number; total: number; label: string } | null;
   /** All bundled skills, none, or the Library to pick them one by one. */
   onBundledChoice?: (choice: "all" | "none" | "choose") => void;
 }
@@ -100,6 +100,7 @@ function HomeView({ props }: { props: FlowInspectorProps }) {
                 <TButton keys={[]} disabled={props.bundledChoice.on === props.bundledChoice.total} onClick={() => props.onBundledChoice?.("all")}>
                   All
                 </TButton>
+                {props.onChoosePacks && <TButton keys={[]} onClick={() => props.onChoosePacks?.("specialist")}>Packs…</TButton>}
                 <TButton keys={[]} onClick={() => props.onBundledChoice?.("choose")}>
                   Choose…
                 </TButton>
@@ -124,7 +125,16 @@ function HomeView({ props }: { props: FlowInspectorProps }) {
             {lastUpdate.status === "rolled_back" && <StatePill state="tip">Undone</StatePill>}
           </div>
           <Receipt lines={receiptLines(lastUpdate, backupCount)} />
+          {lastUpdate.status === "rolled_back" && (
+            <p className="flow-dim">
+              Undo kept your saved choices. The next update uses them.
+              {props.bundledChoice && <b> Saved: {props.bundledChoice.label} · {props.bundledChoice.on} of {props.bundledChoice.total} bundled skills.</b>}
+            </p>
+          )}
           <div className="flow-acts">
+            {lastUpdate.status === "rolled_back" && props.onChoosePacks && (
+              <TButton keys={[]} onClick={() => props.onChoosePacks?.("base")}>Review packs</TButton>
+            )}
             {lastUpdate.undoable && (
               <TButton keys={[]} disabled={props.undoDisabled} onClick={() => props.onUndo(lastUpdate.transaction_id)}>
                 Undo this update…

@@ -1,0 +1,44 @@
+[
+  {
+    "id": "base",
+    "label": "Riggverk Base",
+    "description": "Everyday workflows and grill-me interviews on request. Presets preserve your personal skills.",
+    "groups": [
+      {"label": "Clarify a request", "skills": ["grill-me"]},
+      {"label": "Build & debug", "skills": ["diagnose", "minimal-implementation", "implementation-plan", "frontend-design"]},
+      {"label": "Review & ship", "skills": ["security-review", "release-check", "pr-workflow", "agents-md"]}
+    ]
+  },
+  {
+    "id": "frontend",
+    "label": "Frontend",
+    "description": "Check accessibility, critique screenshots or verify live interactions and user journeys.",
+    "groups": [
+      {"label": "Visual review", "skills": ["accessibility-review", "screenshot-review"]},
+      {"label": "Browser testing", "skills": ["browser-qa", "journey-qa"]}
+    ]
+  },
+  {
+    "id": "delivery",
+    "label": "Delivery",
+    "description": "Investigate CI failures, respond to review, maintain older pull requests and report changes.",
+    "groups": [
+      {"label": "CI & pull requests", "skills": ["ci-triage", "review-response", "pr-modernize"]},
+      {"label": "Communication", "skills": ["release-notes", "status-report"]}
+    ]
+  },
+  {
+    "id": "specialist",
+    "label": "Specialist",
+    "description": "Standard includes research, data, security and agent workflows. Add delegation, retrospectives or test-first work as needed.",
+    "groups": [
+      {"label": "Adversarial", "optional": true, "skills": ["adversarial-implementation", "adversarial-review", "adversarial-test"]},
+      {"label": "Retrospective", "optional": true, "skills": ["retro"]},
+      {"label": "Orchestration", "optional": true, "skills": ["delegate", "orchestrate"]},
+      {"label": "Test-first", "optional": true, "skills": ["tdd"]},
+      {"label": "Research & design", "skills": ["current-docs", "prototype", "zoom-out"]},
+      {"label": "Data & security", "skills": ["database-migrations", "security-audit"]},
+      {"label": "Agent workflows", "skills": ["context-budget", "handoff"]}
+    ]
+  }
+]

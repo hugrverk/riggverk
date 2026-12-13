@@ -15,6 +15,7 @@ import {
   installReviewLabel,
   planFileCount,
   planRowAgent,
+  receiptFileCount,
   summaryTiles,
   type AgentPlanGroup,
   type PlanAgentId,
@@ -24,7 +25,7 @@ import {
 import { buildPlanFlow, type PlanCurve, type PlanPhase } from "../lib/planFlow";
 import { plural } from "../lib/plural";
 import { formatCheckedAt } from "../shell/Sidebar";
-import type { ApplyProgress, InstallAgent } from "../types";
+import type { ApplyProgress, InstallAgent, SetupResult } from "../types";
 import { AgentIcon } from "../ui/agentIcons";
 import { BindingButton } from "../ui/BindingButton";
 import { Pane } from "../ui/Pane";
@@ -97,10 +98,20 @@ function Counts({ counts }: { counts: PlanCounts }) {
  * The summary band: a proportional bar of the kinds, one count tile per kind (the conflict tile the one filled mark),
  * and what applying amounts to. The bar is decoration; the tiles say every number in words.
  */
-function SummaryBand({ counts, rows, phase }: { counts: PlanCounts; rows: readonly PlanRow[]; phase: PlanPhase }) {
+function SummaryBand({
+  counts,
+  rows,
+  phase,
+  result = null,
+}: {
+  counts: PlanCounts;
+  rows: readonly PlanRow[];
+  phase: PlanPhase;
+  result?: SetupResult | null;
+}) {
   const tiles = summaryTiles(counts);
   const safe = counts.create + counts.update + counts.remove;
-  const files = planFileCount(rows);
+  const files = phase === "done" ? receiptFileCount(rows, result) : planFileCount(rows);
   return (
     <div className="plan-band">
       <div className="plan-bar" aria-hidden="true">
@@ -126,7 +137,7 @@ function SummaryBand({ counts, rows, phase }: { counts: PlanCounts; rows: readon
         <b>
           {phase === "done" ? `${plural(safe, "change")} applied` : plural(safe, "safe change")} · {plural(files, "file")}
         </b>
-        <span>{phase === "done" ? "Undo puts the backed-up files back and removes the new ones" : backupSentence(rows)}</span>
+        <span>{phase === "done" ? "Undo restores backups and removes new files. It keeps your saved choices." : backupSentence(rows)}</span>
       </p>
     </div>
   );
@@ -596,7 +607,7 @@ export function InstallPlanPane({
 
       {hasTable && phase && (
         <>
-          <SummaryBand counts={counts} rows={rows} phase={phase} />
+          <SummaryBand counts={counts} rows={rows} phase={phase} result={done?.result ?? null} />
           <div className={cx("plan-split", !showMap && "no-map")}>
             {(showMap || phase !== "review") && (
               <div className="plan-side">
@@ -621,7 +632,7 @@ export function InstallPlanPane({
                   </th>
                   <th scope="col">Change</th>
                   <th scope="col">File</th>
-                  <th scope="col">Why</th>
+                  <th scope="col">{phase === "done" ? "Reason at preview" : "Why"}</th>
                   {columns === 5 && (
                     <th scope="col" className="state">
                       State
@@ -660,7 +671,6 @@ export function InstallPlanPane({
                           <div className="gh">
                             <GroupIcon agent={group.agent} />
                             <span className="gh-name">{group.label}</span>
-                            {group.agent === "shared" && <span className="gh-tag">every agent reads it</span>}
                             {word && <span className={cx("gh-state", `is-${word.tone}`)}>{word.text}</span>}
                             {group.unchanged.length > 0 && <span className="gh-end">{group.unchanged.join(", ")} · unchanged</span>}
                           </div>

@@ -1,3 +1,4 @@
+import type { PackDraft } from "../lib/skillPacks";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { ActionResult } from "../components/TerminalOutput";
@@ -195,7 +196,15 @@ export function useLibraryController({
     activeConfigSourceTypeRef.current = activeConfigSourceType;
   }, [activeConfigSourceType]);
 
-  const libraryDirty = isLibraryDirty(docDirty, rulesDirty, skillDirty);
+  const [packDraft, setDraft] = useState<PackDraft | null>(null);
+  const draftRef = useRef<PackDraft | null>(null);
+  const [savingPack, setSavingPack] = useState(false);
+  const savingPackRef = useRef(false);
+  const setPackDraft = useCallback((draft: PackDraft | null) => {
+    draftRef.current = draft;
+    setDraft(draft);
+  }, []);
+  const libraryDirty = isLibraryDirty(docDirty, rulesDirty, skillDirty) || packDraft !== null;
 
   /**
    * The user confirmed leaving with unsaved changes: both drafts go back to what is saved, so nothing stays marked
@@ -223,6 +232,17 @@ export function useLibraryController({
    * go on, and the draft is then already settled (text typed while Save and continue ran keeps the caller here). `confirmLabel` words the save answer for the way out ("Save and quit").
    */
   const confirmLeave = useCallback(async (confirmLabel = "Save and continue"): Promise<boolean> => {
+    if (savingPackRef.current) return false;
+    if (draftRef.current) {
+      if (!(await confirm({
+        title: "Discard this skill selection?",
+        message: "Your pack choices have not been saved. Keep editing to review them first.",
+        confirmLabel: "Discard selection",
+        cancelLabel: "Keep editing",
+        destructive: true,
+      }))) return false;
+      setPackDraft(null);
+    }
     if (!docDirtyRef.current && !rulesDirtyRef.current && !skillDirtyRef.current) return true;
     const name = docDirtyRef.current ? activeDoc?.title : rulesDirtyRef.current ? activeRulesFile?.label : activeSkillContent?.title;
     const choice = await choose({
@@ -248,7 +268,7 @@ export function useLibraryController({
     // Text typed while the save ran is still unsaved: leaving now would drop it, so the caller stays and may ask again.
     if (saved && (docDirtyRef.current || rulesDirtyRef.current || skillDirtyRef.current)) return false;
     return saved;
-  }, [activeDoc?.title, activeRulesFile?.label, activeSkillContent?.title, choose, discardDrafts]);
+  }, [activeDoc?.title, activeRulesFile?.label, activeSkillContent?.title, choose, discardDrafts, confirm, setPackDraft]);
 
   const setGuardedLibrarySourceType = useCallback(async (type: LibrarySourceType) => {
     if (type === librarySourceType) return;
@@ -256,7 +276,11 @@ export function useLibraryController({
     setLibrarySourceType(type);
   }, [librarySourceType, confirmLeave]);
 
+  const skillsLoadSeqRef = useRef(0);
   const loadSkills = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    if (!isWorkspaceLoadCurrent(generation)) return;
+    const sequence = ++skillsLoadSeqRef.current;
+    const isCurrent = () => sequence === skillsLoadSeqRef.current && isWorkspaceLoadCurrent(generation);
     try {
       const bundled = await invoke<SkillSummary[]>("list_skills");
       // The skills of the user's packs follow the bundled ones. A pack problem never hides the bundle.
@@ -275,7 +299,7 @@ export function useLibraryController({
         choices = null;
       }
       const loaded = [...bundled, ...packSkillSummaries(packs)];
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!isCurrent()) return;
       setPackLibrary(packs);
       setPackError(packFailure);
       setSkillChoices(choices);
@@ -292,7 +316,7 @@ export function useLibraryController({
           setActiveSkillId(persistedId);
           if (!alreadyLoaded) {
             const content = await invoke<DocumentContent>("read_skill", { id: persistedId });
-            if (!isWorkspaceLoadCurrent(generation)) return;
+            if (!isCurrent()) return;
             if (activeSkillIdRef.current !== persistedId) return;
             activeSkillContentIdRef.current = persistedId;
             setActiveSkillContent(content);
@@ -302,7 +326,7 @@ export function useLibraryController({
           activeSkillIdRef.current = first.id;
           setActiveSkillId(first.id);
           const content = await invoke<DocumentContent>("read_skill", { id: first.id });
-          if (!isWorkspaceLoadCurrent(generation)) return;
+          if (!isCurrent()) return;
           if (activeSkillIdRef.current !== first.id) return;
           activeSkillContentIdRef.current = first.id;
           setActiveSkillContent(content);
@@ -314,7 +338,7 @@ export function useLibraryController({
         setActiveSkillContent(null);
       }
     } catch (e) {
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!isCurrent()) return;
       // A failed refresh reports the error but keeps the open skill while it has an unsaved draft.
       if (!skillDirtyRef.current) {
         setSkills([]);
@@ -426,6 +450,37 @@ export function useLibraryController({
     onPacksChanged?.();
     await Promise.all([loadSkills(), agentTemplate ? loadAgentTemplate() : null]);
   }, [agentTemplate, loadAgentTemplate, loadSkills, onPacksChanged]);
+
+  const reviewPackSelection = useCallback(async () => {
+    const draft = draftRef.current;
+    if (!draft || savingPackRef.current) return false;
+    const generation = workspaceLoadGenerationRef.current;
+    const summary = [
+      draft.enable.length ? `Enable ${draft.enable.join(", ")}.` : "",
+      draft.disable.length ? `Disable ${draft.disable.join(", ")}.` : "",
+      "Saving changes your selection. Next, review the file changes before applying. Cancelling that review keeps the saved selection.",
+    ].filter(Boolean).join(" ");
+    if (!(await confirm({ title: "Save this skill selection?", message: summary, confirmLabel: "Save and preview", cancelLabel: "Keep editing" }))) return false;
+    if (draftRef.current !== draft || !isWorkspaceLoadCurrent(generation)) return false;
+    savingPackRef.current = true;
+    setSavingPack(true);
+    try {
+      await invoke("set_bundled_selection", { ...draft });
+      if (!isWorkspaceLoadCurrent(generation)) return false;
+      setPackDraft(null);
+      await reloadChangedPacks();
+      return isWorkspaceLoadCurrent(generation);
+    } catch (e) {
+      if (isWorkspaceLoadCurrent(generation)) {
+        setError(`Save skill selection: ${e}`);
+        await loadSkills();
+      }
+      return false;
+    } finally {
+      savingPackRef.current = false;
+      setSavingPack(false);
+    }
+  }, [confirm, isWorkspaceLoadCurrent, loadSkills, reloadChangedPacks, setError, setPackDraft, workspaceLoadGenerationRef]);
 
   /** Shows one rules file: its refinements become the draft, with nothing unsaved. */
   const applyRulesFile = useCallback((file: RulesFileContent, savedDraft?: string) => {
@@ -561,6 +616,11 @@ export function useLibraryController({
   }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadOwnRules, loadRulesFiles, loadSkills]);
 
   const resetLibraryState = useCallback(() => {
+    skillsLoadSeqRef.current += 1;
+    setPackDraft(null);
+    setSkillChoices(null);
+    setPackLibrary(null);
+    setPackError(null);
     docSaveOpRef.current.invalidate();
     clearActiveRulesFile();
     setRulesFiles([]);
@@ -594,7 +654,7 @@ export function useLibraryController({
     setConfigTemplateContent(null);
     setConfigEditorSources([]);
     setConfigEditorSourceContent(null);
-  }, [clearActiveRulesFile]);
+  }, [clearActiveRulesFile, setPackDraft]);
 
   /** Opens a rules file (or, with null, the bundled base row); asks first when it would drop unsaved refinements. */
   const selectRulesFile = useCallback(async (surface: RulesSurfaceId | null) => {
@@ -953,14 +1013,16 @@ export function useLibraryController({
    * leave or come back. Resolves true once the choice is saved.
    */
   const setSkillsEnabled = useCallback(async (names: string[], enabled: boolean): Promise<boolean> => {
-    if (names.length === 0) return false;
+    if (!names.length || savingPackRef.current || draftRef.current) return false;
+    const generation = workspaceLoadGenerationRef.current;
     if (!enabled) {
       const list = names.join(", ");
       const one = names.length === 1;
       // Own properties only: a skill may be named like an inherited member ("constructor").
       const referrers = skillChoices?.named_by;
+      const disabled = new Set(skillChoices?.disabled.map(entry => entry.name) ?? []);
       const namedBy = [...new Set(names.flatMap(name => (referrers && Object.prototype.hasOwnProperty.call(referrers, name) ? referrers[name] ?? [] : [])))]
-        .filter(name => !names.includes(name))
+        .filter(name => !names.includes(name) && !disabled.has(name))
         .sort();
       const ok = await confirm({
         title: `Disable ${list}?`,
@@ -973,15 +1035,17 @@ export function useLibraryController({
       });
       if (!ok) return false;
     }
+    if (!isWorkspaceLoadCurrent(generation) || savingPackRef.current || draftRef.current) return false;
     try {
       await invoke("set_skills_enabled", { names, enabled });
+      if (!isWorkspaceLoadCurrent(generation)) return false;
       await reloadChangedPacks();
       return true;
     } catch (e) {
-      setError(`${enabled ? "Enable" : "Disable"} skill: ${e}`);
+      if (isWorkspaceLoadCurrent(generation)) setError(`${enabled ? "Enable" : "Disable"} skill: ${e}`);
       return false;
     }
-  }, [confirm, reloadChangedPacks, setError, skillChoices]);
+  }, [confirm, isWorkspaceLoadCurrent, reloadChangedPacks, setError, skillChoices, workspaceLoadGenerationRef]);
 
   /**
    * Turns every bundled skill off or on at once, except a name a pack skill of the user's stands in for (see
@@ -990,21 +1054,30 @@ export function useLibraryController({
    * true once the choice is saved, and true without a write when there is nothing to change.
    */
   const setBundledEnabled = useCallback(async (enabled: boolean, ask = true): Promise<boolean> => {
+    if (draftRef.current || savingPackRef.current) return false;
+    const generation = workspaceLoadGenerationRef.current;
+    const current = () => isWorkspaceLoadCurrent(generation) && !draftRef.current && !savingPackRef.current;
     let toggle;
+    let revision: string;
     try {
       const [bundled, choices, packs] = await Promise.all([
         invoke<SkillSummary[]>("list_skills"),
         invoke<SkillChoices>("list_skill_choices"),
-        invoke<PackLibrary>("list_pack_skills").catch(() => null),
+        invoke<PackLibrary>("list_pack_skills"),
       ]);
+      if (!current()) return false;
       if (choices.problem) throw new Error(choices.problem);
+      if (packs.record_problem || !choices.selection_revision) {
+        throw new Error("Cannot verify personal pack choices. Reload the Library.");
+      }
+      revision = choices.selection_revision;
       toggle = bundledToggle(
         bundled.map(skill => skill.name),
         choices.disabled.map(entry => entry.name),
         packs,
       );
     } catch (e) {
-      setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e instanceof Error ? e.message : e}`);
+      if (current()) setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e instanceof Error ? e.message : e}`);
       return false;
     }
     const names = enabled ? toggle.disabled : toggle.enabled;
@@ -1018,15 +1091,17 @@ export function useLibraryController({
       });
       if (!ok) return false;
     }
+    if (!current()) return false;
     try {
-      await invoke("set_skills_enabled", { names, enabled });
+      await invoke("set_bundled_selection", { enable: enabled ? names : [], disable: enabled ? [] : names, revision });
+      if (!isWorkspaceLoadCurrent(generation)) return false;
       await reloadChangedPacks();
       return true;
     } catch (e) {
-      setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e}`);
+      if (current()) setError(`${enabled ? "Enable" : "Disable"} all bundled skills: ${e}`);
       return false;
     }
-  }, [confirm, reloadChangedPacks, setError]);
+  }, [confirm, isWorkspaceLoadCurrent, reloadChangedPacks, setError, workspaceLoadGenerationRef]);
 
   /**
    * Chooses how much agents comment code, for every harness, then reads the policy and the base template (which carries
@@ -1311,6 +1386,10 @@ export function useLibraryController({
     skillChoices,
     setSkillsEnabled,
     setBundledEnabled,
+    packDraft,
+    setPackDraft,
+    savingPack,
+    reviewPackSelection,
     commentPolicy,
     setCommentPolicy,
     loadCommentPolicy,

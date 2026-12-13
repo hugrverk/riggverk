@@ -96,7 +96,7 @@ For each item, restate the technical claim in one line, then test it:
 - **Push back**: the claim is wrong, the change would break something, or it is out of scope. Evidence, not opinion. A finding that only widens the PR (a path this diff neither changes nor reaches, an edge case with no real consequence, a small performance cost, compatibility or a test nobody needs) is declined in one line and listed as a follow-up. Never decline this way a regression the diff causes, a security or data-loss finding, or anything reached by attacker-chosen input: reproduce it and mark it fix or ask.
 - **Ask**: verifying needs information only the reviewer or the user has, the point conflicts with an earlier decision of the user, or it is a design choice the user owns.
 
-Show the numbered table (item, verdict, evidence, planned change) and let the user confirm verdicts or pick which items to address before editing.
+Show the numbered table (item, verdict, evidence, planned change). If the user already requested fixes, implement the verified items within that scope. Otherwise ask which fixes to make before editing. Leave unresolved choices to the user. Keep separate approvals for running outside code, commits, pushes and posting replies.
 
 ## 5. Fix
 

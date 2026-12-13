@@ -1,6 +1,6 @@
 ---
 name: security-review
-description: Reviews a change for security risks. Use when it touches auth, input, endpoints, payments, uploads, secrets, shell or sensitive data.
+description: Use when reviewing a change for security or privacy risks, including logs, credentials, permissions, input, uploads and file access. Check boundaries and mitigations.
 license: MIT
 metadata:
   category: security

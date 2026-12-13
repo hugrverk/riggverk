@@ -64,7 +64,8 @@ beforeEach(() => {
       if (posture) return posture;
     }
     if (command === "list_setup_history") return history;
-    if (sources && command === "list_skills") return Array.from({ length: sources.skills }, (_, index) => ({ id: `s${index}` }));
+    if (sources && command === "list_skills") return Array.from({ length: sources.skills }, (_, index) => ({ id: `s${index}`, name: `s${index}` }));
+    if (sources && command === "list_skill_choices") return { disabled: [], named_by: {}, problem: null };
     if (sources && command === "list_agent_metadata") {
       return { agents: Array.from({ length: sources.agents }, (_, index) => ({ id: `a${index}`, exists: true })), warnings: [] };
     }
@@ -308,7 +309,7 @@ describe("Overview flow map", () => {
   it("has a source for the base and for each pack, with a held pack named as such", async () => {
     sources = { skills: 24, agents: 6, rules: [], packs: PACKS };
     renderOverview();
-    expect(await within(map() as unknown as HTMLElement).findByRole("button", { name: "Riggverk base, base, 30 items" })).toBeTruthy();
+    expect(await within(map() as unknown as HTMLElement).findByRole("button", { name: "Riggverk base, 24 skills · 30 total, 6 agents" })).toBeTruthy();
     expect(within(map() as unknown as HTMLElement).getByRole("button", { name: "mine, skill pack, 2 items" })).toBeTruthy();
     expect(within(map() as unknown as HTMLElement).getByRole("button", { name: "old-pack, skill pack, 1 item, held" })).toBeTruthy();
   });
@@ -388,6 +389,23 @@ describe("Overview inspector", () => {
     expect(p.install.open).toHaveBeenCalledWith("all", { scope: "start" });
   });
 
+  it("withholds the first-install bulk choice when the pack list fails", async () => {
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: { harness?: InstallAgent }) => {
+      if (command === "list_skills") return [{ id: "tdd", name: "tdd" }];
+      if (command === "list_skill_choices") return { disabled: [], named_by: {}, problem: null };
+      if (command === "list_pack_skills") throw new Error("pack list unavailable");
+      return base(command, args);
+    });
+    const fresh = installationStatus("not_installed", [surfaceStatus("codex_rules", "not_installed"), surfaceStatus("skills", "not_installed")]);
+    await act(async () => {
+      renderOverview({ overview: overviewOf({ workspace: OVERVIEW.entries.workspace!.status, codex: fresh }), enabledHarnessIds: ["codex"], onSetBundledEnabled: vi.fn(), onChooseSkills: vi.fn() });
+    });
+    expect(invokeMock).toHaveBeenCalledWith("list_pack_skills");
+    expect(within(inspector()).queryByRole("group", { name: "Bundled skills" })).toBeNull();
+    expect(within(inspector()).getByRole("button", { name: "Install everything" })).toBeTruthy();
+  });
+
   it("offers all, none or a choice of the bundled skills before the first install", async () => {
     const base = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string, args?: { harness?: InstallAgent }) => {
@@ -404,6 +422,7 @@ describe("Overview inspector", () => {
     renderOverview({ overview: overviewOf({ workspace: OVERVIEW.entries.workspace!.status, codex: fresh }), enabledHarnessIds: ["codex"], onSetBundledEnabled, onChooseSkills });
     // tdd stands in for a pack skill of the user's and is not counted; retro is off.
     const choice = await within(inspector()).findByRole("group", { name: "Bundled skills" });
+    expect(invokeMock).toHaveBeenCalledWith("list_skill_choices", { includeNamedBy: false });
     expect(choice.textContent).toContain("Bundled skills: 1 of 2");
     expect((within(choice).getByRole("button", { name: "All" }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(within(choice).getByRole("button", { name: "None" }));
@@ -587,6 +606,25 @@ describe("Overview last update", () => {
     const { props: p } = renderOverview();
     fireEvent.click(await within(inspector()).findByRole("button", { name: "History" }));
     expect(p.onNavigate).toHaveBeenCalledWith("history");
+  });
+
+  it("keeps the saved preset distinct from restored files and opens the pack review", async () => {
+    history = [entry({ status: "rolled_back", undoable: false })];
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: { harness?: InstallAgent }) => {
+      if (command === "list_skills") return ["diagnose", "browser-qa", "retro"].map(name => ({ id: name, name }));
+      if (command === "list_skill_choices") return { disabled: [{ name: "browser-qa" }, { name: "retro" }], named_by: {} };
+      if (command === "list_agent_metadata") return { agents: [{ exists: true }], warnings: [] };
+      if (command === "list_rules_files") return [{ refinement_lines: 0 }];
+      if (command === "list_pack_skills") return { packs: [], skills: [], ignored: [] };
+      return base(command, args);
+    });
+    const onChoosePacks = vi.fn();
+    renderOverview({ onChoosePacks });
+    expect(await within(inspector()).findByText("Saved: Base only · 1 of 3 bundled skills.")).toBeTruthy();
+    expect(within(map() as unknown as HTMLElement).getByRole("button", { name: "Riggverk base, 1 skill · 3 total, 1 agent, 1 rules file" })).toBeTruthy();
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Review packs" }));
+    expect(onChoosePacks).toHaveBeenCalledWith("base");
   });
 
   it("offers no Undo for an update that is not the newest completed one, or is already undone", async () => {

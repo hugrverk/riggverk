@@ -1,6 +1,6 @@
 ---
 name: zoom-out
-description: Use when code is unfamiliar, before changing it, or when asked how an area fits together or where something is used. Maps the code, its callers, dependencies and data flow.
+description: Use when tracing unfamiliar code before edits, how an area fits, or where something is used. Maps callers, dependencies and flow read-only. Not for bugs (diagnose).
 license: MIT
 metadata:
   category: architecture

@@ -54,7 +54,7 @@ export function useFlowSources({ enabled, refreshKey, scopeKey }: { enabled: boo
       settled(() => invoke<AgentMetadataListResponse>("list_agent_metadata"), hasAgents),
       settled(() => invoke<RulesFileSummary[]>("list_rules_files"), isRulesFiles),
       settled(() => invoke<PackLibrary>("list_pack_skills"), isPackLibrary),
-      settled(() => invoke<SkillChoices>("list_skill_choices"), isSkillChoices),
+      settled(() => invoke<SkillChoices>("list_skill_choices", { includeNamedBy: false }), isSkillChoices),
     ]).then(([skills, agents, rulesFiles, packs, choices]) => {
       if (generation !== generationRef.current) return;
       const disabled = new Set(choices?.disabled.map(entry => entry.name) ?? []);

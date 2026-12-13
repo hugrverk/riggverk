@@ -754,9 +754,154 @@ mod tests {
                 Err(UNUSABLE.to_string())
             );
         }
-        let choices = crate::commands::list_skill_choices().expect("choices");
+        let choices = crate::commands::list_skill_choices(None).expect("choices");
         assert_eq!(choices.problem.as_deref(), Some(UNUSABLE));
         assert!(choices.disabled.is_empty());
+    }
+
+    #[test]
+    fn new_desktop_starts_with_standard_without_creating_the_data_folder() {
+        let env = Env::new("base-default");
+        unsafe { std::env::remove_var("RIGGVERK_WORKSPACE_PATH") };
+        let ws = crate::workspace_layout::default_workspace_to_read().unwrap();
+        assert!(!ws.exists());
+        crate::settings::initialize_skill_profile().unwrap();
+        let initial = crate::commands::list_skill_choices(None).unwrap();
+        let off = crate::disabled_skills::optional_names();
+        assert_eq!(initial.disabled.len(), 7);
+        assert!(off.contains("delegate") && off.contains("orchestrate"));
+        assert!(off.contains("tdd") && off.contains("retro"));
+        assert!(!off.contains("grill-me"));
+        assert!(initial
+            .disabled
+            .iter()
+            .all(|c| c.source == "bundle" && off.contains(&c.name)));
+        assert!(!ws.exists());
+        assert!(crate::disabled_skills::load(&env.ws).unwrap().is_empty());
+        crate::commands::set_bundled_selection(
+            off.into_iter().collect(),
+            vec![],
+            initial.selection_revision,
+        )
+        .unwrap();
+        crate::settings::initialize_skill_profile().unwrap();
+        assert!(crate::disabled_skills::load(&ws).unwrap().is_empty());
+    }
+
+    #[test]
+    fn unavailable_settings_cannot_silently_change_the_default_selection() {
+        let env = Env::new("base-unreadable");
+        let settings = crate::platform_paths::settings_file_path(
+            &crate::platform_paths::PlatformEnv::from_process_env(),
+            crate::platform_paths::Platform::current(),
+        )
+        .unwrap();
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(settings, b"{").unwrap();
+        assert!(crate::disabled_skills::load(&env.ws).is_err());
+    }
+
+    #[test]
+    fn old_data_or_an_existing_specialist_prevents_implicit_removal() {
+        let env = Env::new("base-previous");
+        unsafe { std::env::remove_var("RIGGVERK_WORKSPACE_PATH") };
+        let ws = crate::workspace_layout::default_workspace_to_read().unwrap();
+        fs::create_dir_all(&ws).unwrap();
+        crate::settings::initialize_skill_profile().unwrap();
+        assert!(crate::disabled_skills::load(&ws).unwrap().is_empty());
+        fs::remove_dir(&ws).unwrap();
+        fs::create_dir_all(env.root(SkillRoot::Claude).join("tdd")).unwrap();
+        crate::settings::initialize_skill_profile().unwrap();
+        assert!(crate::disabled_skills::load(&ws).unwrap().is_empty());
+    }
+
+    #[test]
+    fn existing_settings_keep_the_full_selection_even_without_a_choices_file() {
+        let _env = Env::new("base-upgrade");
+        unsafe { std::env::remove_var("RIGGVERK_WORKSPACE_PATH") };
+        crate::settings::save_with_revision_check(Default::default(), None).unwrap();
+        crate::settings::initialize_skill_profile().unwrap();
+        assert!(crate::commands::list_skill_choices(None)
+            .unwrap()
+            .disabled
+            .is_empty());
+    }
+
+    #[test]
+    fn bundled_selection_refuses_a_pack_record_that_became_unreadable() {
+        let env = Env::new("bulk-unreadable");
+        let revision = crate::commands::list_skill_choices(None)
+            .unwrap()
+            .selection_revision;
+        let record =
+            crate::workspace_layout::state_file(&env.ws, crate::skill_sources::PACK_SKILLS_FILE);
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        fs::write(record, "invalid").unwrap();
+        let before = files_below(&env.ws);
+        assert!(
+            crate::commands::set_bundled_selection(vec![], names(&["diagnose"]), revision).is_err()
+        );
+        assert_eq!(files_below(&env.ws), before);
+    }
+
+    #[test]
+    fn bundled_selection_refuses_unbundled_and_ambiguous_names_without_writing() {
+        let env = Env::new("bundled-only");
+        env.pack_skill("mine", "my-notes");
+        let revision = crate::commands::list_skill_choices(None)
+            .unwrap()
+            .selection_revision;
+        let before = files_below(&env.ws);
+        for (enable, disable) in [
+            (vec![], names(&["diagnose", "my-notes"])),
+            (names(&["unknown"]), vec![]),
+            (names(&["tdd"]), names(&["tdd"])),
+        ] {
+            assert!(
+                crate::commands::set_bundled_selection(enable, disable, revision.clone()).is_err()
+            );
+            assert_eq!(files_below(&env.ws), before);
+        }
+    }
+
+    #[test]
+    fn a_pack_draft_is_atomic_and_refuses_a_stale_or_replaced_name() {
+        use crate::commands::{list_skill_choices, set_bundled_selection};
+        let env = Env::new("mixed-draft");
+        env.disable(&["retro", "unknown"]);
+        let first = list_skill_choices(None).unwrap().selection_revision;
+        set_bundled_selection(names(&["retro"]), names(&["tdd"]), first.clone()).unwrap();
+        let before = fs::read(env.disabled_file()).unwrap();
+        assert_eq!(
+            crate::disabled_skills::load(&env.ws)
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            names(&["tdd", "unknown"])
+        );
+        assert!(set_bundled_selection(names(&["tdd"]), vec![], first).is_err());
+        assert_eq!(fs::read(env.disabled_file()).unwrap(), before);
+        env.pack_skill("mine", "diagnose");
+        crate::commands::prefer_pack_skill("diagnose".into(), Some("mine".into())).unwrap();
+        let current = list_skill_choices(None).unwrap().selection_revision;
+        assert!(set_bundled_selection(names(&["tdd"]), names(&["diagnose"]), current).is_err());
+        assert_eq!(fs::read(env.disabled_file()).unwrap(), before);
+    }
+
+    #[test]
+    fn retired_exclusion_returns_only_when_a_pack_supplies_it() {
+        let env = Env::new("retired-exclusion");
+        env.disable(&["raise-the-bar", "missing-pack-skill"]);
+        let choices = crate::commands::list_skill_choices(None).unwrap();
+        assert_eq!(choices.disabled.len(), 1);
+        assert_eq!(choices.disabled[0].name, "missing-pack-skill");
+        assert!(env.sources().is_disabled("raise-the-bar"));
+        env.pack_skill("mine", "raise-the-bar");
+        let choices = crate::commands::list_skill_choices(None).unwrap();
+        assert!(choices
+            .disabled
+            .iter()
+            .any(|entry| { entry.name == "raise-the-bar" && entry.source == "pack:mine" }));
     }
 
     #[test]
@@ -766,7 +911,7 @@ mod tests {
         env.pack_skill("mine", "my-checklist");
         env.apply();
         set_skills_enabled(names(&["my-checklist", "tdd"]), false).expect("disable");
-        let choices = list_skill_choices().expect("choices");
+        let choices = list_skill_choices(None).expect("choices");
         let listed: Vec<(&str, &str, bool)> = choices
             .disabled
             .iter()
@@ -779,13 +924,13 @@ mod tests {
 
         // The pack goes: the name stays disabled and is listed as not in the catalog.
         fs::remove_dir_all(env.ws.join("packs")).expect("remove packs");
-        let choices = list_skill_choices().expect("choices");
+        let choices = list_skill_choices(None).expect("choices");
         assert_eq!(choices.disabled[0].name, "my-checklist");
         assert_eq!(choices.disabled[0].source, "unknown");
         assert!(env.sources().is_disabled("my-checklist"));
 
         set_skills_enabled(names(&["my-checklist"]), true).expect("enable");
-        let choices = list_skill_choices().expect("choices");
+        let choices = list_skill_choices(None).expect("choices");
         assert_eq!(
             choices
                 .disabled
@@ -802,7 +947,7 @@ mod tests {
     #[test]
     fn named_by_lists_the_ci_skill_for_diagnose() {
         let env = Env::new("named-by");
-        let choices = crate::commands::list_skill_choices().expect("choices");
+        let choices = crate::commands::list_skill_choices(None).expect("choices");
         let by = choices.named_by.get("diagnose").expect("diagnose is named");
         assert!(by.contains(&"ci-triage".to_string()), "{by:?}");
         assert!(!by.contains(&"diagnose".to_string()), "not by itself");
@@ -811,6 +956,17 @@ mod tests {
         assert_eq!(by, &sorted);
         assert!(choices.problem.is_none());
         assert!(choices.disabled.is_empty());
+
+        env.disable(&["tdd"]);
+        let full = crate::commands::list_skill_choices(None).expect("choices");
+        let skipped = crate::commands::list_skill_choices(Some(false)).expect("choices");
+        assert!(!full.named_by.is_empty());
+        assert!(skipped.named_by.is_empty());
+        assert!(full.problem.is_none());
+        assert_eq!(skipped.problem, full.problem);
+        assert_eq!(full.disabled.len(), 1);
+        assert_eq!(full.disabled[0].name, "tdd");
+        assert_eq!(skipped.disabled, full.disabled);
         drop(env);
     }
 

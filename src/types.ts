@@ -981,6 +981,7 @@ export interface PlannedOperation {
   manual_step?: string | null;
   /** Skills surface only: the pack skills among `details`, per line and pack. */
   pack_writes?: PackWrite[];
+  bundled_readers?: Record<number, InstallAgent[]>;
 }
 
 /** The skills of one pack that one detail line of the skills surface creates, updates or removes, or keeps because they were edited (a `!` line). */
@@ -1089,6 +1090,9 @@ export interface DisabledSkillChoice {
 
 /** Which skills are disabled, and which skills name each skill (`list_skill_choices`). */
 export interface SkillChoices {
+  /** The server binds a pack draft to these choices, skill sources and data folder. */
+  selection_revision?: string;
+  destinations?: Partial<Record<InstallAgent, string[]>> | null;
   disabled: DisabledSkillChoice[];
   /** Skill name to the skills whose `SKILL.md` names it in backticks. */
   named_by: Record<string, string[]>;

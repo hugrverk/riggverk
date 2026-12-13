@@ -6,7 +6,7 @@ Core behavior:
 - Prefer repository reality over memory, stale docs, or assumptions.
 - Inspect relevant files before implementation.
 - Use available skills when they match the task.
-- Delegate to subagents when that reduces risk, context load, or verification burden.
+- Delegate only when requested by the user and useful for investigation or verification.
 - Keep work bounded to the user's request.
 - Prefer small, safe diffs and existing project patterns.
 - Never print secrets or edit credential-bearing files.

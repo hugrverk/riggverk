@@ -1,6 +1,6 @@
 ---
 name: diagnose
-description: Finds root cause for bugs, failures, flakes, slowness or regressions. Use when the cause is unknown, before editing code. Not for test-first work (tdd).
+description: Use when tracking down a bug, flaky failure, stale state, regression or slowdown. Reproduce the symptom and isolate the cause before proposing a fix.
 license: MIT
 metadata:
   category: diagnosis
@@ -40,6 +40,7 @@ Commands, outputs, logs, and captured artifacts you show must carry no secrets. 
 3. **Reproduce and minimise.**
    - Run the loop until the failure is observed and matches the user's symptom, not a nearby one.
    - Cut inputs, setup, and code path one at a time, re-running after each cut, until every remaining element is load-bearing.
+   - For asynchronous failures, vary start order as well as completion order. Check whether an obsolete caller can supersede current work before its first await. Cover both success and failure.
    - Keep the original full-path repro for final verification.
    - For regressions, find the last known-good commit or version. Bisect only with a scriptable loop, in a clean temporary worktree, and only after the user approves it; `git bisect` moves HEAD and must not run in the user's working tree.
 
@@ -55,7 +56,7 @@ Commands, outputs, logs, and captured artifacts you show must carry no secrets. 
    - For performance bugs, measure first: baseline timing, profiler, query plan, or benchmark.
 
 6. **Fix.**
-   - If a test seam already exists at the call site (see `tdd`), turn the minimised repro into a failing test first, watch it fail, apply the smallest fix, then watch it pass.
+   - If a test seam already exists at the call site, turn the minimised repro into a failing test first, watch it fail, apply the smallest fix, then watch it pass.
    - If no such seam or test setup exists, do not build test infrastructure unprompted: fix, verify with the original loop, and record the missing seam as a gap.
 
 7. **Verify and clean up.**

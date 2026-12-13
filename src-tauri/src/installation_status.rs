@@ -509,7 +509,7 @@ fn refusal_phrase(refusal: crate::light_mcp::Refusal) -> &'static str {
 /// Status line for Claude's `settings.json`; `None` for every other artifact and for states the
 /// generic line already covers. Fixed phrases only, never text of the file. While only the
 /// attribution target is on, the lines are those from before the overrides existed; a removal
-/// names the group whose target is off.
+/// distinguishes a disabled group from a retired skill.
 fn claude_settings_detail(
     planned: &setup_transaction::PlannedArtifact,
     workspace_root: &Path,
@@ -573,7 +573,7 @@ fn claude_settings_detail(
             {
                 parts.push("turns on Code Mode · sets env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE in ~/.claude/settings.json · other settings stay".to_string());
             }
-            // Only groups whose targets are off lose values; with all off, the surface is off.
+            // A retired override goes away even if the group stays enabled.
             if !leaves.removed.is_empty() {
                 let removes = |is: fn(&str) -> bool| leaves.removed.iter().any(|path| is(path));
                 let mut off = Vec::new();
@@ -582,19 +582,26 @@ fn claude_settings_detail(
                         off.push("attribution off");
                     }
                     if removes(crate::claude_settings::is_override) {
-                        off.push("skill overrides off");
+                        if wanted.overrides {
+                            parts.push(
+                                "removes the retired skill override at the next update".into(),
+                            );
+                        } else {
+                            off.push("skill overrides off");
+                        }
                     }
                     if removes(crate::claude_settings::is_code_mode) {
                         off.push("Code Mode off");
                     }
-                }
-                if off.is_empty() {
+                } else {
                     off.push("off");
                 }
-                parts.push(format!(
-                    "{} · Riggverk's values are removed at the next update",
-                    off.join(" · ")
-                ));
+                if !off.is_empty() {
+                    parts.push(format!(
+                        "{} · Riggverk's values are removed at the next update",
+                        off.join(" · ")
+                    ));
+                }
             }
             (!parts.is_empty()).then(|| parts.join(" · "))
         }

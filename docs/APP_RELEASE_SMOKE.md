@@ -15,6 +15,16 @@ npm run tauri dev        # or open the built bundle from this shell
 
 The digit keys below are fixed: `1` Overview, `2`-`5` the primary agents Codex, OpenCode, Antigravity, Claude, `6` History, `7` Library, `8` Settings. Copilot, Pi, Kilo, Antigravity and Grok are off by default (`4` does nothing until Antigravity is on). The best-effort agents Cursor, Copilot, Pi, Kilo and Grok sit under a **Best effort** label after the primary ones and have no digit (they open from the sidebar or with `:cursor`, `:copilot`, `:pi`, `:kilo`, `:grok`); each of their pages shows a **Best effort** line under its name, and Settings tags their switches. The page names (Overview, agent pages, History, Library, Settings) are the sidebar's.
 
+## Pack selection on a fresh and an existing profile
+
+- [ ] Start with a new isolated home and no workspace override. Compare names and counts with `src/lib/skillPackages.json`. Standard selects all groups without the optional flag. Opening the app leaves the data folder absent.
+- [ ] Choose Base only. Verify the exact Base set. Enable Frontend and Delivery separately and check the union after each step. Standard restores the initial set. All bundled selects the full catalog. Exclude personal replacements from these counts.
+- [ ] Open Packs from Overview. Turn on Adversarial, verify a pending change for each member, inspect a shared destination, then discard. Filter the pack by name and repeat using the visible matches.
+- [ ] Save and preview a mixed selection. Cancel file review. The choices persist across restart and no agent files changed. Apply after reviewing again. The receipt and History agree on file counts.
+- [ ] Repeat with old settings, a personal override and disabled names. The upgrade keeps those choices. Switching presets leaves personal skills intact. A stale selection must refuse to save.
+- [ ] Apply Base only over Standard and undo the update. Verify that the original files return, Overview still names Base only as the saved selection and Review packs opens the Base group. Select Standard again and verify the review has no changes.
+- [ ] For older full-catalog journeys and the tdd editing checks below, select All on Overview before installing.
+
 ## 1. Preflight
 
 - [ ] `git status --short` is clean; commit and branch noted for the report
@@ -22,6 +32,10 @@ The digit keys below are fixed: `1` Overview, `2`-`5` the primary agents Codex, 
 - [ ] `npm run tauri build` succeeds (skip if the environment cannot build bundles)
 - [ ] No secrets, private keys, names, or credential-bearing data in `resources/default-workspace/`
 - [ ] `./scripts/release-size-report.sh` sizes are in the expected range
+
+### Optional OpenCode check after a CLI change
+
+Use a wrapper that runs OpenCode in a throwaway home with isolated config and data directories. Set `RIGGVERK_LIVE_OPENCODE` to the wrapper path and `RIGGVERK_LIVE_AGENT` to an agent that setup provides. Run `cargo test --manifest-path src-tauri/Cargo.toml --locked live_default_agent_probe -- --ignored`. Confirm one test passes. It checks version detection, a known agent and a missing agent without a model call. Record a skip if the CLI is unavailable.
 
 ## 2. Launch and shell
 

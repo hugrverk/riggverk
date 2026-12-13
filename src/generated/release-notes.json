@@ -1,6 +1,41 @@
 {
   "releases": [
     {
+      "version": "2026.12.5",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Choose a preset in Library → Packs. Base only selects 9 skills, including `grill-me` for interviews on request. Standard selects 25 on a fresh setup. All bundled selects 32. Your own skills and replacements keep their settings.",
+            "Follow the paths from each pack to the agents that can use it. Filter a pack to change just the visible skills, then review the selection before saving.",
+            "Claude Code offers an optional Code Mode setting. It starts off. Preview the change before applying it.",
+            "The optional Orchestration group pairs `delegate` with `orchestrate`. When you ask for delegation, the worker can use Antigravity through `agy`."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Keyboard help now shows the correct Antigravity shortcut. Press 4 when Antigravity is enabled.",
+            "Overview separates the Base skill count from the total that includes roles and rules. When Riggverk cannot read your choices, it omits uncertain counts.",
+            "Changing data folders closes the old install review. Old health checks can no longer replace newer results or reappear after you turn an agent off.",
+            "Library checks the current folder and pack choices before saving bulk changes. It blocks conflicting edits while you have a draft.",
+            "The review map counts a shared skill update once and shows every affected agent, even when a separate file has a conflict.",
+            "Riggverk restricts access to new pack backup files to their owner on macOS and Linux. Undo checks the Claude settings paths in the backup record before writing.",
+            "Riggverk can recognize a retired skill from an earlier release even when its installation record is missing. It leaves edited copies alone."
+          ]
+        },
+        {
+          "title": "Other",
+          "items": [
+            "Save and preview stores your choices. Apply writes the files. Cancelling the review or undoing an update keeps your saved choices. After Undo, use Review packs to check what the next update will use.",
+            "Riggverk retires `raise-the-bar`. The update removes verified copies and any unchanged Claude override Riggverk recorded for it. Other skill overrides keep their settings.",
+            "Updated descriptions help agents choose a workflow. Claude Code uses fewer routing lines. The optional `tdd` skill starts on a request such as “test first”.",
+            "Plain answers and decision prompts use shorter instructions. Riggverk recognizes the previous wording when you move edits out of a managed block."
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.12.4",
       "sections": [
         {

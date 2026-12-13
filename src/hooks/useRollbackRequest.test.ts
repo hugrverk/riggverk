@@ -72,7 +72,7 @@ describe("useRollbackRequest", () => {
     expect(t.confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: "roll back" }));
     // The run is named by what it did and when, with the restored count; the id and the engine's sentence stay out of it.
     const message = (t.confirm.mock.calls[0]![0] as ConfirmConfig).message as string;
-    expect(message).toMatch(/^Undo Updated Claude \(.+\)\? This restores 2 items from the backup\.$/);
+    expect(message).toMatch(/^Undo Updated Claude \(.+\)\? This restores 2 items from the backup\. Your saved skill and rule choices stay the same\.$/);
     expect(message).not.toContain("1710000000000");
     expect(message).not.toMatch(/dry run|artifact/i);
     expect(t.runRollback).toHaveBeenCalledWith("1710000000000");
@@ -84,14 +84,14 @@ describe("useRollbackRequest", () => {
     invokeMock.mockImplementation(async (command: string) => (command === "list_setup_history" ? [install] : dryRun()));
     const onlyCreated = setup();
     await onlyCreated.request();
-    expect((onlyCreated.confirm.mock.calls[0]![0] as ConfirmConfig).message).toMatch(/\? This removes the 2 files it created\.$/);
+    expect((onlyCreated.confirm.mock.calls[0]![0] as ConfirmConfig).message).toMatch(/\? This removes the 2 files it created\. Your saved skill and rule choices stay the same\.$/);
 
     const mixed = { ...install, changes: [created("~/.claude/skills/a/SKILL.md"), historyEntry("x").changes[0]!] };
     invokeMock.mockImplementation(async (command: string) => (command === "list_setup_history" ? [mixed] : dryRun()));
     const both = setup();
     await both.request();
     expect((both.confirm.mock.calls[0]![0] as ConfirmConfig).message).toMatch(
-      /\? This removes the 1 file it created and restores 1 item from the backup\.$/,
+      /\? This removes the 1 file it created and restores 1 item from the backup\. Your saved skill and rule choices stay the same\.$/,
     );
   });
 
@@ -102,7 +102,7 @@ describe("useRollbackRequest", () => {
     });
     const t = setup();
     await t.request();
-    expect((t.confirm.mock.calls[0]![0] as ConfirmConfig).message).toBe("Undo the update? This restores 1 item from the backup.");
+    expect((t.confirm.mock.calls[0]![0] as ConfirmConfig).message).toBe("Undo the update? This restores 1 item from the backup. Your saved skill and rule choices stay the same.");
     expect(t.runRollback).toHaveBeenCalledWith("1710000000000");
   });
 

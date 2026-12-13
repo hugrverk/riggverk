@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Runs Cloudflare's six-phase security audit of a whole codebase. Use when explicitly asked to audit or pen-test a codebase. Not for one change (security-review).
+description: Use when explicitly asked for a codebase-wide security audit or its audit plan. Cover scope, evidence and reporting. Use security-review for one change.
 license: MIT
 compatibility: Full audit mode needs subagents, and Node.js for the bundled validators.
 metadata:

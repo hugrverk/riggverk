@@ -17,7 +17,10 @@ Harnesses can still contact their vendors (model catalogs, telemetry) with a pla
 Not part of release-check.sh: it depends on the installed harnesses and their output formats. Run
 it before a release and after upgrading a harness (docs/MAINTAINING.md).
 
-Exit codes: 0 pass, 1 a default setup does not list the kit in full, 2 the probe itself is invalid
+Codex checks default names and explicit-only policy separately. When it omits all descriptions,
+the probe requests them for one comparison and the small-budget control.
+
+Exit codes: 0 pass, 1 an unexpected listing or description, 2 the probe itself is invalid
 (a harness is missing, a control failed, a model was retired, or the output was unreadable).
 """
 
@@ -352,14 +355,40 @@ def probe_codex(binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill]
             argv += ["-c", item]
         return parse_codex_prompt(box.run([*argv, "probe"]), kit)
 
+    # The canonical policy file has exactly this form (check-skill-routing.py).
+    explicit = set()
+    for name in kit:
+        policy = skills_dir / name / "agents/openai.yaml"
+        if policy.is_file() and policy.read_text(encoding="utf-8") == "policy:\n  allow_implicit_invocation: false\n":
+            explicit.add(name)
+    if explicit:
+        report.lines.append(f"  explicit only: {', '.join(sorted(explicit))}")
+    expected = {name: skill for name, skill in kit.items() if name not in explicit}
+
     empty = prompt(empty_box)
     require_empty(empty, "codex")
-    require_shortened(prompt(kit_box, "skills.max_context_tokens=1000"), "codex")
     listing = prompt(kit_box)
     require_kit_visible(listing, "codex")
     report.record(CODEX_DEFAULT_MODEL, listing)
     report.record_size("characters in the whole prompt", listing, empty)
-    report.failures += [f"codex: {problem}" for problem in not_listed_in_full(kit, listing.statuses, honors_user_only=False)]
+
+    # Codex can intentionally show only paths even for one skill. Check the actual
+    # default names before asking for full text so a missing row cannot be masked.
+    config = []
+    visible = set(listing.statuses)
+    if set(listing.statuses.values()) == {NAME_ONLY}:
+        config = ["features.omit_skill_descriptions=false"]
+        listing = prompt(kit_box, *config)
+        require_kit_visible(listing, "codex")
+        report.record("descriptions enabled", listing)
+        for name in sorted((expected.keys() - visible) & listing.statuses.keys()):
+            report.failures.append(f"codex: {name}: missing by default")
+    for name in sorted(explicit & (visible | listing.statuses.keys())):
+        report.failures.append(f"codex: {name}: explicit-only but listed")
+    short = prompt(kit_box, *config, "skills.max_context_tokens=1000")
+    require_shortened(short, "codex")
+    report.record("small budget control", short)
+    report.failures += [f"codex: {problem}" for problem in not_listed_in_full(expected, listing.statuses, honors_user_only=False)]
 
 
 def opencode_version(binary: str, box: Sandbox) -> tuple[int, str]:

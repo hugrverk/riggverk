@@ -1632,8 +1632,12 @@ pub fn snapshot_record(workspace_root: &Path, backup_dir: &Path) -> Result<(), S
         // A link, a folder, an oversized file: not ours to restore.
         _ => return Ok(()),
     };
-    crate::safe_filesystem::write_regular_file_atomic(&backup_dir.join(name), &raw, backup_dir)
-        .map_err(|e| format!("back up pack skills: {e}"))
+    crate::safe_filesystem::write_private_regular_file_atomic(
+        &backup_dir.join(name),
+        &raw,
+        backup_dir,
+    )
+    .map_err(|e| format!("back up pack skills: {e}"))
 }
 
 /// Puts `pack-skills.json` back as [`snapshot_record`] saved it. A transaction without a snapshot

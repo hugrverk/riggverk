@@ -217,7 +217,15 @@ function installBackend() {
         return Promise.resolve({ id, title: id, path: `skills/${id}/SKILL.md`, section: "", source: "curated", content: `# ${id} skill\n\nBody of ${id}.` });
       }
       case "list_skill_choices":
-        return Promise.resolve(fixture.choices);
+        return Promise.resolve({ selection_revision: "current", ...fixture.choices });
+      case "set_bundled_selection": {
+        const enable = args!.enable as string[];
+        const disable = args!.disable as string[];
+        const kept = fixture.choices.disabled.filter(entry => !enable.includes(entry.name));
+        const added = disable.map(name => ({ name, source: "bundle", installed: true }));
+        fixture.choices = { ...fixture.choices, disabled: [...kept, ...added] };
+        return Promise.resolve(null);
+      }
       case "set_skills_enabled": {
         const names = args!.names as string[];
         const kept = fixture.choices.disabled.filter(entry => !names.includes(entry.name));
@@ -590,11 +598,11 @@ describe("Library topics", () => {
     expect(screen.getAllByText("routing.md")).toHaveLength(1);
   });
 
-  it("says No packs with the packs folder when there are none", async () => {
+  it("says No personal packs with the packs folder when there are none", async () => {
     fixture.packs = { folder: "~/.config/riggverk/packs", packs: [], skills: [], ignored: [] };
     await renderLibrary();
     await goToTopic("Packs");
-    expect(screen.getByText("No packs")).toBeTruthy();
+    expect(screen.getByText("No personal packs")).toBeTruthy();
     expect(screen.getByText("~/.config/riggverk/packs")).toBeTruthy();
     expect(tab("Packs").getAttribute("aria-describedby")).toBeNull();
   });
@@ -1249,6 +1257,67 @@ describe("Library disabled skills", () => {
     await waitFor(() => expect(within(bundledRow("tdd")).getByRole("button", { name: "Disable" })).toBeTruthy());
   });
 
+  it("keeps individual skill actions but hides global actions in search results", async () => {
+    fixture.choices = { disabled: [{ name: "tdd", source: "bundle", installed: false }], named_by: {}, problem: null };
+    await renderLibrary({ topic: "skills" });
+    await waitFor(() => expect(bundledSection().getByRole("button", { name: "Enable all" })).toBeTruthy());
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "tdd" } });
+    expect(within(bundledRow("tdd")).getByRole("button", { name: "Enable" })).toBeTruthy();
+    expect(bundledSection().queryAllByRole("button", { name: /^(Enable|Disable) all$/ })).toHaveLength(0);
+  });
+
+  it("omits already disabled referrers from the Disable dialog and disabled row note", async () => {
+    fixture.choices = {
+      disabled: [
+        { name: "adversarial-test", source: "bundle", installed: true },
+        { name: "adversarial-implementation", source: "bundle", installed: true },
+      ],
+      named_by: { tdd: ["adversarial-test", "adversarial-implementation"] },
+      problem: null,
+    };
+    await renderLibrary({ topic: "skills" });
+    const disable = await waitFor(() => within(bundledRow("tdd")).getByRole("button", { name: "Disable" }));
+    fireEvent.click(disable);
+    const dialog = await screen.findByRole("dialog", { name: "Disable tdd?" });
+    expect(dialog.textContent).not.toContain("Named by");
+    expect(dialog.textContent).not.toContain("adversarial-test");
+    expect(dialog.textContent).not.toContain("adversarial-implementation");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disable" }));
+    await waitFor(() => expect(within(bundledRow("tdd")).getByText("Disabled")).toBeTruthy());
+    expect(bundledRow("tdd").textContent).not.toContain("named by");
+    expect(bundledRow("tdd").textContent).not.toContain("adversarial-test");
+    expect(bundledRow("tdd").textContent).not.toContain("adversarial-implementation");
+  });
+
+  it("shows a reserved name in Packs when the bundled skill is disabled", async () => {
+    fixture.choices = { disabled: [{ name: "tdd", source: "bundle", installed: false }], named_by: {}, problem: null };
+    await renderLibrary({ topic: "packs" });
+    expect(within(rowOf("tdd")).getByText("Name reserved")).toBeTruthy();
+    expect(within(rowOf("tdd")).queryByText("shadowed · bundle wins")).toBeNull();
+  });
+
+  it("withholds bulk actions and commands when the pack list fails", async () => {
+    fixture.packListFails = true;
+    fixture.choices = { disabled: [{ name: "tdd", source: "bundle", installed: false }], named_by: {}, problem: null };
+    renderInFrame(<Harness topic="skills" />, { view: "library" });
+    await screen.findByRole("heading", { name: "Bundled" });
+    expect(within(bundledRow("tdd")).getByRole("button", { name: "Enable" })).toBeTruthy();
+    expect(bundledSection().queryByRole("button", { name: "Disable all" })).toBeNull();
+    expect(bundledSection().queryByRole("button", { name: "Enable all" })).toBeNull();
+    run("disable --bundled");
+    expect(await screen.findByText(/bundled skills cannot be disabled now/)).toBeTruthy();
+    expect(callsTo("set_skills_enabled")).toEqual([]);
+  });
+
+  it("blocks both bulk actions and the command on an unreadable pack record", async () => {
+    fixture.packs = { ...fixture.packs, record_problem: "unreadable" };
+    await renderLibrary({ topic: "skills" });
+    expect(bundledSection().queryByRole("button", { name: "Disable all" })).toBeNull();
+    run("disable --bundled");
+    expect(await screen.findByText(/bundled skills cannot be disabled now/)).toBeTruthy();
+    expect(callsTo("set_bundled_selection")).toEqual([]);
+  });
+
   it("Disable all asks once, leaves a name a pack skill stands in for, and Enable all goes back without asking", async () => {
     fixture.packs = { ...fixture.packs, choices: [{ name: "tdd", pack: "mine", in_use: true }] };
     await renderLibrary({ topic: "skills" });
@@ -1258,13 +1327,13 @@ describe("Library disabled skills", () => {
     const dialog = await screen.findByRole("dialog", { name: "Disable the bundled skill?" });
     expect(dialog.textContent).toContain("The skills of your packs stay. Enable all brings them back.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Disable all" }));
-    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([{ names: ["diagnose"], enabled: false }]));
+    await waitFor(() => expect(callsTo("set_bundled_selection")).toEqual([{ enable: [], disable: ["diagnose"], revision: "current" }]));
     const enable = await waitFor(() => bundledSection().getByRole("button", { name: "Enable all" }));
     expect(bundledSection().queryByRole("button", { name: "Disable all" })).toBeNull();
     fireEvent.click(enable);
-    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([
-      { names: ["diagnose"], enabled: false },
-      { names: ["diagnose"], enabled: true },
+    await waitFor(() => expect(callsTo("set_bundled_selection")).toEqual([
+      { enable: [], disable: ["diagnose"], revision: "current" },
+      { enable: ["diagnose"], disable: [], revision: "current" },
     ]));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -1275,7 +1344,7 @@ describe("Library disabled skills", () => {
     run("disable --bundled");
     const dialog = await screen.findByRole("dialog", { name: "Disable all 2 bundled skills?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Disable all" }));
-    await waitFor(() => expect(callsTo("set_skills_enabled")).toEqual([{ names: ["diagnose", "tdd"], enabled: false }]));
+    await waitFor(() => expect(callsTo("set_bundled_selection")).toEqual([{ enable: [], disable: ["diagnose", "tdd"], revision: "current" }]));
   });
 
   it("`:disable a b` disables both", async () => {
@@ -1335,13 +1404,13 @@ describe("Library code comments", () => {
     return within(screen.getByRole("heading", { name: "Code comments" }).closest("section")!);
   }
 
-  it("lists the three levels under Rules with the one in use marked", async () => {
+  it("lists the three levels under Rules with the selected level marked", async () => {
     await renderLibrary();
     await screen.findByRole("heading", { name: "Code comments" });
     const group = commentsGroup();
     expect(group.getByText("for every harness · the next Update changes the rules")).toBeTruthy();
     for (const name of ["Harness default", "Minimal", "Off"]) expect(group.getByText(name)).toBeTruthy();
-    expect(within(rowOf("Harness default")).getByText("In use")).toBeTruthy();
+    expect(within(rowOf("Harness default")).getByText("Selected")).toBeTruthy();
     expect(within(rowOf("Harness default")).queryByRole("button", { name: "Use" })).toBeNull();
     expect(within(rowOf("Minimal")).getByText(/Comments only what the code cannot show/)).toBeTruthy();
     expect(within(rowOf("Off")).getByRole("button", { name: "Use" })).toBeTruthy();
@@ -1353,7 +1422,7 @@ describe("Library code comments", () => {
     const templateReads = callsTo("read_agent_template").length;
     fireEvent.click(within(rowOf("Minimal")).getByRole("button", { name: "Use" }));
     await waitFor(() => expect(callsTo("set_comment_policy")).toEqual([{ level: "minimal" }]));
-    await waitFor(() => expect(within(rowOf("Minimal")).getByText("In use")).toBeTruthy());
+    await waitFor(() => expect(within(rowOf("Minimal")).getByText("Selected")).toBeTruthy());
     expect(within(rowOf("Harness default")).getByRole("button", { name: "Use" })).toBeTruthy();
     expect(callsTo("get_comment_policy").length).toBeGreaterThanOrEqual(2);
     expect(callsTo("read_agent_template").length).toBeGreaterThan(templateReads);
@@ -1366,7 +1435,7 @@ describe("Library code comments", () => {
     const problem = await screen.findByRole("group", { name: "Comment policy problem" });
     expect(problem.textContent).toContain("unavailable: comment-policy.json cannot be read; fix or remove it");
     expect(commentsGroup().queryByRole("button", { name: "Use" })).toBeNull();
-    expect(commentsGroup().queryByText("In use")).toBeNull();
+    expect(commentsGroup().queryByText("Selected")).toBeNull();
   });
 
   it("after a refused Use, reads the policy again: the problem shows and no level is offered", async () => {
@@ -1377,7 +1446,7 @@ describe("Library code comments", () => {
     const problem = await screen.findByRole("group", { name: "Comment policy problem" });
     expect(problem.textContent).toContain("unavailable: comment-policy.json cannot be read; fix or remove it");
     expect(commentsGroup().queryByRole("button", { name: "Use" })).toBeNull();
-    expect(commentsGroup().queryByText("In use")).toBeNull();
+    expect(commentsGroup().queryByText("Selected")).toBeNull();
   });
 
   it("finds the levels by search", async () => {
@@ -1401,7 +1470,7 @@ describe("Library answer style", () => {
     return row;
   }
 
-  it("lists the two levels under Rules, right under Code comments, with the one in use marked", async () => {
+  it("lists the two levels under Rules, right under Code comments, with the selected level marked", async () => {
     await renderLibrary();
     await screen.findByRole("heading", { name: "Answer style" });
     const headings = screen.getAllByRole("heading").map(heading => heading.textContent);
@@ -1409,7 +1478,7 @@ describe("Library answer style", () => {
     const group = answersGroup();
     expect(group.getByText("for every harness · the next Update changes the rules")).toBeTruthy();
     for (const name of ["Harness default", "Plain"]) expect(group.getByText(name)).toBeTruthy();
-    expect(within(answerRow("Harness default")).getByText("In use")).toBeTruthy();
+    expect(within(answerRow("Harness default")).getByText("Selected")).toBeTruthy();
     expect(within(answerRow("Harness default")).queryByRole("button", { name: "Use" })).toBeNull();
     expect(within(answerRow("Plain")).getByText("Asks agents for the answer first, short active sentences and numbered steps. A repository's own rules still win.")).toBeTruthy();
     expect(within(answerRow("Plain")).getByRole("button", { name: "Use" })).toBeTruthy();
@@ -1421,7 +1490,7 @@ describe("Library answer style", () => {
     const templateReads = callsTo("read_agent_template").length;
     fireEvent.click(within(answerRow("Plain")).getByRole("button", { name: "Use" }));
     await waitFor(() => expect(callsTo("set_answer_style")).toEqual([{ level: "plain" }]));
-    await waitFor(() => expect(within(answerRow("Plain")).getByText("In use")).toBeTruthy());
+    await waitFor(() => expect(within(answerRow("Plain")).getByText("Selected")).toBeTruthy());
     expect(within(answerRow("Harness default")).getByRole("button", { name: "Use" })).toBeTruthy();
     expect(callsTo("get_answer_style").length).toBeGreaterThanOrEqual(2);
     expect(callsTo("read_agent_template").length).toBeGreaterThan(templateReads);
@@ -1435,7 +1504,7 @@ describe("Library answer style", () => {
     const problem = await screen.findByRole("group", { name: "Answer style problem" });
     expect(problem.textContent).toContain("unavailable: answer-style.json cannot be read; fix or remove it");
     expect(answersGroup().queryByRole("button", { name: "Use" })).toBeNull();
-    expect(answersGroup().queryByText("In use")).toBeNull();
+    expect(answersGroup().queryByText("Selected")).toBeNull();
     // The comment setting is a separate file and still offers its levels.
     expect(within(rowOf("Minimal")).getByRole("button", { name: "Use" })).toBeTruthy();
   });
@@ -1448,7 +1517,7 @@ describe("Library answer style", () => {
     const problem = await screen.findByRole("group", { name: "Answer style problem" });
     expect(problem.textContent).toContain("unavailable: answer-style.json cannot be read; fix or remove it");
     expect(answersGroup().queryByRole("button", { name: "Use" })).toBeNull();
-    expect(answersGroup().queryByText("In use")).toBeNull();
+    expect(answersGroup().queryByText("Selected")).toBeNull();
   });
 
   it("finds the levels by search", async () => {
@@ -1473,7 +1542,7 @@ describe("Library decisions", () => {
     return row;
   }
 
-  it("lists the two levels under Rules, right under Answer style, with the one in use marked", async () => {
+  it("lists the two levels under Rules, right under Answer style, with the selected level marked", async () => {
     await renderLibrary();
     await screen.findByRole("heading", { name: "Decisions" });
     const headings = screen.getAllByRole("heading").map(heading => heading.textContent);
@@ -1481,7 +1550,7 @@ describe("Library decisions", () => {
     const group = decisionsGroup();
     expect(group.getByText("for every harness · the next Update changes the rules")).toBeTruthy();
     for (const name of ["Harness default", "As questions"]) expect(group.getByText(name)).toBeTruthy();
-    expect(within(decisionRow("Harness default")).getByText("In use")).toBeTruthy();
+    expect(within(decisionRow("Harness default")).getByText("Selected")).toBeTruthy();
     expect(within(decisionRow("Harness default")).getByText("Adds nothing: each agent asks the way it does by default.")).toBeTruthy();
     expect(within(decisionRow("Harness default")).queryByRole("button", { name: "Use" })).toBeNull();
     expect(within(decisionRow("As questions")).getByText("Your decisions come as questions, recommended answer first, in the agent's question tool when it has one.")).toBeTruthy();
@@ -1494,7 +1563,7 @@ describe("Library decisions", () => {
     const templateReads = callsTo("read_agent_template").length;
     fireEvent.click(within(decisionRow("As questions")).getByRole("button", { name: "Use" }));
     await waitFor(() => expect(callsTo("set_decision_style")).toEqual([{ level: "as_questions" }]));
-    await waitFor(() => expect(within(decisionRow("As questions")).getByText("In use")).toBeTruthy());
+    await waitFor(() => expect(within(decisionRow("As questions")).getByText("Selected")).toBeTruthy());
     expect(within(decisionRow("Harness default")).getByRole("button", { name: "Use" })).toBeTruthy();
     expect(callsTo("get_decision_style").length).toBeGreaterThanOrEqual(2);
     expect(callsTo("read_agent_template").length).toBeGreaterThan(templateReads);
@@ -1509,7 +1578,7 @@ describe("Library decisions", () => {
     const problem = await screen.findByRole("group", { name: "Decisions problem" });
     expect(problem.textContent).toContain("unavailable: decision-style.json cannot be read; fix or remove it");
     expect(decisionsGroup().queryByRole("button", { name: "Use" })).toBeNull();
-    expect(decisionsGroup().queryByText("In use")).toBeNull();
+    expect(decisionsGroup().queryByText("Selected")).toBeNull();
     // The answer style is a separate file and still offers its levels.
     const answers = within(screen.getByRole("heading", { name: "Answer style" }).closest("section")!);
     expect(answers.getByRole("button", { name: "Use" })).toBeTruthy();
@@ -1523,7 +1592,7 @@ describe("Library decisions", () => {
     const problem = await screen.findByRole("group", { name: "Decisions problem" });
     expect(problem.textContent).toContain("unavailable: decision-style.json cannot be read; fix or remove it");
     expect(decisionsGroup().queryByRole("button", { name: "Use" })).toBeNull();
-    expect(decisionsGroup().queryByText("In use")).toBeNull();
+    expect(decisionsGroup().queryByText("Selected")).toBeNull();
   });
 
   it("finds the levels by search", async () => {
@@ -1553,17 +1622,17 @@ describe("Library own rules", () => {
     const headings = screen.getAllByRole("heading").map(heading => heading.textContent);
     expect(headings.indexOf("Your own rules")).toBe(headings.indexOf("Decisions") + 1);
     expect(ownGroup().getByText("in every agent · the next Update changes the rules")).toBeTruthy();
-    expect(within(ownRow("Off")).getByText("In use")).toBeTruthy();
+    expect(within(ownRow("Off")).getByText("Selected")).toBeTruthy();
     for (const name of ["From Claude Code", "From Codex", "From OpenCode"]) {
       expect(within(ownRow(name)).getByRole("button", { name: "Use" })).toBeTruthy();
     }
     fireEvent.click(within(ownRow("From Claude Code")).getByRole("button", { name: "Use" }));
     await waitFor(() => expect(callsTo("set_own_rules")).toEqual([{ source: "claude" }]));
-    await waitFor(() => expect(within(ownRow("From Claude Code")).getByText("In use")).toBeTruthy());
+    await waitFor(() => expect(within(ownRow("From Claude Code")).getByText("Selected")).toBeTruthy());
     expect(within(ownRow("From Claude Code")).getByText(/^~\/\.claude\/CLAUDE\.md · 3 lines · /)).toBeTruthy();
     fireEvent.click(within(ownRow("Off")).getByRole("button", { name: "Use" }));
     await waitFor(() => expect(callsTo("set_own_rules")).toEqual([{ source: "claude" }, { source: null }]));
-    await waitFor(() => expect(within(ownRow("Off")).getByText("In use")).toBeTruthy());
+    await waitFor(() => expect(within(ownRow("Off")).getByText("Selected")).toBeTruthy());
   });
 
   it("says why a source cannot be used, and keeps the choice it holds", async () => {

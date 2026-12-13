@@ -293,6 +293,24 @@ mod tests {
     // ── workspace folder and state folder ──
 
     #[test]
+    fn a_pack_selection_survives_the_first_write_moving_the_legacy_folder() {
+        let env = Home::new("pack-selection");
+        env.seed_legacy_install(&shipped_old_claude_base());
+        let choices = crate::commands::list_skill_choices(None).unwrap();
+        assert!(env.legacy_ws().exists());
+        crate::commands::set_bundled_selection(
+            vec![],
+            vec!["tdd".into()],
+            choices.selection_revision,
+        )
+        .unwrap();
+        assert!(!env.legacy_ws().exists());
+        assert!(crate::disabled_skills::load(&env.new_ws())
+            .unwrap()
+            .contains("tdd"));
+    }
+
+    #[test]
     fn a_legacy_default_folder_is_read_in_place_and_nothing_is_written() {
         let env = Home::new("read-only");
         let old_base = shipped_old_claude_base();

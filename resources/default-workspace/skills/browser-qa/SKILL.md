@@ -1,6 +1,6 @@
 ---
 name: browser-qa
-description: Verifies frontend changes in a live browser. Use when a UI change needs proof that it works. Not for critiquing supplied screenshots (screenshot-review).
+description: Use when testing UI in a live browser (interactions, layout, console, network). Not for screenshot critique (screenshot-review) or multi-step journeys (journey-qa).
 license: MIT
 compatibility: Needs browser automation, such as the Playwright MCP server Riggverk installs or the Playwright CLI route in playwright-cli.md (needs Node.js and npm).
 metadata:

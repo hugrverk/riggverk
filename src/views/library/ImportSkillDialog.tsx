@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import { DiffView } from "../../components/DiffView";
 import { StateMark } from "../../ui/StatePill";
 import { TButton } from "../../ui/TButton";
-import type { ImportCandidate, ImportRouting, SkillImportPreview, SkillImportResult, SkillSummary } from "../../types";
+import type { ImportCandidate, ImportRouting, SkillChoices, SkillImportPreview, SkillImportResult, SkillSummary } from "../../types";
 import { ownWhen, suggestWhen, whenProblem } from "./routing";
 import { RoutingField, type RoutingValue } from "./RoutingField";
 import {
@@ -33,6 +33,8 @@ interface ImportSkillDialogProps {
   dragging: boolean;
   /** Every skill the Library lists, for the name checks. */
   skills: readonly SkillSummary[];
+  /** Disabled skills, so a collision with a disabled bundled skill explains its reserved name instead of calling it active. */
+  skillChoices?: SkillChoices | null;
   /** The packs folder, as `~/...`, for the `git clone` hint. */
   packsFolder: string;
   /** The imported pack's routing lines, so an import in place starts from the skill's current line. */
@@ -47,13 +49,27 @@ function errorText(error: unknown): string {
   return String(error instanceof Error ? error.message : error);
 }
 
+function renameNote(candidate: ImportCandidate, name: string, shadowed: boolean, bundledDisabled: boolean): string {
+  if (shadowed && bundledDisabled) {
+    return `The bundled ${name} is disabled but reserves this name. Choose Use mine… to enable your copy, or import it under another name.`;
+  }
+  if (name !== candidate.name) {
+    return shadowed
+      ? `The bundled ${name} stays in use until you pick Use mine… on its row.`
+      : `The bundled ${candidate.name} keeps its name; the name in this SKILL.md is changed to the one above.`;
+  }
+  return shadowed
+    ? `Keeps the name ${name}: the bundled ${name} stays in use until you pick Use mine… on its row. Give another name to import it beside the bundled one.`
+    : `Your imported ${name} already replaces the bundled skill.`;
+}
+
 /**
  * "Import skill…": a skill folder, a loose SKILL.md or a folder of skills, dropped onto the window or given as a path,
  * is previewed from the backend's private copy: what it holds, the flags first, its SKILL.md as plain text (never
  * rendered) and, for an import in place, the diff. Import publishes exactly that copy into pack:imported; nothing
  * reaches an agent before the next Update. A modal `<dialog>` like "Edit as my copy".
  */
-export function ImportSkillDialog({ dropped, dragging, skills, packsFolder, routingLines = [], onPreview, onCommit, onDone, onClose }: ImportSkillDialogProps) {
+export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = null, packsFolder, routingLines = [], onPreview, onCommit, onDone, onClose }: ImportSkillDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const headingId = useId();
@@ -121,6 +137,11 @@ export function ImportSkillDialog({ dropped, dragging, skills, packsFolder, rout
     return renamedSkillMd(candidate.skill_md, nameOf(candidate)) === null ? "This SKILL.md has no plain name: line to rewrite, so it cannot be imported under another name." : "";
   };
   const picked = candidates.filter(candidate => selected.has(candidate.key) && canImport(candidate));
+  const disabledNames = new Set(skillChoices?.disabled.map(entry => entry.name) ?? []);
+  const isBundledDisabled = (name: string) =>
+    isBundledName(name, skills) &&
+    disabledNames.has(name) &&
+    !skills.some(skill => skill.packState === "active" && skill.name === name);
   // Under a bundled skill's name the import stays behind it until "Use mine…", so it takes no "Use when" line yet.
   const shadowed = (candidate: ImportCandidate) => isBundledName(nameOf(candidate), skills) && !importInUse(nameOf(candidate), skills);
   // Until the field is touched, a skill keeps the line it has, or starts from the suggestion in its description.
@@ -237,6 +258,8 @@ export function ImportSkillDialog({ dropped, dragging, skills, packsFolder, rout
                   name={nameOf(candidate)}
                   nameProblem={problemOf(candidate)}
                   shadowed={shadowed(candidate)}
+                  bundledDisabled={isBundledDisabled(nameOf(candidate))}
+                  candidateBundledDisabled={isBundledDisabled(candidate.name)}
                   disabled={busy !== null || preview?.token == null}
                   onToggle={on => toggle(candidate.key, on)}
                   routing={routingOf(candidate)}
@@ -273,6 +296,10 @@ interface CandidateViewProps {
   nameProblem: string;
   /** Imported under a bundled skill's name: it stays behind the bundled skill until "Use mine…". */
   shadowed: boolean;
+  /** Whether the bundled skill of `name` is currently disabled. */
+  bundledDisabled: boolean;
+  /** Whether the bundled skill of `candidate.name` is currently disabled. */
+  candidateBundledDisabled: boolean;
   disabled: boolean;
   onToggle: (on: boolean) => void;
   onRename: (name: string) => void;
@@ -281,11 +308,15 @@ interface CandidateViewProps {
   onRouting: (value: RoutingValue) => void;
 }
 
-function CandidateView({ candidate, open, checked, name, nameProblem, shadowed, disabled, onToggle, onRename, routing, onRouting }: CandidateViewProps) {
+function CandidateView({ candidate, open, checked, name, nameProblem, shadowed, bundledDisabled, candidateBundledDisabled, disabled, onToggle, onRename, routing, onRouting }: CandidateViewProps) {
   const id = useId();
   const importable = canImport(candidate);
   const flags = orderedFlags(candidate.flags);
   const renaming = candidate.collision === "bundled";
+  const statusLabel =
+    candidate.status === "new" && candidate.collision === "bundled" && candidateBundledDisabled
+      ? "new · bundled skill disabled, name reserved"
+      : importStatus(candidate);
   // Under another name the SKILL.md that is written differs from the source by its name: line: show that text.
   const renamed = name !== candidate.name && !nameProblem ? renamedSkillMd(candidate.skill_md, name) : null;
   const written = renamed ?? candidate.skill_md;
@@ -301,7 +332,7 @@ function CandidateView({ candidate, open, checked, name, nameProblem, shadowed, 
           onChange={event => onToggle(event.target.checked)}
         />
         <label htmlFor={`${id}-check`} id={`${id}-name`} className="lib-import-name">{candidate.name || candidate.source}</label>
-        <span id={`${id}-status`} className="lib-tag">{importStatus(candidate)}</span>
+        <span id={`${id}-status`} className="lib-tag">{statusLabel}</span>
       </div>
       <div className="lib-row-path">{candidate.source}</div>
       {candidate.description && <p className="lib-import-desc">{candidate.description}</p>}
@@ -336,10 +367,7 @@ function CandidateView({ candidate, open, checked, name, nameProblem, shadowed, 
             onChange={event => onRename(event.target.value)}
           />
           <p id={`${id}-rename-note`} className={nameProblem ? "lib-newdoc-error" : "lib-dim"}>
-            {nameProblem ||
-              (name === candidate.name
-                ? `Keeps the name ${name}: the bundled ${name} stays in use until you pick Use mine… on its row. Give another name to import it beside the bundled one.`
-                : `The bundled ${candidate.name} keeps its name; the name in this SKILL.md is changed to the one above.`)}
+            {nameProblem || renameNote(candidate, name, shadowed, bundledDisabled)}
           </p>
           {renamed !== null && (
             <DiffView diff={unifiedLineDiff(candidate.skill_md, renamed)} labelled={false} label={`SKILL.md of ${candidate.name} as it will be written`} />

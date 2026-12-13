@@ -55,15 +55,18 @@ const UNEXPECTED_TYPE_REASON: &str =
 /// The skills Claude Code lists by name only while `claude_skill_overrides` is on: the ones that
 /// start on request, in the order they are written. Measured with Claude Code 2.1.323: a
 /// name-only skill still starts when a request asks for it in plain words.
-pub const ON_REQUEST_SKILLS: [&str; 7] = [
+/// The routing checker also excludes `tdd` from automatic routes. Keep its description
+/// visible here so Claude can recognize explicit requests such as "test first".
+pub const ON_REQUEST_SKILLS: [&str; 6] = [
     "grill-me",
-    "raise-the-bar",
     "retro",
     "orchestrate",
     "adversarial-implementation",
     "adversarial-review",
     "adversarial-test",
 ];
+/// Legacy keys can only be removed when the managed record still proves ownership.
+const RETIRED_OVERRIDES: &[&str] = &["raise-the-bar"];
 /// The key holding the overrides, and the value written for each skill.
 pub const OVERRIDES: &str = "skillOverrides";
 const OVERRIDE_VALUE: &str = "name-only";
@@ -400,6 +403,18 @@ impl Leaves {
         *self == Leaves::default()
     }
 
+    /// Only Claude's own leaves may participate in its rollback. Other config formats
+    /// share this struct, so the manifest validator scopes this check to Claude.
+    pub(crate) fn valid_claude_paths(&self) -> bool {
+        self.added.iter().chain(&self.removed).all(|path| {
+            is_code_mode(path)
+                || leaf_name(path, ATTRIBUTION).is_some_and(|key| MANAGED_KEYS.contains(&key))
+                || leaf_name(path, OVERRIDES).is_some_and(|key| {
+                    ON_REQUEST_SKILLS.contains(&key) || RETIRED_OVERRIDES.contains(&key)
+                })
+        })
+    }
+
     /// Whether the write adds or removes anything of the overrides.
     pub fn touches_overrides(&self) -> bool {
         self.added.iter().any(|path| is_override(path))
@@ -599,18 +614,20 @@ pub fn plan(dest: &Path, wanted: Wanted, owned: &Owned) -> Outcome {
             None | Some(Value::Object(_)) => {}
             Some(_) => return Outcome::Conflict(OVERRIDES_TYPE_REASON.to_string()),
         }
+        let owned = still_owned(&config, owned);
+        let mut obsolete = RETIRED_OVERRIDES.to_vec();
         if wanted.overrides {
             add_overrides(&mut config, &mut leaves);
         } else {
-            let owned = still_owned(&config, owned);
-            leaves.dropped_object = remove_owned(
-                &mut config,
-                OVERRIDES,
-                &ON_REQUEST_SKILLS,
-                &owned,
-                &mut leaves.removed,
-            );
+            obsolete.extend(ON_REQUEST_SKILLS);
         }
+        leaves.dropped_object = remove_owned(
+            &mut config,
+            OVERRIDES,
+            &obsolete,
+            &owned,
+            &mut leaves.removed,
+        );
     }
     if wanted.code_mode || owns(ENV) {
         match config.get(ENV) {
@@ -907,6 +924,52 @@ mod tests {
             serde_json::to_string(&managed_values()).unwrap(),
             r#"{"commit":"","pr":""}"#
         );
+    }
+
+    #[test]
+    fn retired_override_requires_proof_and_undo_preserves_user_values() {
+        let dir = temp("retired-override");
+        let file = dir.join("settings.json");
+        let backup = dir.join("before.json");
+        let old = r#"{"skillOverrides":{"raise-the-bar":"name-only","mine":"off"}}"#;
+        let path = override_path("raise-the-bar");
+        let owned = Owned::from([(path.clone(), override_digest())]);
+        fs::write(&backup, old).unwrap();
+        for overrides in [false, true] {
+            let wanted = Wanted {
+                overrides,
+                ..Wanted::default()
+            };
+            fs::write(&file, old).unwrap();
+            let Outcome::Write {
+                leaves, content, ..
+            } = plan(&file, wanted, &owned)
+            else {
+                panic!("expected retirement");
+            };
+            assert_eq!(leaves.removed.as_slice(), std::slice::from_ref(&path));
+            assert!(!content.contains("raise-the-bar"));
+            assert!(!owned_after(Some(&owned), &leaves).contains_key(&path));
+            fs::write(&file, &content).unwrap();
+            let restored = render_restored(&file, &backup, Some(&leaves)).unwrap();
+            assert_eq!(object(&restored), object(old));
+            for (record, source) in [
+                (Owned::new(), old.to_owned()),
+                (owned.clone(), old.replace("name-only", "off")),
+            ] {
+                fs::write(&file, &source).unwrap();
+                let after = match plan(&file, wanted, &record) {
+                    Outcome::Current { .. } => object(&source),
+                    Outcome::Write { content, .. } => object(&content),
+                    _ => panic!("expected user values to survive"),
+                };
+                assert_eq!(
+                    after[OVERRIDES]["raise-the-bar"],
+                    object(&source)[OVERRIDES]["raise-the-bar"]
+                );
+            }
+        }
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
