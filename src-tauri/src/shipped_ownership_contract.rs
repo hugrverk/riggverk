@@ -347,6 +347,39 @@ mod tests {
     }
 
     #[test]
+    fn release_upgrade_finds_retired_skill_and_policy_without_a_managed_record() {
+        let env = Installed::new("retired-without-state", FILE_SURFACES);
+        let tree = "8c01c45093e92997936b32d56b24fabf0abbb1b7"; // v2026.12.4
+        let name = "raise-the-bar";
+        let main = ArtifactId::skill_md(SkillRoot::Claude, skill(name));
+        let policy = ArtifactId::skill_file(
+            SkillRoot::Claude,
+            skill(name),
+            crate::artifact_registry::SkillRelPath::new("agents/openai.yaml").unwrap(),
+        );
+        let body = git_show(tree, "skills/raise-the-bar/SKILL.md");
+        let yaml = git_show(tree, "skills/raise-the-bar/agents/openai.yaml");
+        fs::create_dir_all(env.path(&policy).parent().unwrap()).unwrap();
+        env.write(&main, &body);
+        env.write(&policy, &yaml);
+        fs::remove_file(crate::managed_state::managed_state_path(&env.ws)).unwrap();
+        let kind = |file| env.planned(SetupSurfaceId::Skills, file);
+        assert_eq!(kind(&main), OperationKind::Remove);
+        assert_eq!(kind(&policy), OperationKind::Remove);
+        env.write(&policy, b"personal policy\n");
+        assert_ne!(kind(&main), OperationKind::Remove);
+        assert_eq!(kind(&policy), OperationKind::Conflict);
+        env.write(&policy, &yaml);
+        let applied = apply_from(&env.preview(&[SetupSurfaceId::Skills]));
+        assert!(applied.success, "{}", applied.message);
+        assert!(!env.path(&main).exists() && !env.path(&policy).exists());
+        let rolled = rollback_setup_transaction(applied.transaction_id, false).unwrap();
+        assert!(rolled.success, "{}", rolled.message);
+        assert_eq!(env.read(&main), body);
+        assert_eq!(env.read(&policy), yaml);
+    }
+
+    #[test]
     fn a_stale_retired_skill_is_removed_only_when_it_is_a_shipped_version() {
         let env = Installed::new("retired", FILE_SURFACES);
         // Two skills the app no longer ships.
