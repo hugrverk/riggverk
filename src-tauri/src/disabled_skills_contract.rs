@@ -786,6 +786,19 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_settings_cannot_silently_change_the_default_selection() {
+        let env = Env::new("base-unreadable");
+        let settings = crate::platform_paths::settings_file_path(
+            &crate::platform_paths::PlatformEnv::from_process_env(),
+            crate::platform_paths::Platform::current(),
+        )
+        .unwrap();
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(settings, b"{").unwrap();
+        assert!(crate::disabled_skills::load(&env.ws).is_err());
+    }
+
+    #[test]
     fn old_data_or_an_existing_specialist_prevents_implicit_removal() {
         let env = Env::new("base-previous");
         unsafe { std::env::remove_var("RIGGVERK_WORKSPACE_PATH") };

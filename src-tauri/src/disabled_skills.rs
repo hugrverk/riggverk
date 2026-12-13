@@ -100,12 +100,21 @@ pub(crate) fn specialist_names() -> BTreeSet<String> {
 /// a fixed phrase that quotes nothing of it.
 pub fn load(workspace_root: &Path) -> Result<BTreeSet<String>, String> {
     match read_stored(workspace_root) {
-        Stored::Absent
-            if crate::settings::load().base_skill_workspace.as_deref() == Some(workspace_root) =>
-        {
-            Ok(specialist_names())
+        Stored::Absent => {
+            let settings = crate::settings::try_load().map_err(|_| {
+                "Cannot read settings to determine the initial skill selection.".to_string()
+            })?;
+            let base = settings.base_skill_workspace.is_some_and(|path| {
+                path == workspace_root
+                    || matches!((path.canonicalize(), workspace_root.canonicalize()),
+                    (Ok(saved), Ok(current)) if saved == current)
+            });
+            Ok(if base {
+                specialist_names()
+            } else {
+                BTreeSet::new()
+            })
         }
-        Stored::Absent => Ok(BTreeSet::new()),
         Stored::Usable(names) => Ok(names),
         Stored::Foreign => Err(FOREIGN.to_string()),
         Stored::Unusable => Err(UNUSABLE.to_string()),

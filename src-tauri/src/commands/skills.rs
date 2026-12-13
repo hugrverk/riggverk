@@ -280,6 +280,8 @@ fn selection_revision(
         .iter()
         .map(|entry| (&entry.skill.name, &entry.pack))
         .collect();
+    // A first write can rename the legacy default after the draft was read.
+    let root = crate::workspace_layout::canonical_workspace_path(root);
     crate::stable_digest::bytes(
         &serde_json::to_vec(&(root.as_os_str().as_encoded_bytes(), sources, disabled))
             .expect("serializable selection"),
