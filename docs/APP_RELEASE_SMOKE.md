@@ -15,6 +15,14 @@ npm run tauri dev        # or open the built bundle from this shell
 
 The digit keys below are fixed: `1` Overview, `2`-`5` the primary agents Codex, OpenCode, Antigravity, Claude, `6` History, `7` Library, `8` Settings. Copilot, Pi, Kilo, Antigravity and Grok are off by default (`4` does nothing until Antigravity is on). The best-effort agents Cursor, Copilot, Pi, Kilo and Grok sit under a **Best effort** label after the primary ones and have no digit (they open from the sidebar or with `:cursor`, `:copilot`, `:pi`, `:kilo`, `:grok`); each of their pages shows a **Best effort** line under its name, and Settings tags their switches. The page names (Overview, agent pages, History, Library, Settings) are the sidebar's.
 
+## Pack selection on a fresh and an existing profile
+
+- [ ] Start with a new isolated home and no workspace override. Base is selected, Specialist is off. Opening the app leaves the data folder absent.
+- [ ] Open Packs from Overview. Turn on Adversarial, verify three pending changes, inspect a shared destination, then discard. Filter the pack by name and repeat using the visible matches.
+- [ ] Save and preview a mixed selection. Cancel file review. The choices persist across restart and no agent files changed. Apply after reviewing again. The receipt and History agree on file counts.
+- [ ] Repeat with old settings, a personal override and disabled names. The upgrade keeps those choices. Switching presets leaves personal skills intact. A stale selection must refuse to save.
+- [ ] For older full-catalog journeys and the tdd editing checks below, select All on Overview before installing.
+
 ## 1. Preflight
 
 - [ ] `git status --short` is clean; commit and branch noted for the report

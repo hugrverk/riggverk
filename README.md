@@ -104,6 +104,10 @@ Every harness file is installed from the packaged bundle, and the Library and he
 
 ## Skills
 
+New desktop setups start with **Riggverk Base**. Open **Library → Packs** to add Specialist workflows, choose individual skills, or switch between **Base only** and **All bundled**. Select a source or agent to follow its connections. Upgrading preserves earlier selections. Your pack overrides take precedence.
+
+**Review selection** shows the draft. **Save and preview** saves the choices and opens the file review. Cancelling there leaves the new choices in place. Use **Discard selection** before saving to drop a draft.
+
 The bundled catalog is listed in [SKILLS.md](resources/default-workspace/docs/SKILLS.md). `retro`, `grill-me`, `raise-the-bar`, `orchestrate` and the adversarial skills run only when you ask for them, by slash command or in plain words (they are not in the routing rules).
 
 ```text
