@@ -1,6 +1,6 @@
 ---
 name: minimal-implementation
-description: Implements the smallest complete change and runs the narrowest falsifying check. Use when the direction is clear and code must change or be refactored.
+description: Use when implementing a defined fix or refactor. Keep the patch focused and prove the requested behavior. Skip trivial edits.
 license: MIT
 metadata:
   category: implementation
@@ -25,6 +25,7 @@ Done when: the diff contains only the requested behavior, the narrowest falsifyi
 - Add an abstraction only when it removes real duplication, names a stable domain concept, or creates a required safety or test boundary.
 - Do not add dependencies, configuration options, extension points, caching, concurrency, or generalized infrastructure for hypothetical future work.
 - Keep control flow explicit and ownership local.
+- For overlapping work, check that a caller still owns the operation before changing shared state, including any request counter. Recheck ownership after awaiting.
 - Preserve existing validation, permissions, persistence, backup, and migration boundaries.
 
 ## Simplification pass

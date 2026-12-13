@@ -1,6 +1,6 @@
 ---
 name: prototype
-description: Builds throwaway variants to answer one decision question about UI, interaction or data. Use when an approach is uncertain and a cheap experiment can decide it.
+description: Use when a UI, interaction or data choice is uncertain and throwaway stubbed variants or a spike can decide it. Not for production code (minimal-implementation).
 license: MIT
 metadata:
   category: workflow

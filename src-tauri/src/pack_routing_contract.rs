@@ -465,16 +465,16 @@ mod tests {
         assert!(
             !base_routing_lines(&claude_base)
                 .iter()
-                .any(|line| line.contains("`diagnose`")),
-            "Claude's rules leave the diagnose bullet out"
+                .any(|line| line.contains("`handoff`")),
+            "Claude's rules leave the handoff bullet out"
         );
         assert!(
             base_routing_lines(&codex_base)
                 .iter()
-                .any(|line| line.contains("`diagnose`")),
-            "the shared base routes to diagnose"
+                .any(|line| line.contains("`handoff`")),
+            "the shared base routes to handoff"
         );
-        disable(&env, &["diagnose"]);
+        disable(&env, &["handoff"]);
 
         let sources = env.sources();
         assert_eq!(
@@ -484,7 +484,7 @@ mod tests {
         assert_eq!(
             rules_source_text(&ArtifactId::CodexRules, &sources).expect("codex"),
             crate::pack_routing::splice(
-                &without_bullets_naming(&codex_base, &["diagnose"]),
+                &without_bullets_naming(&codex_base, &["handoff"]),
                 &expected_section()
             ),
         );

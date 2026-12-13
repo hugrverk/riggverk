@@ -1,6 +1,6 @@
 ---
 name: release-check
-description: Runs a go/no-go gate before merge or deploy with the repo's release script and rollback plan. Use when asked if a branch is ready to merge, release or deploy.
+description: Use when deciding whether to merge, ship or deploy. Check the exact release commit, tests, artifacts and rollback plan before a go/no-go verdict.
 license: MIT
 context: fork
 agent: verifier

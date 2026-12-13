@@ -1,6 +1,6 @@
 ---
 name: pr-workflow
-description: Turns finished work into clean commits and a PR, and on request watches it through CI. Use when asked to commit, push, open, update or watch a PR.
+description: Use when planning or making commits, pushing a branch or opening a pull request. Respect local-only scope and verify the branch before publishing.
 license: MIT
 compatibility: Needs git. Opening, updating or watching a PR needs an authenticated gh CLI; without it the skill prints the title and body for the user to paste, and cannot watch.
 allowed-tools: Bash(git branch --show-current) Bash(git remote -v) Bash(git config --get commit.template)
@@ -15,6 +15,10 @@ metadata:
 # PR Workflow
 
 Done when: the changes are committed in logical units that follow the repo's convention, the gate result is known, and the push and the PR exist or the user has declined that step. Each state-changing step ran only after an explicit ok, or because the user asked for exactly that step. When asked to watch, the report also gives the verdict, the latest head's SHA, its checks or the fact that none reported, its open threads, its review decision and its merge state.
+
+## Optional workflows
+
+If `ci-triage` is absent, inspect the failing job and report the first relevant error and its exit status. If `review-response` is absent, verify open threads against the current diff and leave replies to the user unless authorized. Without `pr-modernize`, preserve original author credit and never rewrite a published branch. A missing workflow never grants permission.
 
 ## Process
 

@@ -47,7 +47,7 @@ class OmitRouting(unittest.TestCase):
 
 
 class ShippedManifest(unittest.TestCase):
-    def test_only_claude_omits_and_keeps_its_three_lines(self) -> None:
+    def test_only_claude_omits_and_keeps_explicit_routes(self) -> None:
         manifest = json.loads((rules.MANIFEST_PATH).read_text(encoding="utf-8"))
         omitting = [name for name, h in manifest["harnesses"].items() if h.get("omit_routing")]
         self.assertEqual(omitting, ["claude"])
@@ -56,10 +56,14 @@ class ShippedManifest(unittest.TestCase):
         codex = outputs[rules.WS_ROOT / "templates/sync/codex-rules.md"]
         section = claude.split("## Skill routing\n", 1)[1].split("\n## ", 1)[0]
         bullets = [line for line in section.splitlines() if line.startswith("- ")]
-        self.assertEqual(len(bullets), 3)
-        for name in ("minimal-implementation", "ci-triage", "pr-workflow"):
+        expected = (
+            "minimal-implementation", "ci-triage", "pr-workflow", "diagnose", "zoom-out",
+            "browser-qa", "journey-qa", "security-review", "current-docs", "release-check",
+        )
+        self.assertEqual(len(bullets), len(expected))
+        for name in expected:
             self.assertIn(f"`{name}`", section)
-        self.assertIn("`diagnose`.", codex.split("## Skill routing\n", 1)[1].split("\n## ", 1)[0])
+        self.assertIn("`diagnose`", codex.split("## Skill routing\n", 1)[1].split("\n## ", 1)[0])
 
 
 if __name__ == "__main__":

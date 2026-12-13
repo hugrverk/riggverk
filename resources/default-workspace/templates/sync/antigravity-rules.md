@@ -24,9 +24,9 @@ Do not use output caps where exact stdout is consumed by another command or wher
 Do not trade away correctness, security, or final verification quality to save tokens. Run broad validation before final handoff when the touched surface requires it.
 
 ## Skill routing
-Use skills as routing and workflow guidance, not boilerplate. Select only task-relevant skills; usually 1-3. Do not paste full skill contents unless needed. Translate skill expectations into concrete actions, acceptance criteria, verification, and reporting; skill names alone are not enough. Prefer a repository's own `docs/SKILLS.md` for the full catalog when that file exists; do not go looking for it otherwise. Before you act on a task, look through the skill list and load the one skill whose description fits it; a one-line question or a trivial edit needs none.
+Before answering a non-trivial request, match the user's intent to the installed skills. Invoke the best match first, even for an assessment or plan without edits. Use the skill tool when available, otherwise read its SKILL.md. Follow the relevant checks and report evidence. Add another skill only for a separate need. Skip skills for translations, simple questions and trivial edits. A mention in quoted text is not a request. If a skill is unavailable, follow the applicable rules directly. Never infer permission to write, delegate or publish from a skill.
 - Code implementation and refactoring: `minimal-implementation`.
-- Bugs, regressions, flakes, or slowness: `diagnose`.
+- To investigate unexpected behavior, intermittent failures or performance regressions, use `diagnose` before suggesting a cause.
 - Red CI runs or failing PR checks: `ci-triage`, which hands the root cause to diagnosis.
 - Unfamiliar or architectural code, before editing it: `zoom-out`.
 - Multi-step work, or scope that needs slicing before non-trivial edits: `implementation-plan`.
@@ -41,12 +41,12 @@ Use skills as routing and workflow guidance, not boilerplate. Select only task-r
 - Security, auth, permissions, uploads, shell, sensitive data, or a wider trusted surface: `security-review`.
 - Database-persisted data, schema, migrations, or RLS: `database-migrations`.
 - Fast-moving APIs, SDKs, CLIs, frameworks, or dependencies: `current-docs`.
-- Merge or deploy readiness: `release-check`.
+- For a ship, merge or deployment decision, use `release-check` before giving a verdict.
 - Creating or refreshing a repository's `AGENTS.md` (and its `CLAUDE.md` pointer): `agents-md`.
 - Auditing rules, skills or agent prompts for size, duplication or contradictions: `context-budget`.
 - Release notes or a changelog section: `release-notes`.
 - Paused work, context transfer, or compacting an executor's report: `handoff`.
-- Committing, pushing, or opening or updating a PR: `pr-workflow`; it runs the repo's gate before the push.
+- To plan or perform commits, pushes or pull requests, use `pr-workflow`. Run the repository gate before pushing.
 
 ## Task flow
 For non-trivial tasks, start with a short plan. Non-trivial means 3+ meaningful steps, multiple approaches, architectural impact, unclear requirements, cross-file behavior, frontend/design judgment, or security/deployment/database/release risk.

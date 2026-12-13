@@ -24,7 +24,7 @@ Done when: every command in the proposed file ran with exit 0 here (or was cut),
 ## Process
 
 1. **Find what exists.** Look for `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` (is it a symlink or an import?), nested `AGENTS.md` files, `.cursor/rules`, `.github/copilot-instructions.md`, README and CONTRIBUTING. Existing guidance decides whether this is a create or a refresh (step 8). Leave nested files alone and name them in the report.
-2. **Map the repo.** Use `zoom-out` in light form: top-level listing (`git ls-files | head -c 4000` in a git repo), manifests and task runners (`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `Makefile`, `justfile` and the like), and the CI workflow files, which usually name the canonical gate. In a monorepo, decide the root file's scope and say which packages need their own file; do not write them unasked.
+2. **Map the repo.** Map inline, or use `zoom-out` if installed. Check the top-level listing (`git ls-files | head -c 4000` in a git repo), manifests and task runners (`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `Makefile`, `justfile` and the like), and the CI workflow files, which usually name the canonical gate. In a monorepo, decide the root file's scope and say which packages need their own file; do not write them unasked.
 3. **Collect candidate commands** from manifests, task runners, CI `run:` steps and docs. Note the source of each. Prefer the repo's canonical gate script over a hand-built list.
 4. **Run every candidate** that could go into the file.
    - Run only commands that build, test, lint, typecheck or check formatting. Never run install, deploy, publish, migrate, seed, clean, release or anything that writes outside the repo or talks to a remote system. If dependencies are missing, ask before installing; without an ok the commands that need them stay unverified and out.
@@ -85,4 +85,4 @@ Done when: every command in the proposed file ran with exit 0 here (or was cut),
 ### Light harnesses
 
 - On Antigravity, use the built-in `research` agent for read-only mapping when available and the user requests delegation. Otherwise map inline.
-- On Copilot, Pi, Kilo and Grok, run every step inline and keep command output bounded. Pi loads one context file per folder (`AGENTS.override.md`, else `AGENTS.md`, else `CLAUDE.md`), so it never reads the pointer once `AGENTS.md` exists. For any harness whose file lookup you cannot confirm, check its current documentation with `current-docs` before telling the user it will read the file.
+- On Copilot, Pi, Kilo and Grok, run every step inline and keep command output bounded. Pi loads one context file per folder (`AGENTS.override.md`, else `AGENTS.md`, else `CLAUDE.md`), so it never reads the pointer once `AGENTS.md` exists. For any harness whose file lookup you cannot confirm, verify the installed version against official documentation before promising discovery. Use `current-docs` if installed.
