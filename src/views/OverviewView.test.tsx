@@ -64,7 +64,8 @@ beforeEach(() => {
       if (posture) return posture;
     }
     if (command === "list_setup_history") return history;
-    if (sources && command === "list_skills") return Array.from({ length: sources.skills }, (_, index) => ({ id: `s${index}` }));
+    if (sources && command === "list_skills") return Array.from({ length: sources.skills }, (_, index) => ({ id: `s${index}`, name: `s${index}` }));
+    if (sources && command === "list_skill_choices") return { disabled: [], named_by: {}, problem: null };
     if (sources && command === "list_agent_metadata") {
       return { agents: Array.from({ length: sources.agents }, (_, index) => ({ id: `a${index}`, exists: true })), warnings: [] };
     }
@@ -308,7 +309,7 @@ describe("Overview flow map", () => {
   it("has a source for the base and for each pack, with a held pack named as such", async () => {
     sources = { skills: 24, agents: 6, rules: [], packs: PACKS };
     renderOverview();
-    expect(await within(map() as unknown as HTMLElement).findByRole("button", { name: "Riggverk base, base, 30 items" })).toBeTruthy();
+    expect(await within(map() as unknown as HTMLElement).findByRole("button", { name: "Riggverk base, 24 skills · 30 total, 6 agents" })).toBeTruthy();
     expect(within(map() as unknown as HTMLElement).getByRole("button", { name: "mine, skill pack, 2 items" })).toBeTruthy();
     expect(within(map() as unknown as HTMLElement).getByRole("button", { name: "old-pack, skill pack, 1 item, held" })).toBeTruthy();
   });

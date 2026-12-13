@@ -40,6 +40,24 @@ describe("shipped pack presets", () => {
     expect(result.builtIns.map(pack => pack.names.length)).toEqual([7, 3, 4, 15]);
   });
 
+  it.each([
+    { packs: { ...packs, record_problem: "invalid record" }, disabledSkills: [] },
+    { packs: null, disabledSkills: [] },
+    { packs, disabledSkills: null },
+  ])("omits unverified skill counts from Base and its paths for %j", partial => {
+    const flow = buildFlowModel({
+      cards: [], personalDocs: null, lastUpdate: null,
+      sources: {
+        bundledNames: ["diagnose", "browser-qa"], bundledSkills: 2,
+        bundledAgents: 3, rulesFiles: [], ...partial,
+      },
+    });
+    expect(flow.sources[0]!.items.map(item => item.key)).toEqual(["agents"]);
+    expect(flow.sources[0]!.total).toBe(3);
+    expect(flow.offGroup!.edges.length).toBeGreaterThan(0);
+    expect(flow.offGroup!.edges.flatMap(edge => edge.items).some(item => item.key === "skills")).toBe(false);
+  });
+
   it("shows packs separately on Overview and combines the real destination totals on review", () => {
     const base = buildFlowModel({
       cards: [], personalDocs: null, lastUpdate: null,

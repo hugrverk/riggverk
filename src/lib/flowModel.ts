@@ -249,7 +249,8 @@ export function buildFlowModel(input: {
   const packages = builtInPacks(names?.names ?? []);
   const count = (skills: string[]) => skills.filter(n => !disabled.has(n)).length;
   const baseCount = count(packages.find(pack => pack.id === BASE_SOURCE_ID)!.names);
-  const data = names && catalog ? { ...catalog, bundledSkills: baseCount } : catalog;
+  // A catalog-wide count cannot stand in for Base when the split failed.
+  const data = catalog?.bundledNames ? { ...catalog, bundledSkills: names ? baseCount : null } : catalog;
   const allAgents = HARNESS_NAV_ORDER.map(harness => flowAgent(harness, cards.find(card => card.harness === harness)));
   const agents = allAgents.filter(agent => agent.status !== "off");
   const offAgents = allAgents.filter(agent => agent.status === "off");
