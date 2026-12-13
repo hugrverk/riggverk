@@ -276,7 +276,10 @@ export function useLibraryController({
     setLibrarySourceType(type);
   }, [librarySourceType, confirmLeave]);
 
+  const skillsLoadSeqRef = useRef(0);
   const loadSkills = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
+    const sequence = ++skillsLoadSeqRef.current;
+    const isCurrent = () => sequence === skillsLoadSeqRef.current && isWorkspaceLoadCurrent(generation);
     try {
       const bundled = await invoke<SkillSummary[]>("list_skills");
       // The skills of the user's packs follow the bundled ones. A pack problem never hides the bundle.
@@ -295,7 +298,7 @@ export function useLibraryController({
         choices = null;
       }
       const loaded = [...bundled, ...packSkillSummaries(packs)];
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!isCurrent()) return;
       setPackLibrary(packs);
       setPackError(packFailure);
       setSkillChoices(choices);
@@ -312,7 +315,7 @@ export function useLibraryController({
           setActiveSkillId(persistedId);
           if (!alreadyLoaded) {
             const content = await invoke<DocumentContent>("read_skill", { id: persistedId });
-            if (!isWorkspaceLoadCurrent(generation)) return;
+            if (!isCurrent()) return;
             if (activeSkillIdRef.current !== persistedId) return;
             activeSkillContentIdRef.current = persistedId;
             setActiveSkillContent(content);
@@ -322,7 +325,7 @@ export function useLibraryController({
           activeSkillIdRef.current = first.id;
           setActiveSkillId(first.id);
           const content = await invoke<DocumentContent>("read_skill", { id: first.id });
-          if (!isWorkspaceLoadCurrent(generation)) return;
+          if (!isCurrent()) return;
           if (activeSkillIdRef.current !== first.id) return;
           activeSkillContentIdRef.current = first.id;
           setActiveSkillContent(content);
@@ -334,7 +337,7 @@ export function useLibraryController({
         setActiveSkillContent(null);
       }
     } catch (e) {
-      if (!isWorkspaceLoadCurrent(generation)) return;
+      if (!isCurrent()) return;
       // A failed refresh reports the error but keeps the open skill while it has an unsaved draft.
       if (!skillDirtyRef.current) {
         setSkills([]);
@@ -612,6 +615,7 @@ export function useLibraryController({
   }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadOwnRules, loadRulesFiles, loadSkills]);
 
   const resetLibraryState = useCallback(() => {
+    skillsLoadSeqRef.current += 1;
     setPackDraft(null);
     setSkillChoices(null);
     setPackLibrary(null);

@@ -59,10 +59,11 @@ export function packFlow(selection: ReturnType<typeof packSelection>, packs: Pac
   const sources: FlowSource[] = [builtIn(BASE_SOURCE_ID, "Riggverk Base", base), builtIn(SPECIALIST, "Specialist", specialist)];
   for (const pack of packs.packs) {
     const skills = personal.filter(s => s.pack === pack.name);
-    const held = packs.skills.some(s => s.pack === pack.name && (s.state === "missing" || s.state === "error"));
+    const held = packs.skills.filter(s => s.pack === pack.name && (s.state === "missing" || s.state === "error"));
+    const reasons = [pack.reason, ...held.map(s => s.reason)].filter(Boolean);
     sources.push({
       id: packSourceId(pack.name), label: pack.name, total: skills.length, kind: "pack", items: [],
-      state: pack.state === "ok" && !held ? "ok" : "fix", notes: skills.map(s => s.name),
+      state: pack.state === "ok" && !held.length ? "ok" : "fix", notes: [...new Set(reasons), ...skills.map(s => s.name)],
       subtitle: skills.length + " selected · yours",
     });
   }

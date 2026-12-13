@@ -1762,6 +1762,26 @@ describe("reviewing bundled skill choices", () => {
     expect(confirm).toHaveBeenCalledTimes(2);
   });
 
+  it("ignores an older choices response when a newer reload has finished", async () => {
+    const { deps } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    let resolveOld!: (value: unknown) => void;
+    const pending = new Promise(resolve => { resolveOld = resolve; });
+    const current = { disabled: [], named_by: {}, selection_revision: "new" };
+    let reads = 0;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_skills") return [];
+      if (cmd === "list_pack_skills") return { packs: [], skills: [], ignored: [] };
+      if (cmd === "list_skill_choices") return ++reads === 1 ? pending : current;
+      throw new Error(cmd);
+    });
+    let older!: Promise<void>;
+    await act(async () => { older = result.current.loadSkills(); });
+    await act(async () => { await result.current.loadSkills(); });
+    await act(async () => { resolveOld({ ...current, selection_revision: "old" }); await older; });
+    expect(result.current.skillChoices?.selection_revision).toBe("new");
+  });
+
   it("does not submit a confirmation for a previous workspace", async () => {
     const { deps, workspaceLoadGenerationRef } = createDeps();
     const { result } = renderHook(() => useLibraryController(deps));
