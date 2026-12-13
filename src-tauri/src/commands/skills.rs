@@ -388,7 +388,7 @@ fn disable_refusal(sources: &crate::skill_sources::SkillSources, name: &str) -> 
 
 /// Save one reviewed draft. Reject changed inputs or personal overrides before any list write.
 #[tauri::command(async)]
-pub fn save_bundled_selection(
+pub fn set_bundled_selection(
     enable: Vec<String>,
     disable: Vec<String>,
     revision: String,

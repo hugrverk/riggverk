@@ -1748,7 +1748,7 @@ describe("reviewing bundled skill choices", () => {
       if (cmd === "list_skills") return [];
       if (cmd === "list_pack_skills") return { packs: [], skills: [], ignored: [] };
       if (cmd === "list_skill_choices") return { disabled: [], named_by: {} };
-      if (cmd !== "save_bundled_selection") throw Error(cmd);
+      if (cmd !== "set_bundled_selection") throw Error(cmd);
     });
     act(() => result.current.setPackDraft(draft));
     confirm.mockResolvedValueOnce(false);
@@ -1756,7 +1756,7 @@ describe("reviewing bundled skill choices", () => {
     expect(invoke).not.toHaveBeenCalled();
     expect(result.current.libraryDirty).toBe(true);
     await act(async () => { expect(await result.current.reviewPackSelection()).toBe(true); });
-    expect(invoke.mock.calls.filter(([cmd]) => cmd === "save_bundled_selection")).toEqual([["save_bundled_selection", draft]]);
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "set_bundled_selection")).toEqual([["set_bundled_selection", draft]]);
     expect(result.current.libraryDirty).toBe(false);
     expect(await result.current.confirmLeave()).toBe(true);
     expect(confirm).toHaveBeenCalledTimes(2);

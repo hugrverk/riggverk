@@ -464,7 +464,7 @@ export function useLibraryController({
     savingPackRef.current = true;
     setSavingPack(true);
     try {
-      await invoke("save_bundled_selection", { ...draft });
+      await invoke("set_bundled_selection", { ...draft });
       if (!isWorkspaceLoadCurrent(generation)) return false;
       setPackDraft(null);
       await reloadChangedPacks();

@@ -298,7 +298,7 @@ mod tests {
         env.seed_legacy_install(&shipped_old_claude_base());
         let choices = crate::commands::list_skill_choices(None).unwrap();
         assert!(env.legacy_ws().exists());
-        crate::commands::save_bundled_selection(
+        crate::commands::set_bundled_selection(
             vec![],
             vec!["tdd".into()],
             choices.selection_revision,

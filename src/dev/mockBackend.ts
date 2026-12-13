@@ -2415,7 +2415,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       decisionStyleLevel = level;
       return null;
     }
-    case "save_bundled_selection": {
+    case "set_bundled_selection": {
       if (arg<string>(args, "revision") !== selectionRevision()) throw new Error("Skill choices changed");
       for (const name of arg<string[]>(args, "enable")) disabledSkills.delete(name);
       for (const name of arg<string[]>(args, "disable")) disabledSkills.add(name);

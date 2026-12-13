@@ -95,7 +95,7 @@ pub use skill_import::{
     undo_last_import,
 };
 pub use skills::{
-    get_effective_skill_loads, list_skill_choices, list_skills, read_skill, save_bundled_selection,
+    get_effective_skill_loads, list_skill_choices, list_skills, read_skill, set_bundled_selection,
     set_skills_enabled,
 };
 pub use workspace::{

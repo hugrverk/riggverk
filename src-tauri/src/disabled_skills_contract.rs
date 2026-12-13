@@ -775,7 +775,7 @@ mod tests {
             .all(|c| c.source == "bundle" && off.contains(&c.name)));
         assert!(!ws.exists());
         assert!(crate::disabled_skills::load(&env.ws).unwrap().is_empty());
-        crate::commands::save_bundled_selection(
+        crate::commands::set_bundled_selection(
             off.into_iter().collect(),
             vec![],
             initial.selection_revision,
@@ -825,12 +825,32 @@ mod tests {
     }
 
     #[test]
+    fn bundled_selection_refuses_unbundled_and_ambiguous_names_without_writing() {
+        let env = Env::new("bundled-only");
+        env.pack_skill("mine", "my-notes");
+        let revision = crate::commands::list_skill_choices(None)
+            .unwrap()
+            .selection_revision;
+        let before = files_below(&env.ws);
+        for (enable, disable) in [
+            (vec![], names(&["diagnose", "my-notes"])),
+            (names(&["unknown"]), vec![]),
+            (names(&["tdd"]), names(&["tdd"])),
+        ] {
+            assert!(
+                crate::commands::set_bundled_selection(enable, disable, revision.clone()).is_err()
+            );
+            assert_eq!(files_below(&env.ws), before);
+        }
+    }
+
+    #[test]
     fn a_pack_draft_is_atomic_and_refuses_a_stale_or_replaced_name() {
-        use crate::commands::{list_skill_choices, save_bundled_selection};
+        use crate::commands::{list_skill_choices, set_bundled_selection};
         let env = Env::new("mixed-draft");
         env.disable(&["retro", "unknown"]);
         let first = list_skill_choices(None).unwrap().selection_revision;
-        save_bundled_selection(names(&["retro"]), names(&["tdd"]), first.clone()).unwrap();
+        set_bundled_selection(names(&["retro"]), names(&["tdd"]), first.clone()).unwrap();
         let before = fs::read(env.disabled_file()).unwrap();
         assert_eq!(
             crate::disabled_skills::load(&env.ws)
@@ -839,12 +859,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             names(&["tdd", "unknown"])
         );
-        assert!(save_bundled_selection(names(&["tdd"]), vec![], first).is_err());
+        assert!(set_bundled_selection(names(&["tdd"]), vec![], first).is_err());
         assert_eq!(fs::read(env.disabled_file()).unwrap(), before);
         env.pack_skill("mine", "diagnose");
         crate::commands::prefer_pack_skill("diagnose".into(), Some("mine".into())).unwrap();
         let current = list_skill_choices(None).unwrap().selection_revision;
-        assert!(save_bundled_selection(names(&["tdd"]), names(&["diagnose"]), current).is_err());
+        assert!(set_bundled_selection(names(&["tdd"]), names(&["diagnose"]), current).is_err());
         assert_eq!(fs::read(env.disabled_file()).unwrap(), before);
     }
 
