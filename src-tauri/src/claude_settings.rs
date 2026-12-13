@@ -403,6 +403,18 @@ impl Leaves {
         *self == Leaves::default()
     }
 
+    /// Only Claude's own leaves may participate in its rollback. Other config formats
+    /// share this struct, so the manifest validator scopes this check to Claude.
+    pub(crate) fn valid_claude_paths(&self) -> bool {
+        self.added.iter().chain(&self.removed).all(|path| {
+            is_code_mode(path)
+                || leaf_name(path, ATTRIBUTION).is_some_and(|key| MANAGED_KEYS.contains(&key))
+                || leaf_name(path, OVERRIDES).is_some_and(|key| {
+                    ON_REQUEST_SKILLS.contains(&key) || RETIRED_OVERRIDES.contains(&key)
+                })
+        })
+    }
+
     /// Whether the write adds or removes anything of the overrides.
     pub fn touches_overrides(&self) -> bool {
         self.added.iter().any(|path| is_override(path))

@@ -5129,6 +5129,14 @@ pub fn validate_manifest(
         ) {
             return Err("invalid manifest operation kind".into());
         }
+        if op.artifact == ArtifactId::ClaudeSettings
+            && op
+                .settings_leaves
+                .as_ref()
+                .is_some_and(|leaves| !leaves.valid_claude_paths())
+        {
+            return Err("invalid Claude settings path in manifest".into());
+        }
         validate_operation_consistency(op)?;
         validate_operation_status_combo(op)?;
     }

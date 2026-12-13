@@ -1045,6 +1045,71 @@ mod tests {
     }
 
     #[test]
+    fn release_upgrade_removes_only_the_retired_override_and_reports_it() {
+        let env = Env::new("rc-retired-override");
+        env.set_target(SURFACE, false);
+        env.set_target(OVERRIDES_TARGET, true);
+        env.write_settings(USER_FILE);
+        env.apply();
+        // 2026.12.4 wrote a seventh override and tracked its digest.
+        env.edit_settings(|config| {
+            config["skillOverrides"]["raise-the-bar"] = Value::String("name-only".into());
+        });
+        env.edit_record(|record| {
+            record["owned_values"]["skillOverrides.raise-the-bar"] =
+                record["owned_values"]["skillOverrides.retro"].clone();
+        });
+        let previous = parse(&env.read_settings());
+        let detail = env.status_detail();
+        assert!(!detail.contains("overrides off"), "{detail}");
+        assert!(detail.contains("retired skill"), "{detail}");
+        let updated = env.apply();
+        assert_eq!(
+            parse(&env.read_settings())["skillOverrides"],
+            all_overrides()
+        );
+        env.assert_nothing_to_apply();
+        let rolled = rollback_setup_transaction(updated.transaction_id, false).unwrap();
+        assert!(rolled.success);
+        assert_eq!(parse(&env.read_settings()), previous);
+    }
+
+    #[test]
+    fn release_upgrade_refuses_unknown_claude_paths_before_undo() {
+        let env = Env::new("rc-undo-paths");
+        env.set_target(CODE_MODE_TARGET, true);
+        env.write_settings(USER_FILE);
+        let id = env.apply().transaction_id;
+        let installed = env.read_settings();
+        let manifest = env
+            .base
+            .join("backups/setup")
+            .join(&id)
+            .join("manifest.json");
+        let raw: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        for path in [
+            "env.UNMANAGED",
+            "attribution.other",
+            "skillOverrides.personal",
+        ] {
+            for group in ["added", "removed"] {
+                let mut changed = raw.clone();
+                changed["operations"][0]["settings_leaves"][group]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(Value::String(path.into()));
+                fs::write(&manifest, serde_json::to_vec_pretty(&changed).unwrap()).unwrap();
+                for dry in [true, false] {
+                    let result = rollback_setup_transaction(id.clone(), dry).unwrap();
+                    assert!(!result.success, "unexpectedly accepted {group}");
+                    assert!(result.message.contains("invalid Claude settings path"));
+                    assert_eq!(env.read_settings(), installed);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_overrides_are_added_beside_the_users_keys_and_the_attribution_keys() {
         let env = Env::new("overrides-add");
         env.set_target(OVERRIDES_TARGET, true);
