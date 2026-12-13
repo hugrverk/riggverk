@@ -8,6 +8,7 @@ import { WorthALookCell } from "../components/overview/WorthALookCell";
 import { useFlowRoom } from "../components/overview/useFlowRoom";
 import { InstallPlanPane } from "../components/InstallPlanPane";
 import { useFlowSources } from "../hooks/useFlowSources";
+import { packPresets } from "../lib/builtInPacks";
 import { bundledToggle } from "../lib/bundledSkills";
 import { useLastUpdate } from "../hooks/useLastUpdate";
 import { usePostureOverview } from "../hooks/usePostureOverview";
@@ -141,11 +142,13 @@ export function OverviewView({
     refreshKey: `${refreshKey}:${checkedAt?.getTime() ?? 0}`,
     scopeKey: `${(savedSelection?.harnessIds ?? enabledHarnessIds).join(",")}|${(savedSelection?.targetIds ?? appSettings?.enabled_target_ids ?? []).join(",")}`,
   });
-  // Before the first install, the bundled skills can be chosen: all, none or one by one in the Library.
-  const bundledChoice = flowSources.bundledNames && flowSources.disabledSkills && flowSources.packs
+  // The initial picker and the Undo receipt describe saved choices, independent of installed files.
+  const bundledChoice = flowSources.bundledNames && flowSources.disabledSkills && flowSources.packs && !flowSources.packs.record_problem
     ? (() => {
         const all = bundledToggle(flowSources.bundledNames, flowSources.disabledSkills, flowSources.packs);
-        return all.names.length > 0 ? { on: all.enabled.length, total: all.names.length } : null;
+        if (!all.names.length) return null;
+        const { label } = packPresets(all.names, new Set(all.enabled));
+        return { on: all.enabled.length, total: all.names.length, label };
       })()
     : null;
   const dataFolder =

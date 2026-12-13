@@ -25,6 +25,13 @@ describe("shipped pack presets", () => {
     ]);
   });
 
+  it("distinguishes a custom set of the same size from Base", () => {
+    const selection = packSelection(["diagnose", "frontend-design", "browser-qa"], {
+      disabled: [{ name: "frontend-design", source: "bundle", installed: false }], named_by: {},
+    }, packs, null);
+    expect(selection.label).toBe("Custom");
+  });
+
   it("excludes every personal replacement even when several packs are active", () => {
     const choices = ["diagnose", "browser-qa", "release-notes", "delegate"].map(name => ({ name, pack: "mine", in_use: true }));
     const result = packSelection(names, { disabled, named_by: {} }, { ...packs, choices }, null);

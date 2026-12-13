@@ -22,6 +22,7 @@ The digit keys below are fixed: `1` Overview, `2`-`5` the primary agents Codex, 
 - [ ] Open Packs from Overview. Turn on Adversarial, verify a pending change for each member, inspect a shared destination, then discard. Filter the pack by name and repeat using the visible matches.
 - [ ] Save and preview a mixed selection. Cancel file review. The choices persist across restart and no agent files changed. Apply after reviewing again. The receipt and History agree on file counts.
 - [ ] Repeat with old settings, a personal override and disabled names. The upgrade keeps those choices. Switching presets leaves personal skills intact. A stale selection must refuse to save.
+- [ ] Apply Base only over Standard and undo the update. Verify that the original files return, Overview still names Base only as the saved selection and Review packs opens the Base group. Select Standard again and verify the review has no changes.
 - [ ] For older full-catalog journeys and the tdd editing checks below, select All on Overview before installing.
 
 ## 1. Preflight

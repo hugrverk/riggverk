@@ -1,4 +1,4 @@
-import { builtInPacks, optionalSkills } from "./builtInPacks";
+import { packPresets } from "./builtInPacks";
 import { bundledToggle } from "./bundledSkills";
 import { BASE_SOURCE_ID, edgeId, packSourceId, type FlowAgent, type FlowModel, type FlowSource } from "./flowModel";
 import { HARNESS_LABELS, HARNESS_NAV_ORDER } from "./harnessInstallation";
@@ -31,8 +31,7 @@ export function packSelection(bundled: string[], choices: SkillChoices, packs: P
   const selected = new Set(saved);
   for (const name of draft?.enable ?? []) selected.add(name);
   for (const name of draft?.disable ?? []) selected.delete(name);
-  const builtIns = builtInPacks(toggle.names);
-  const standard = toggle.names.filter(n => !optionalSkills.has(n));
+  const presets = packPresets(toggle.names, selected);
   const personal = packs.skills.filter(s => s.state === "active" && !disabled.has(s.name));
   const effective = new Set([...selected, ...personal.map(s => s.name)]);
   const references = Object.entries(choices.named_by).flatMap(([name, by]) => {
@@ -40,7 +39,7 @@ export function packSelection(bundled: string[], choices: SkillChoices, packs: P
     const active = by.filter(other => effective.has(other));
     return active.length ? [active.join(", ") + " → " + name] : [];
   });
-  return { saved, selected, builtIns, standard, all: toggle.names, personal, references };
+  return { saved, selected, ...presets, all: toggle.names, personal, references };
 }
 
 /** A selection is intent, not the result of a runtime health check. */

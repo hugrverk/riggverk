@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { flowLayout, type FlowLayout } from "../../lib/flowLayout";
 import {
   highlightOf,
+  itemText,
   lineWeight,
   resolveRef,
   sameRef,
@@ -56,6 +57,9 @@ function truncate(text: string, max: number): string {
 
 function sourceDescription(source: FlowSource): string {
   const kind = source.kind === "pack" ? "skill pack" : source.kind === "base" ? "base" : "yours";
+  if (source.kind === "base" && source.subtitle && source.items.length) {
+    return [source.label, source.subtitle, ...source.items.filter(item => item.key !== "skills").map(itemText)].join(", ");
+  }
   const total = source.subtitle ? `, ${source.subtitle}` : source.total > 0 ? `, ${source.total} ${source.total === 1 ? "item" : "items"}` : "";
   return `${source.label}, ${kind}${total}${source.state === "fix" ? ", held" : ""}`;
 }

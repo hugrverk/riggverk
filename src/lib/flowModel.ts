@@ -243,7 +243,7 @@ export function buildFlowModel(input: {
 }): FlowModel {
   const { cards, sources: catalog, personalDocs, lastUpdate } = input;
   const disabled = new Set(catalog?.disabledSkills);
-  const names = catalog?.bundledNames && catalog.disabledSkills && catalog.packs
+  const names = catalog?.bundledNames && catalog.disabledSkills && catalog.packs && !catalog.packs.record_problem
     ? bundledToggle(catalog.bundledNames, catalog.disabledSkills, catalog.packs)
     : null;
   const packages = builtInPacks(names?.names ?? []);
@@ -278,6 +278,11 @@ export function buildFlowModel(input: {
     state: "ok",
     items: baseItems.filter(entry => entry.n > 0),
     total: sum(baseItems),
+    subtitle: names
+      ? data?.bundledAgents != null && data.rulesFiles
+        ? `${countText(baseCount, SKILLS_UNIT)} · ${sum(baseItems)} total`
+        : countText(baseCount, SKILLS_UNIT)
+      : undefined,
     notes: [],
   };
   sources.push(baseSource);

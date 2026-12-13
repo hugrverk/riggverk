@@ -235,7 +235,7 @@ export const COMMENT_POLICY_LEVELS: readonly { level: CommentPolicyLevel; name: 
   { level: "off", name: "Off", desc: "No new comments beyond what the language, tooling or repository requires." },
 ];
 
-/** The "Code comments" group: one row per level, the one in use marked, the others offering Use. */
+/** The "Code comments" group: one row per level, the selected level marked, the others offering Use. */
 function commentPolicyGroup(input: LibraryModelInput): LibraryGroup | null {
   const choice = input.commentPolicy;
   if (!choice) return null;
@@ -250,9 +250,9 @@ function commentPolicyGroup(input: LibraryModelInput): LibraryGroup | null {
         key: `comments:${level}`,
         name,
         desc,
-        state: inUse ? { state: "ok" as const, label: "In use" } : undefined,
+        state: inUse ? { state: "ok" as const, label: "Selected" } : undefined,
         verbs: canSet && !inUse ? [{ label: "Use", action: { type: "comment-policy", level } as RowAction }] : [],
-        haystack: haystack(name, desc, "code comments", "comment policy", "rules", inUse ? "in use" : undefined),
+        haystack: haystack(name, desc, "code comments", "comment policy", "rules", inUse ? "selected" : undefined),
       };
     }),
     notes: choice.problem ? [{ key: "comment-policy", label: "comment policy", text: `unavailable: ${choice.problem}` }] : undefined,
@@ -266,7 +266,7 @@ export const ANSWER_STYLE_LEVELS: readonly { level: AnswerStyleLevel; name: stri
   { level: "plain", name: "Plain", desc: "Asks agents for the answer first, short active sentences and numbered steps. A repository's own rules still win." },
 ];
 
-/** The "Answer style" group: one row per level, the one in use marked, the others offering Use. */
+/** The "Answer style" group: one row per level, the selected level marked, the others offering Use. */
 function answerStyleGroup(input: LibraryModelInput): LibraryGroup | null {
   const choice = input.answerStyle;
   if (!choice) return null;
@@ -281,9 +281,9 @@ function answerStyleGroup(input: LibraryModelInput): LibraryGroup | null {
         key: `answers:${level}`,
         name,
         desc,
-        state: inUse ? { state: "ok" as const, label: "In use" } : undefined,
+        state: inUse ? { state: "ok" as const, label: "Selected" } : undefined,
         verbs: canSet && !inUse ? [{ label: "Use", action: { type: "answer-style", level } as RowAction }] : [],
-        haystack: haystack(name, desc, "answer style", "rules", inUse ? "in use" : undefined),
+        haystack: haystack(name, desc, "answer style", "rules", inUse ? "selected" : undefined),
       };
     }),
     notes: choice.problem ? [{ key: "answer-style", label: "answer style", text: `unavailable: ${choice.problem}` }] : undefined,
@@ -297,7 +297,7 @@ export const DECISION_STYLE_LEVELS: readonly { level: DecisionStyleLevel; name: 
   { level: "as_questions", name: "As questions", desc: "Your decisions come as questions, recommended answer first, in the agent's question tool when it has one." },
 ];
 
-/** The "Decisions" group: one row per level, the one in use marked, the others offering Use. */
+/** The "Decisions" group: one row per level, the selected level marked, the others offering Use. */
 function decisionStyleGroup(input: LibraryModelInput): LibraryGroup | null {
   const choice = input.decisionStyle;
   if (!choice) return null;
@@ -312,9 +312,9 @@ function decisionStyleGroup(input: LibraryModelInput): LibraryGroup | null {
         key: `decisions:${level}`,
         name,
         desc,
-        state: inUse ? { state: "ok" as const, label: "In use" } : undefined,
+        state: inUse ? { state: "ok" as const, label: "Selected" } : undefined,
         verbs: canSet && !inUse ? [{ label: "Use", action: { type: "decision-style", level } as RowAction }] : [],
-        haystack: haystack(name, desc, "decisions", "rules", inUse ? "in use" : undefined),
+        haystack: haystack(name, desc, "decisions", "rules", inUse ? "selected" : undefined),
       };
     }),
     notes: choice.problem ? [{ key: "decision-style", label: "decisions", text: `unavailable: ${choice.problem}` }] : undefined,
@@ -363,9 +363,9 @@ function ownRulesGroup(input: LibraryModelInput): LibraryGroup | null {
         key: `own-rules:${source ?? "off"}`,
         name,
         desc: detail ? `${detail} · ${desc}` : desc,
-        state: inUse ? { state: choice.problem ? ("fix" as const) : ("ok" as const), label: choice.problem ? "Cannot be read" : "In use" } : undefined,
+        state: inUse ? { state: choice.problem ? ("fix" as const) : ("ok" as const), label: choice.problem ? "Cannot be read" : "Selected" } : undefined,
         verbs: canSet && !inUse ? [{ label: "Use", action: { type: "own-rules", source } as RowAction }] : [],
-        haystack: haystack(name, desc, "own rules", "rules", inUse ? "in use" : undefined),
+        haystack: haystack(name, desc, "own rules", "rules", inUse ? "selected" : undefined),
       };
     }),
     notes: choice.problem ? [{ key: "own-rules", label: "own rules", text: `unavailable: ${choice.problem}` }] : undefined,

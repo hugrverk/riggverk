@@ -20,3 +20,20 @@ export function builtInPacks(bundled: readonly string[]) {
     return { ...pack, groups, names: groups.flatMap(group => group.skills) };
   });
 }
+
+/** Compare exact bundled names. The same count can represent different choices. */
+export function packPresets(all: string[], selected: ReadonlySet<string>) {
+  const builtIns = builtInPacks(all);
+  const base = builtIns.find(pack => pack.id === "base")!.names;
+  const standard = all.filter(name => !optionalSkills.has(name));
+  const presets = [
+    { label: "Base only", skills: base },
+    { label: "Standard", skills: standard },
+    { label: "All bundled", skills: all },
+  ].map(preset => ({
+    ...preset,
+    active: preset.skills.length === selected.size && preset.skills.every(name => selected.has(name)),
+  }));
+  const label = presets.find(preset => preset.active)?.label ?? "Custom";
+  return { builtIns, standard, presets, label };
+}

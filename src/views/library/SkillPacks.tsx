@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { FlowMap } from "../../components/overview/FlowMap";
-import { BASE_SOURCE_ID, type FlowRef } from "../../lib/flowModel";
+import type { FlowRef } from "../../lib/flowModel";
 import { editSelection, packFlow, packSelection, SPECIALIST, type PackDraft } from "../../lib/skillPacks";
 import { plural } from "../../lib/plural";
 import { Switch } from "../../ui/Switch";
@@ -24,21 +24,13 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
   const revision = choices.selection_revision;
   const stale = draft !== null && draft.revision !== revision;
   const selection = packSelection(editor.bundled, choices, packs, stale ? null : draft);
-  const { selected, saved, builtIns, standard, all, personal, references } = selection;
+  const { selected, saved, builtIns, presets, personal, references } = selection;
   const destinations = choices.destinations ?? {};
   const model = packFlow(selection, packs, destinations);
   const agent = focus.type === "agent" && model.agents.find(a => a.id === focus.id);
   const source = model.sources.find(s => s.id === focus.id) ?? model.sources.find(s => s.id === SPECIALIST)!;
   const builtIn = builtIns.find(pack => pack.id === source.id);
   const names = builtIn?.names ?? [];
-  const base = builtIns.find(pack => pack.id === BASE_SOURCE_ID)!.names;
-  const presets = [
-    { label: "Base only", skills: base },
-    { label: "Standard", skills: standard },
-    { label: "All bundled", skills: all },
-  ];
-  const matchesPreset = (skills: string[]) => skills.length === selected.size && skills.every(n => selected.has(n));
-  const active = presets.find(preset => matchesPreset(preset.skills));
   const openGroup = expanded ?? builtIn?.groups[0]?.label;
   const preset = (next: string[]) => {
     if (!revision) return;
@@ -73,9 +65,9 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
   return (
     <section className="skill-packs" aria-label="Skill selection">
       <div className="pack-heading pack-presets">
-        <h3>Bundled skills <span>{active?.label ?? "Custom"}</span></h3>
-        {presets.map(({ label, skills }) => (
-          <TButton keys={[]} key={label} disabled={busy || matchesPreset(skills)} onClick={() => preset(skills)}>
+        <h3>Bundled skills <span>{selection.label}</span></h3>
+        {presets.map(({ label, skills, active }) => (
+          <TButton keys={[]} key={label} disabled={busy || active} onClick={() => preset(skills)}>
             {label} · {skills.length}
           </TButton>
         ))}
@@ -133,7 +125,7 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
       </div>
       <div className="pack-actions">
         <div role="status"><b>{selected.size + personal.length} selected</b> · {changed ? changed + " pending" : "No pending choices"}
-          <p>{personal.length ? plural(personal.length, "personal skill") + " included. " : ""}Your own packs keep their choices.</p>
+          <p>{personal.length ? plural(personal.length, "personal skill") + " included. " : ""}Undo restores files and keeps your saved selection.</p>
         </div>
         {draft && <><TButton keys={[]} disabled={busy} onClick={() => onDraft(null)}>Discard selection</TButton>
           <TButton keys={[]} variant="primary" disabled={busy} onClick={editor.onReview}>Review selection</TButton></>}

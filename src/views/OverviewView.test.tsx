@@ -607,6 +607,25 @@ describe("Overview last update", () => {
     expect(p.onNavigate).toHaveBeenCalledWith("history");
   });
 
+  it("keeps the saved preset distinct from restored files and opens the pack review", async () => {
+    history = [entry({ status: "rolled_back", undoable: false })];
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: { harness?: InstallAgent }) => {
+      if (command === "list_skills") return ["diagnose", "browser-qa", "retro"].map(name => ({ id: name, name }));
+      if (command === "list_skill_choices") return { disabled: [{ name: "browser-qa" }, { name: "retro" }], named_by: {} };
+      if (command === "list_agent_metadata") return { agents: [{ exists: true }], warnings: [] };
+      if (command === "list_rules_files") return [{ refinement_lines: 0 }];
+      if (command === "list_pack_skills") return { packs: [], skills: [], ignored: [] };
+      return base(command, args);
+    });
+    const onChoosePacks = vi.fn();
+    renderOverview({ onChoosePacks });
+    expect(await within(inspector()).findByText("Saved: Base only · 1 of 3 bundled skills.")).toBeTruthy();
+    expect(within(map() as unknown as HTMLElement).getByRole("button", { name: "Riggverk base, 1 skill · 3 total, 1 agent, 1 rules file" })).toBeTruthy();
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Review packs" }));
+    expect(onChoosePacks).toHaveBeenCalledWith("base");
+  });
+
   it("offers no Undo for an update that is not the newest completed one, or is already undone", async () => {
     history = [entry({ status: "rolled_back", undoable: false })];
     renderOverview();
