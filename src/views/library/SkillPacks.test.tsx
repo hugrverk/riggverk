@@ -67,6 +67,13 @@ describe("Library pack selection", () => {
     expect(screen.getByRole("status")).toHaveTextContent("2 selected");
   });
 
+  it("does not claim that a client without a destination receives the selected skills", () => {
+    render(<Harness current={{ ...choices, destinations: { codex: [], claude: ["~/.claude/skills"] } }} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Codex,/ }));
+    expect(screen.getByText("No shared skill folder reaches this agent.")).toBeTruthy();
+    expect(screen.queryAllByText(/→$/)).toHaveLength(0);
+  });
+
   it("explains shared destinations and blocks a draft whose revision has changed", () => {
     const { rerender } = render(<Harness />);
     fireEvent.click(screen.getByRole("switch", { name: "Adversarial" }));

@@ -85,7 +85,7 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
             <h3>{agent.label}</h3>
             {destinations[agent.id]?.map(folder => <p key={folder}><code>{folder}</code></p>)}
             {agent.status === "active" ? <p>Check the agent page for installed copies. The map shows your selection.</p> : <p>No shared skill folder reaches this agent.</p>}
-            {model.sources.map(s => <button key={s.id} type="button" className="pack-choice" onClick={() => choose({ type: "source", id: s.id })}>
+            {agent.status === "active" && model.sources.map(s => <button key={s.id} type="button" className="pack-choice" onClick={() => choose({ type: "source", id: s.id })}>
               {s.label}<span>{s.total} →</span>
             </button>)}
           </> : <>

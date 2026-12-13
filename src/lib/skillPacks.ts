@@ -74,7 +74,7 @@ export function packFlow(selection: ReturnType<typeof packSelection>, packs: Pac
     const names = builtIns.find(pack => pack.id === source.id)?.names ?? [];
     const changed = names.some(n => selected.has(n) !== saved.has(n));
     for (const agent of agents) {
-      const status = agent.status !== "active" ? "ghost" : source.state === "fix" ? "fix" : changed ? "ready" : source.total ? "ok" : "ghost";
+      const status = agent.status !== "active" || (source.state === "fix" && !source.total) ? "ghost" : source.state === "fix" ? "fix" : changed ? "ready" : source.total ? "ok" : "ghost";
       edges.push({ id: edgeId(source.id, agent.id), source: source.id, agent: agent.id, total: source.total, items: [], status, glow: false });
     }
   }

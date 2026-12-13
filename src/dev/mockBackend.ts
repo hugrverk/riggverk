@@ -1090,6 +1090,7 @@ function plannedOperation(surface: SetupSurfaceId): PlannedOperation {
     conflict_description:
       kind === "conflict" ? `${path} was modified locally since install; it is preserved and skipped.` : null,
     manual_step: kind === "manual" ? `${path} is left as is; convert it in the app or hand it back to take base updates` : null,
+    ...(skillsUpdate && inFolders > packSkills.length ? { bundled_readers: { 0: readersOf("agents"), 1: readersOf("claude") } } : {}),
     ...(skillsUpdate && activePack.length > 0 ? { pack_writes: [...packWritesOn(0, "agents"), ...packWritesOn(1, "claude"), ...removedWrites(3)] } : {}),
   };
 }

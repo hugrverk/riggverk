@@ -981,6 +981,7 @@ export interface PlannedOperation {
   manual_step?: string | null;
   /** Skills surface only: the pack skills among `details`, per line and pack. */
   pack_writes?: PackWrite[];
+  bundled_readers?: Record<number, InstallAgent[]>;
 }
 
 /** The skills of one pack that one detail line of the skills surface creates, updates or removes, or keeps because they were edited (a `!` line). */

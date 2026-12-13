@@ -117,9 +117,15 @@ export function buildPlanFlow(
   // What each pack's rows do per agent: a row names every agent that reads its folder, so a shared folder reaches several.
   // A removal (a disabled pack skill's copies) changes files too, but is told apart from a create or update.
   const packReach = new Map<string, { write: Set<InstallAgent>; remove: Set<InstallAgent>; kept: Set<InstallAgent> }>();
+  const sharedChanges = new Map<InstallAgent, keyof typeof PACK_WORD>();
   for (const row of plan.rows) {
     if (!row.safe && !row.conflict) continue;
     const effect = row.conflict ? "kept" : row.kind === "remove" ? "remove" : "write";
+    if (base && effect !== "kept") {
+      for (const reader of row.bundledReaders ?? []) {
+        if (sharedChanges.get(reader) !== "write") sharedChanges.set(reader, effect);
+      }
+    }
     for (const write of row.packs) {
       const id = packSourceId(write.pack);
       const reach = packReach.get(id) ?? { write: new Set(), remove: new Set(), kept: new Set() };
@@ -133,6 +139,7 @@ export function buildPlanFlow(
   const inPlan = new Set([
     ...plan.groups.map(group => group.agent).filter((agent): agent is InstallAgent => agent !== "shared"),
     ...INSTALL_AGENTS.filter(packWritten),
+    ...sharedChanges.keys(),
   ]);
   const active = base && inPlan.size > 0 ? base.agents.filter(agent => agent.status === "active").map(agent => agent.id) : [];
   const ids = HARNESS_NAV_ORDER.filter(id => inPlan.has(id) || active.includes(id));
@@ -154,7 +161,7 @@ export function buildPlanFlow(
   const packEdges: FlowEdge[] = [];
   const sourceCurves: Record<string, SourceCurve> = {};
   // What the drawn pack curves change at each agent: a write wins over a removal.
-  const packChange = new Map<InstallAgent, keyof typeof PACK_WORD>();
+  const packChange = new Map(sharedChanges);
   for (const edge of base?.edges ?? []) {
     const source = sources.find(entry => entry.id === edge.source);
     if (edge.source === BASE_SOURCE_ID || !ids.includes(edge.agent) || !source) continue;
@@ -176,7 +183,7 @@ export function buildPlanFlow(
     // Only the agent's own rows: what a pack writes into a folder it shares with others is drawn on the pack's curve.
     const counts = writeCounts(group ? [...group.rows, ...group.skipped] : []);
     const change = packChange.get(id);
-    // Its own rows change nothing but a pack changes a folder it reads: the node takes that pack curve's state, no chip.
+    // A folder shared with other agents changes the node state without adding another chip.
     const state = change && writesOf(counts) === 0 && counts.conflict === 0 && counts.manual === 0
       ? { curve: phase === "done" ? "written" : "write", chip: null, tone: null, sub: PACK_WORD[change][phase] } as const
       : agentState(id, counts, phase, trace);

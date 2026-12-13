@@ -196,6 +196,26 @@ describe("buildPlanFlow", () => {
       expect(flow.writes).toBe(3);
     });
 
+    it.each(["+", "~", "-"])("shows every reader of a shared bundled %s once", sign => {
+      const row = op("skills", "update", {
+        details: [`${sign} ~/.agents/skills (1 skill, 2 files)`],
+        bundled_readers: { 0: ["codex", "opencode"] },
+      });
+      const shared = agentPlanOf([row]);
+      expect(buildPlanFlow(shared, { base: PACKS, phase: "review" }).agents.map(a => a.id)).toContain("codex");
+      const mixed = agentPlanOf([row, op("codex_rules", "no_change"), op("claude_rules", "no_change")]);
+      for (const phase of ["review", "applying", "done"] as const) {
+        const flow = buildPlanFlow(mixed, { base: PACKS, phase });
+        expect(flow.writes).toBe(1);
+        for (const id of ["codex", "opencode"]) {
+          expect(flow.agents.find(a => a.id === id)).toMatchObject({
+            chip: null, curve: phase === "done" ? "written" : "write",
+          });
+        }
+        expect(flow.agents.find(a => a.id === "claude")?.curve).toBe("sync");
+      }
+    });
+
     it("give an agent reached only through a shared folder the pack curve's state, not in sync", () => {
       const node = (phase: "review" | "applying" | "done") => {
         const entry = buildPlanFlow(packPlan, { base: PACKS, phase, trace: phase === "applying" ? EMPTY_TRACE : null }).agents.find(a => a.id === "codex")!;

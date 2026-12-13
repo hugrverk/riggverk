@@ -3475,7 +3475,7 @@ fn attach_skill_details(
             .into_iter()
             .filter(|(skill, _)| removed.contains(skill)),
     );
-    let (details, pack_writes) =
+    let (details, pack_writes, bundled_readers) =
         setup_transaction::skill_plan_details(&planned, &scope, &flagged, &disabled, &packs);
     for op in plan
         .operations
@@ -3486,6 +3486,7 @@ fn attach_skill_details(
     {
         op.details = details.clone();
         op.pack_writes = pack_writes.clone();
+        op.bundled_readers = bundled_readers.clone();
     }
 }
 

@@ -72,6 +72,7 @@ export interface PlanRow {
   conflict: boolean;
   /** The pack skills among what the row writes (skills surface), with the harnesses that read its folder. */
   packs: PackWrite[];
+  bundledReaders?: InstallAgent[];
 }
 
 export interface PlanGroup {
@@ -137,6 +138,7 @@ function rowFor(
   note: string,
   detail: string[],
   packs: PackWrite[] = [],
+  bundledReaders?: InstallAgent[],
 ): PlanRow {
   return {
     id: `${surface}:${index}`,
@@ -149,6 +151,7 @@ function rowFor(
     safe: kind === "create" || kind === "update" || kind === "remove",
     conflict: kind === "conflict",
     packs,
+    ...(bundledReaders?.length ? { bundledReaders } : {}),
   };
 }
 
@@ -174,13 +177,14 @@ function rowsForOperation(op: PlannedOperation): PlanRow[] {
   if (safe && lines.length > 0) {
     return lines.map((line, index) => {
       const packs = (op.pack_writes ?? []).filter(write => write.line === index);
+      const readers = op.bundled_readers?.[index];
       const match = DETAIL_LINE.exec(line);
-      if (!match) return rowFor(op.surface, index, kind, line, withPacks("", packs), unique([...baseDetail, line]), packs);
+      if (!match) return rowFor(op.surface, index, kind, line, withPacks("", packs), unique([...baseDetail, line]), packs, readers);
       const rowKind = DETAIL_KIND[match[1]!] ?? kind;
       const withNote = TRAILING_NOTE.exec(match[2]!);
       const file = withNote ? withNote[1]! : match[2]!;
       const note = withNote ? withNote[2]! : "";
-      return rowFor(op.surface, index, rowKind, file, withPacks(note, packs), unique([...baseDetail, line, ...resolveLines(rowKind, op.surface)]), packs);
+      return rowFor(op.surface, index, rowKind, file, withPacks(note, packs), unique([...baseDetail, line, ...resolveLines(rowKind, op.surface)]), packs, readers);
     });
   }
   const note = op.conflict_description ?? op.manual_step ?? op.summary;

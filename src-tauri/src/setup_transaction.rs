@@ -3976,6 +3976,8 @@ pub(crate) fn flagged_note(flagged: &FlaggedSkill) -> String {
     parts.join("; ")
 }
 
+type BundledReaders = std::collections::BTreeMap<usize, Vec<crate::agent_targets::HarnessId>>;
+
 /// Review lines for the skills surface, one per folder and kind, in the shape the review table
 /// reads (`+ file (note)`):
 ///
@@ -3999,7 +4001,7 @@ pub(crate) fn flagged_note(flagged: &FlaggedSkill) -> String {
 /// the user keeps. A skill in `disabled` that is removed gets a line of its own too, and one whose
 /// edited copy stays says so instead of a conflict or kept line.
 ///
-/// Beside the lines it returns which of the created, updated, removed and edited (kept) skills are
+/// Beside the lines it returns readers of bundled skill changes and which of the created, updated, removed and edited (kept) skills are
 /// in a pack (`packs`, by skill name), per line and pack: the review names a pack's share of a
 /// folder and draws the pack's curve to each harness that reads the folder from these, not from
 /// the prose.
@@ -4009,20 +4011,26 @@ pub fn skill_plan_details(
     flagged: &std::collections::BTreeMap<String, FlaggedSkill>,
     disabled: &std::collections::BTreeSet<String>,
     packs: &std::collections::BTreeMap<String, String>,
-) -> (Vec<String>, Vec<PackWrite>) {
+) -> (Vec<String>, Vec<PackWrite>, BundledReaders) {
     use std::collections::{BTreeMap, BTreeSet};
     let count = |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
     let mut lines = Vec::new();
     let mut pack_writes = Vec::new();
     // Every enabled harness that reads `root`, also when the root is no longer installed into:
     // removing a copy there still changes what that harness loads.
-    let record = |pack_writes: &mut Vec<PackWrite>,
-                  line: usize,
-                  root: crate::skill_roots::SkillRoot,
-                  skills: &mut dyn Iterator<Item = &str>| {
+    let mut bundled_readers = BundledReaders::new();
+    let mut record = |pack_writes: &mut Vec<PackWrite>,
+                      line: usize,
+                      root: crate::skill_roots::SkillRoot,
+                      skills: &mut dyn Iterator<Item = &str>| {
         let mut by_pack: BTreeMap<&str, usize> = BTreeMap::new();
-        for pack in skills.filter_map(|skill| packs.get(skill)) {
-            *by_pack.entry(pack.as_str()).or_default() += 1;
+        let mut has_bundled = false;
+        for skill in skills {
+            if let Some(pack) = packs.get(skill) {
+                *by_pack.entry(pack.as_str()).or_default() += 1;
+            } else {
+                has_bundled = true;
+            }
         }
         let harnesses: Vec<_> = scope
             .harnesses()
@@ -4034,6 +4042,9 @@ pub fn skill_plan_details(
                     .any(|folder| folder.root() == Some(root))
             })
             .collect();
+        if has_bundled && !harnesses.is_empty() {
+            bundled_readers.insert(line, harnesses.clone());
+        }
         pack_writes.extend(by_pack.into_iter().map(|(pack, skills)| PackWrite {
             line,
             pack: pack.to_string(),
@@ -4200,7 +4211,7 @@ pub fn skill_plan_details(
             ));
         }
     }
-    (lines, pack_writes)
+    (lines, pack_writes, bundled_readers)
 }
 
 pub(crate) fn harness_name(harness: crate::agent_targets::HarnessId) -> &'static str {

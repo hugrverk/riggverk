@@ -269,6 +269,9 @@ pub struct PlannedOperation {
     /// pack's share of a folder and draw its curve without reading the lines' prose.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pack_writes: Vec<PackWrite>,
+    /// Enabled readers of bundled skills, keyed by detail line. Never duplicates a write count.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub bundled_readers: std::collections::BTreeMap<usize, Vec<HarnessId>>,
 }
 
 /// The skills of one pack that one detail line of the skills surface creates, updates or removes,
@@ -380,6 +383,7 @@ pub fn plan_setup(
                     conflict_description: None,
                     manual_step: None,
                     pack_writes: Vec::new(),
+                    bundled_readers: Default::default(),
                 };
                 operations.push(op);
                 is_blocked = true;
@@ -403,6 +407,7 @@ pub fn plan_setup(
                     conflict_description: None,
                     manual_step: None,
                     pack_writes: Vec::new(),
+                    bundled_readers: Default::default(),
                 };
                 operations.push(op);
             }
@@ -416,6 +421,7 @@ pub fn plan_setup(
                     conflict_description: Some(summary),
                     manual_step: None,
                     pack_writes: Vec::new(),
+                    bundled_readers: Default::default(),
                 };
                 operations.push(op.clone());
                 conflicts.push(op);
@@ -442,6 +448,7 @@ pub fn plan_setup(
                     conflict_description: None,
                     manual_step: Some(step.clone()),
                     pack_writes: Vec::new(),
+                    bundled_readers: Default::default(),
                 };
                 operations.push(op.clone());
                 manual_steps.push(op);
@@ -456,6 +463,7 @@ pub fn plan_setup(
                     conflict_description: None,
                     manual_step: None,
                     pack_writes: Vec::new(),
+                    bundled_readers: Default::default(),
                 };
                 operations.push(op);
             }
@@ -722,6 +730,7 @@ mod tests {
                 conflict_description: None,
                 manual_step: None,
                 pack_writes: Vec::new(),
+                bundled_readers: Default::default(),
             }],
             synced: vec![],
             conflicts: vec![],
