@@ -404,7 +404,7 @@ class CheckSkillRoutingTests(unittest.TestCase):
             with self.subTest(rules=rules):
                 path = self.tree / WS / rules
                 original = path.read_text(encoding="utf-8")
-                self.edit(path, "`diagnose`.\n", "`diagnose`; add `zoom-out` for unfamiliar code.\n")
+                self.edit(path, "`diagnose`", "`diagnose` and `zoom-out`")
                 self.assert_fails("bullet names exactly one bundled skill, found ['diagnose', 'zoom-out']")
                 path.write_text(original, encoding="utf-8")
 
