@@ -196,6 +196,26 @@ describe("buildPlanFlow", () => {
       expect(flow.writes).toBe(3);
     });
 
+    it.each(["manual", "conflict"] as const)("shows a shared write alongside a %s rule", kind => {
+      const plan = agentPlanOf([
+        op("skills", "update", {
+          details: ["~ ~/.agents/skills (1 skill, 2 files)"],
+          bundled_readers: { 0: ["codex", "opencode"] },
+        }),
+        op("codex_rules", kind),
+      ]);
+      for (const phase of ["review", "applying", "done"] as const) {
+        const flow = buildPlanFlow(plan, { base: PACKS, phase });
+        const reader = flow.agents.find(a => a.id === "codex")!;
+        expect(reader.curve).toBe(phase === "done" ? "written" : "write");
+        expect(reader.sub).toContain(phase === "done" ? "written" : phase === "applying" ? "writing" : "to write");
+        expect(reader.decision).toBe(kind === "conflict");
+        if (kind === "conflict") expect(reader.tone).toBe("conflict");
+        else expect(reader.sub).toContain("manual");
+        expect(flow.writes).toBe(1);
+      }
+    });
+
     it.each(["+", "~", "-"])("shows every reader of a shared bundled %s once", sign => {
       const row = op("skills", "update", {
         details: [`${sign} ~/.agents/skills (1 skill, 2 files)`],

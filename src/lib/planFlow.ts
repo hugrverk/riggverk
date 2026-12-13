@@ -184,9 +184,12 @@ export function buildPlanFlow(
     const counts = writeCounts(group ? [...group.rows, ...group.skipped] : []);
     const change = packChange.get(id);
     // A folder shared with other agents changes the node state without adding another chip.
-    const state = change && writesOf(counts) === 0 && counts.conflict === 0 && counts.manual === 0
-      ? { curve: phase === "done" ? "written" : "write", chip: null, tone: null, sub: PACK_WORD[change][phase] } as const
-      : agentState(id, counts, phase, trace);
+    const state = agentState(id, counts, phase, trace);
+    if (change && writesOf(counts) === 0) {
+      // Preserve the conflict chip even when this agent also reads a shared write.
+      state.curve = phase === "done" ? "written" : "write";
+      state.sub = PACK_WORD[change][phase] + (counts.manual ? ` · ${counts.manual} manual` : "");
+    }
     return { id, label: HARNESS_LABELS[id], counts, decision: counts.conflict > 0, ...state };
   });
 
