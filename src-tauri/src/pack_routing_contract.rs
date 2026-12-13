@@ -385,6 +385,28 @@ mod tests {
     }
 
     #[test]
+    fn permission_and_push_rules_survive_disabled_workflows() {
+        let env = Env::new("permanent-guards");
+        disable(&env, &["delegate", "pr-workflow", "browser-qa"]);
+        let sources = env.sources();
+        let mut texts: Vec<_> = rules_artifacts()
+            .into_iter()
+            .map(|artifact| rules_source_text(&artifact, &sources).unwrap())
+            .collect();
+        texts.push(
+            crate::commands::read_doc("templates/cursor/user-rules.md".into())
+                .unwrap()
+                .content,
+        );
+        for text in texts {
+            assert!(text.contains("Delegate only when the user requests it."));
+            assert!(text.contains("Run the repository gate before pushing."));
+            assert!(!text.contains("`pr-workflow`"));
+            assert!(!text.contains("`browser-qa`"));
+        }
+    }
+
+    #[test]
     fn a_disabled_skill_leaves_no_routing_line_in_any_rules_target_or_cursor_user_rules() {
         let env = Env::new("disabled-base");
         env.pack("mine", &["my-canvas", "my-files"]);

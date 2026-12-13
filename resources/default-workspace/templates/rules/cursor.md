@@ -1,7 +1,7 @@
 ## Default operating mode
 
 Cursor rules, skills, subagents, and MCP are separate surfaces.
-Use subagents only when they reduce risk, context load, or verification burden.
+Use subagents only when requested by the user and useful for investigation or verification.
 Do not duplicate workflow instructions across all surfaces.
 
 ## Cursor harness
@@ -14,4 +14,4 @@ Do not duplicate workflow instructions across all surfaces.
 
 Before starting a local dev server for browser work, check whether the needed URL or port already responds and reuse it when possible. Do not start duplicate servers.
 If you start a dev server, record enough command, PID, session, and port detail to stop only the server you started. Stop it before the final report. If cleanup cannot be completed safely, report the exact port/process status and remaining risk.
-Do not claim browser smoke or `browser-qa` completed without reporting server lifecycle status.
+Report server lifecycle status for all browser checks.
