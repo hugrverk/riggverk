@@ -1749,7 +1749,7 @@ let answerStyleLevel: AnswerStyleLevel = "harness_default";
 /** The section each answer style level adds to the rules, as the backend's `answer_style` writes it. */
 const ANSWER_SECTIONS: Record<AnswerStyleLevel, string> = {
   harness_default: "",
-  plain: "## Answer style\nWrite answers in plain technical language, in the user's language. Lead with the answer. Aim for sentences of about 20 words or fewer, with one idea each. Use active voice in every sentence and list item: make the one who acts the subject (\"I removed the file\", \"the test skips Windows\"), not the thing acted on (\"the file was removed\", \"Windows is skipped\"). Say \"I\" for your own actions. Use the passive only when the actor is unknown. Use one term for one thing. Write prose in full sentences. Write a procedure as numbered steps, one action per step. Put a warning or a condition in its own sentence before the step it affects. Keep lists, tables and code blocks where the content is parallel or meant to be copied; a list item may be a fragment. Keep every fact, number, path and caveat: cut words, not content. About one sentence in five may break the length and one-idea rules when a reason or a trade-off reads better as one longer sentence; the active-voice rule has no such allowance. Leave code, commands, identifiers, quoted output and required report headings unchanged.\n",
+  plain: "## Answer style\nLead with the answer in plain technical language. Use consistent terms and full sentences. Aim for one idea and about 20 words per sentence. Allow occasional longer explanations. Use active voice even in lists, except when the actor is unknown. Say \"I\" for your actions. Number procedures, one action per step. Use lists, tables or code blocks for parallel or copyable material. List fragments are fine. Preserve facts, numbers, paths and caveats. Leave code, commands, identifiers, quoted output and required report headings unchanged. Before showing a risky command or step, write its warning or condition on a separate line above it.\n",
 };
 
 /** The agent whose own rules every other rules file gets in this session (`set_own_rules`); null is off. */
@@ -1771,7 +1771,7 @@ let decisionStyleLevel: DecisionStyleLevel = "harness_default";
 /** The section each decision style level adds to the rules, as the backend's `decision_style` writes it. */
 const DECISION_SECTIONS: Record<DecisionStyleLevel, string> = {
   harness_default: "",
-  as_questions: "## Decisions\nWhen a decision is the user's to make, ask it as a question instead of describing the options in prose. Give two to four answers with your recommended answer first, and one line per answer on what it leads to. Use the harness's question tool when it has one. Ask questions that do not depend on each other together, and carry on with the work that does not depend on the answer. Do not ask about what you can look up or decide by convention.\n",
+  as_questions: "## Decisions\nAsk each decision only the user can make as a direct question. Use the question tool when available. Give two to four options with one line per outcome, recommendation first. Group independent questions and continue unblocked work. Resolve facts and conventions yourself.\n",
 };
 
 /** The bundled base as the Library shows it, composed per read like the backend's. */

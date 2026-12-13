@@ -513,6 +513,29 @@ mod tests {
     }
 
     #[test]
+    fn updating_legacy_styles_preserves_refinements_in_both_directions() {
+        let env = Env::new("legacy-style-update");
+        let body = format!(
+            "{OLD_BASE}\n{}\n{}",
+            crate::answer_style::LEGACY_PLAIN_SECTION,
+            crate::decision_style::LEGACY_AS_QUESTIONS_SECTION,
+        );
+        let original = format!("{PREFIX}{}{SUFFIX}", block(&body));
+        env.write_claude(&original);
+        env.record(&ArtifactId::ClaudeRules, &body_digest(&body));
+        let result = env.apply("claude_rules");
+        assert!(result.success, "{}", result.message);
+        let current = env.read_claude();
+        assert!(!current.contains(crate::answer_style::LEGACY_PLAIN_SECTION));
+        assert!(!current.contains(crate::decision_style::LEGACY_AS_QUESTIONS_SECTION));
+        assert!(current.starts_with(PREFIX) && current.ends_with(SUFFIX));
+        env.write_claude(&format!("{current}- added later\n"));
+        let rolled = rollback_setup_transaction(result.transaction_id, false).unwrap();
+        assert!(rolled.success, "{}", rolled.message);
+        assert_eq!(env.read_claude(), format!("{original}- added later\n"));
+    }
+
+    #[test]
     fn rollback_restores_the_old_base_and_keeps_text_added_after_apply() {
         let env = Env::new("rollback-keeps-suffix");
         env.write_claude(&format!("{PREFIX}{}{SUFFIX}", block(OLD_BASE)));

@@ -821,6 +821,44 @@ mod tests {
     }
 
     #[test]
+    fn legacy_styles_do_not_become_personal_rules_when_the_choices_change() {
+        let env = Env::new("legacy-styles");
+        env.answers(AnswerStyle::Plain);
+        edited_block(
+            &env,
+            DecisionStyle::AsQuestions,
+            DecisionStyle::HarnessDefault,
+        );
+        let old = env
+            .read_claude()
+            .replace(
+                AnswerStyle::Plain.section(),
+                crate::answer_style::LEGACY_PLAIN_SECTION,
+            )
+            .replace(
+                DecisionStyle::AsQuestions.section(),
+                crate::decision_style::LEGACY_AS_QUESTIONS_SECTION,
+            );
+        assert!(old.contains(crate::answer_style::LEGACY_PLAIN_SECTION));
+        assert!(old.contains(crate::decision_style::LEGACY_AS_QUESTIONS_SECTION));
+        env.answers(AnswerStyle::HarnessDefault);
+        fs::write(env.claude_file(), &old).expect("old styles");
+        let preview = preview_rules_conversion("claude_rules".into()).expect("preview");
+        assert_eq!(preview.moved_sections, vec!["## Evidence"]);
+        let result = apply_rules_conversion(
+            "claude_rules".into(),
+            preview.plan_fingerprint,
+            preview.preview_token,
+        )
+        .expect("convert");
+        assert!(result.success, "{}", result.message);
+        let converted = env.read_claude();
+        assert!(!converted.contains(ANSWERS_HEADING));
+        assert!(!converted.contains(SECTION_HEADING));
+        assert!(converted.contains("Cite code as path:line."));
+    }
+
+    #[test]
     fn a_section_the_user_edited_is_their_text_and_moves() {
         let env = Env::new("convert-edited-section");
         env.choose(DecisionStyle::AsQuestions);

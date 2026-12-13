@@ -32,6 +32,19 @@ pub const SECTION_HEADING: &str = "## Answer style";
 /// The section of `plain`.
 pub const PLAIN_SECTION: &str = concat!(
     "## Answer style\n",
+    "Lead with the answer in plain technical language. Use consistent terms and full sentences. ",
+    "Aim for one idea and about 20 words per sentence. Allow occasional longer explanations. Use ",
+    "active voice even in lists, except when the actor is unknown. Say \"I\" for your actions. ",
+    "Number procedures, one action per step. Use lists, tables or code blocks for parallel or ",
+    "copyable material. List fragments are fine. Preserve facts, numbers, paths and caveats. ",
+    "Leave code, commands, identifiers, quoted output and required report headings unchanged. ",
+    "Before showing a risky command or step, write its warning or condition on a separate line ",
+    "above it.\n",
+);
+
+// Conversion must recognize earlier, unedited sections without treating user edits as ours.
+pub(crate) const LEGACY_PLAIN_SECTION: &str = concat!(
+    "## Answer style\n",
     "Write answers in plain technical language, in the user's language. Lead with the answer. ",
     "Aim for sentences of about 20 words or fewer, with one idea each. Use active voice in ",
     "every sentence and list item: make the one who acts the subject (\"I removed the file\", ",
@@ -71,7 +84,9 @@ impl AnswerStyle {
 /// level adds, unchanged: the app's text, never the user's.
 pub fn is_app_section(text: &str) -> bool {
     let text = text.replace("\r\n", "\n");
-    PLAIN_SECTION.trim_end() == text.trim_end()
+    [PLAIN_SECTION, LEGACY_PLAIN_SECTION]
+        .iter()
+        .any(|section| section.trim_end() == text.trim_end())
 }
 
 /// Both fields are required: a file without the level must not read as harness default, or a plan
@@ -200,6 +215,12 @@ mod tests {
             .chars()
             .all(|c| c == '\n' || (!c.is_control() && c.is_ascii())));
         assert!(is_app_section(section));
+        let legacy = LEGACY_PLAIN_SECTION;
+        assert!(is_app_section(&format!(
+            "{}\r\n",
+            legacy.replace('\n', "\r\n")
+        )));
+        assert!(!is_app_section(&legacy.replacen('\n', "\nMine. ", 1)));
         assert!(is_app_section(&format!(
             "{}\r\n\r\n",
             section.replace('\n', "\r\n")
