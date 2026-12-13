@@ -68,6 +68,8 @@ Each recipe lists the files to touch, the command, and what fails if you forget.
 
 ### Change a skill
 
+Keep the built-in membership in `src/lib/skillPackages.json`. Set `optional` on a group to exclude it from Standard. The Rust catalog test checks that each shipped skill has exactly one group. Test any preset change against upgrades and personal replacements.
+
 - Edit `resources/default-workspace/skills/<name>/SKILL.md` (and its supporting files). The description is one plain line of at most 180 characters that contains "Use when"; the body has a one-line `Done when: ...` exit criterion, and a `## Harness notes` section, if present, is the last `##` section.
 - Update its row in `resources/default-workspace/docs/SKILLS.md` if the purpose changed. There is no count to update anywhere.
 - `git add -A && python3 scripts/generate.py write`: `shipped-digests` and `pre-manifest-ownership` record the new version so installs of the old one stay app-owned.

@@ -104,7 +104,15 @@ Every harness file is installed from the packaged bundle, and the Library and he
 
 ## Skills
 
-New desktop setups start with **Riggverk Base**. Open **Library → Packs** to add Specialist workflows, choose individual skills, or switch between **Base only** and **All bundled**. Select a source or agent to follow its connections. Upgrading preserves earlier selections. Your pack overrides take precedence.
+Open **Library → Packs** to choose individual workflows or switch presets. **Base only** selects eight everyday skills. **Standard** keeps the previous 25-skill default for new desktop setups. **All bundled** selects all 33. Upgrades keep your choices. The counts adjust when a personal skill replaces a bundled name.
+
+| Pack | Skills | Standard selection |
+|---|---:|---|
+| Riggverk Base | 8 | All eight, including frontend design |
+| Frontend | 4 | Accessibility, screenshot, browser and journey checks |
+| Delivery | 5 | CI, pull requests, release notes and reporting |
+| Specialist | 16 | Eight supporting skills. Adversarial, planning and reflection, orchestration and test-first start off |
+| Personal packs | Your own | Presets preserve your choices |
 
 **Review selection** shows the draft. **Save and preview** saves the choices and opens the file review. Cancelling there leaves the new choices in place. Use **Discard selection** before saving to drop a draft.
 
