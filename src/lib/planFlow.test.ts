@@ -269,3 +269,16 @@ describe("buildPlanFlow", () => {
     expect(buildPlanFlow(agentPlanOf([op("workspace_bundle", "update")]), { base: BASE, phase: "review" }).agents).toEqual([]);
   });
 });
+
+it("reviews bundled writes together without marking Specialist in sync", () => {
+  const full: FlowModel = {
+    ...BASE,
+    sources: [...BASE.sources, { id: "specialist", kind: "pack", label: "Specialist", state: "ok", items: [], total: 3, notes: [] }],
+    edges: [...BASE.edges, { ...BASE.edges[0]!, id: "specialist>codex", source: "specialist" }],
+  };
+  const flow = buildPlanFlow(PLAN, { base: full, phase: "review" });
+  expect(flow.model.sources.find(s => s.id === "base")).toMatchObject({ label: "Riggverk bundle", total: 28 });
+  expect(flow.sourceSub.specialist).toBeUndefined();
+  expect(flow.model.edges.some(edge => edge.source === "specialist")).toBe(false);
+  expect(full.sources[0]!.total).toBe(25);
+});

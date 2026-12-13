@@ -879,6 +879,9 @@ dialog.app-modal.lib-import { width: min(760px, calc(100vw - 32px)); }
   container-type: inline-size;
   min-width: 0;
   .pack-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 36%); gap: 24px; }
+  // The inspector always has a selection. Keep the other choices readable.
+  .flow-svg.has-hl .flow-src:not(.hl), .flow-svg.has-hl .flow-agent:not(.hl) { opacity: 1; }
+  .flow-svg.has-hl .flow-ln:not(.hl) { opacity: 0.32; }
   .pack-caption, .pack-choice, .pack-heading, .pack-actions {
     display: flex;
     align-items: center;

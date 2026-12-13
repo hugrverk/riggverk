@@ -139,7 +139,15 @@ export function buildPlanFlow(
     ? HARNESS_NAV_ORDER.filter(id => !ids.includes(id) && (base.agents.some(agent => agent.id === id) || base.offGroup?.agents.some(agent => agent.id === id)))
     : [];
 
-  const sources = base?.sources.length ? base.sources : [SYNTHETIC_BASE];
+  // The backend groups built-in writes by destination. It cannot say which of the
+  // two groups changed from a folder total. A separate Specialist curve would
+  // incorrectly report "in sync" even when all of its copies are being removed.
+  const inputs = base?.sources.length ? base.sources : [SYNTHETIC_BASE];
+  const specialist = inputs.find(source => source.id === "specialist");
+  const sources = specialist
+    ? inputs.filter(source => source !== specialist).map(source =>
+        source.id === BASE_SOURCE_ID ? { ...source, label: "Riggverk bundle", total: source.total + specialist.total } : source)
+    : inputs;
   const packEdges: FlowEdge[] = [];
   const sourceCurves: Record<string, SourceCurve> = {};
   // What the drawn pack curves change at each agent: a write wins over a removal.
