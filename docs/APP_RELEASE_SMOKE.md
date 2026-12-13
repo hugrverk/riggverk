@@ -17,9 +17,9 @@ The digit keys below are fixed: `1` Overview, `2`-`5` the primary agents Codex, 
 
 ## Pack selection on a fresh and an existing profile
 
-- [ ] Start with a new isolated home and no workspace override. Standard selects 25 skills across Base, Frontend, Delivery and Specialist. Opening the app leaves the data folder absent.
-- [ ] Choose Base only. The count drops to eight. Enable Frontend and Delivery separately and check the counts rise to 12 and 17. Standard returns to 25 and All bundled to 33. Personal replacements stay outside these counts.
-- [ ] Open Packs from Overview. Turn on Adversarial, verify three pending changes, inspect a shared destination, then discard. Filter the pack by name and repeat using the visible matches.
+- [ ] Start with a new isolated home and no workspace override. Compare names and counts with `src/lib/skillPackages.json`. Standard selects all groups without the optional flag. Opening the app leaves the data folder absent.
+- [ ] Choose Base only. Verify the exact Base set. Enable Frontend and Delivery separately and check the union after each step. Standard restores the initial set. All bundled selects the full catalog. Exclude personal replacements from these counts.
+- [ ] Open Packs from Overview. Turn on Adversarial, verify a pending change for each member, inspect a shared destination, then discard. Filter the pack by name and repeat using the visible matches.
 - [ ] Save and preview a mixed selection. Cancel file review. The choices persist across restart and no agent files changed. Apply after reviewing again. The receipt and History agree on file counts.
 - [ ] Repeat with old settings, a personal override and disabled names. The upgrade keeps those choices. Switching presets leaves personal skills intact. A stale selection must refuse to save.
 - [ ] For older full-catalog journeys and the tdd editing checks below, select All on Overview before installing.
