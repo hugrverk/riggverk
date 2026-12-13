@@ -1,3 +1,4 @@
+import { VIEW_DIGITS } from "./views";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CommandSpec } from "../keyboard/commands/parser";
@@ -110,9 +111,15 @@ describe("HelpOverlay", () => {
     expect(Array.from(legend.querySelectorAll("dt .state-mark")).every(mark => mark.getAttribute("aria-hidden") === "true")).toBe(true);
   });
 
-  it("says that the digits are fixed and that the optional agents have none", () => {
+  it("matches the fixed Antigravity shortcut and the best-effort commands", () => {
     renderInFrame(<Registrar bindings={[]} />);
-    expect(openHelp().textContent).toContain("The digits are fixed");
+    const text = openHelp().textContent;
+    expect(text).toContain("The digits are fixed");
+    expect(text).toContain(`Press ${VIEW_DIGITS.antigravity} for Antigravity`);
+    for (const id of ["cursor", "copilot", "pi", "kilo", "grok"] as const) {
+      expect(VIEW_DIGITS[id]).toBeUndefined();
+      expect(text).toContain(`:${id}`);
+    }
   });
 
   it("lists the registered commands with their aliases", () => {
