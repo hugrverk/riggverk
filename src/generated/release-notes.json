@@ -15,6 +15,7 @@
         {
           "title": "Fixes",
           "items": [
+            "Keyboard help now shows the correct Antigravity shortcut. Press 4 when Antigravity is enabled.",
             "Overview separates the Base skill count from the total that includes roles and rules. When Riggverk cannot read your choices, it omits uncertain counts.",
             "Changing data folders closes the old install review. Old health checks can no longer replace newer results or reappear after you turn an agent off.",
             "Library checks the current folder and pack choices before saving bulk changes. It blocks conflicting edits while you have a draft.",
