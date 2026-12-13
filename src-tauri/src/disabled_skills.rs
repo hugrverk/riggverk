@@ -88,10 +88,23 @@ fn read_stored(workspace_root: &Path) -> Stored {
     Stored::Usable(document.disabled.into_iter().collect())
 }
 
-/// The disabled skill names. No file is none disabled; a file that cannot be used is an error with
+pub(crate) fn specialist_names() -> BTreeSet<String> {
+    let groups: std::collections::BTreeMap<String, Vec<String>> =
+        serde_json::from_str(include_str!("../../src/lib/specialist.json"))
+            .expect("bundled Specialist groups");
+    groups.into_values().flatten().collect()
+}
+
+/// Only the first desktop profile defaults to Base. Explicit choices, even an empty list,
+/// always win. A file that cannot be used is an error with
 /// a fixed phrase that quotes nothing of it.
 pub fn load(workspace_root: &Path) -> Result<BTreeSet<String>, String> {
     match read_stored(workspace_root) {
+        Stored::Absent
+            if crate::settings::load().base_skill_workspace.as_deref() == Some(workspace_root) =>
+        {
+            Ok(specialist_names())
+        }
         Stored::Absent => Ok(BTreeSet::new()),
         Stored::Usable(names) => Ok(names),
         Stored::Foreign => Err(FOREIGN.to_string()),
@@ -104,21 +117,33 @@ pub fn load(workspace_root: &Path) -> Result<BTreeSet<String>, String> {
 /// choice it cannot read is never overwritten. Which names may be disabled is the caller's to
 /// decide; this checks only that each is a skill name.
 pub fn set(workspace_root: &Path, names: &[String], enabled: bool) -> Result<(), String> {
-    if let Some(name) = names
+    let (enable, disable) = if enabled {
+        (names, &[][..])
+    } else {
+        (&[][..], names)
+    };
+    change(workspace_root, enable, disable)
+}
+
+/// Apply both sides of a pack selection in one atomic replacement.
+pub(crate) fn change(
+    workspace_root: &Path,
+    enable: &[String],
+    disable: &[String],
+) -> Result<(), String> {
+    if let Some(name) = enable
         .iter()
+        .chain(disable)
         .find(|name| SkillName::new(name.as_str()).is_none())
     {
         return Err(format!("not a skill name: {name:?}"));
     }
     let before = load(workspace_root)?;
     let mut after = before.clone();
-    for name in names {
-        if enabled {
-            after.remove(name);
-        } else {
-            after.insert(name.clone());
-        }
+    for name in enable {
+        after.remove(name);
     }
+    after.extend(disable.iter().cloned());
     if after == before {
         return Ok(());
     }

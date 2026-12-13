@@ -208,6 +208,10 @@ pub struct DisabledSkillChoice {
 /// Which skills are disabled, and which skills name which others, for the Library.
 #[derive(Debug, Serialize)]
 pub struct SkillChoices {
+    /// Binds a draft to the folder, active sources and saved exclusions it was based on.
+    pub(crate) selection_revision: String,
+    /// Folders shared by the enabled harnesses, using the install planner's root selection.
+    pub(crate) destinations: Option<std::collections::BTreeMap<&'static str, Vec<&'static str>>>,
     pub(crate) disabled: Vec<DisabledSkillChoice>,
     /// Skill name to the skills whose `SKILL.md` names it in backticks, both sorted. Only names
     /// some skill names.
@@ -267,6 +271,21 @@ fn named_by<R: crate::skill_sources::SourceRoot + ?Sized>(
         .collect()
 }
 
+fn selection_revision(
+    root: &Path,
+    catalog: &[crate::skill_sources::CatalogSkill],
+    disabled: &std::collections::BTreeSet<String>,
+) -> String {
+    let sources: std::collections::BTreeMap<_, _> = catalog
+        .iter()
+        .map(|entry| (&entry.skill.name, &entry.pack))
+        .collect();
+    crate::stable_digest::bytes(
+        &serde_json::to_vec(&(root.as_os_str().as_encoded_bytes(), sources, disabled))
+            .expect("serializable selection"),
+    )
+}
+
 fn skill_choices(
     workspace_root: &Path,
     sources: &crate::skill_sources::SkillSources,
@@ -295,7 +314,28 @@ fn skill_choices(
         ),
         Err(problem) => (Vec::new(), Some(problem.to_string())),
     };
+    let destinations = crate::agent_targets::home_dir()
+        .and_then(|home| crate::skill_roots::SkillScope::current(&home))
+        .ok()
+        .map(|scope| {
+            scope
+                .harnesses()
+                .iter()
+                .map(|&agent| {
+                    let folders = crate::skill_roots::roots_read_by(agent, &scope)
+                        .into_iter()
+                        .map(|root| root.display())
+                        .collect();
+                    (agent.as_str(), folders)
+                })
+                .collect()
+        });
     SkillChoices {
+        destinations,
+        selection_revision: sources
+            .disabled()
+            .map(|names| selection_revision(workspace_root, &catalog, names))
+            .unwrap_or_default(),
         disabled,
         named_by: if include_named_by {
             named_by(sources)
@@ -342,6 +382,44 @@ fn disable_refusal(sources: &crate::skill_sources::SkillSources, name: &str) -> 
         return Some(format!("{name} is not in use: {}", skill.reason));
     }
     Some(format!("no skill named {name} is bundled or in a pack"))
+}
+
+/// Save one reviewed draft. Reject changed inputs or personal overrides before any list write.
+#[tauri::command(async)]
+pub fn save_bundled_selection(
+    enable: Vec<String>,
+    disable: Vec<String>,
+    revision: String,
+) -> Result<(), String> {
+    use crate::skill_sources::{SkillSources, SourceRoot};
+    let names = enable
+        .iter()
+        .chain(&disable)
+        .collect::<std::collections::BTreeSet<_>>();
+    if names.is_empty()
+        || names.len() > MAX_NAMES_PER_CALL
+        || names.len() != enable.len() + disable.len()
+    {
+        return Err("Choose distinct bundled skills to change.".into());
+    }
+    let _mutation = crate::mutation_lock::acquire()?;
+    let _guard = crate::setup_mutation_guard::try_acquire_setup_mutation_guard()?;
+    let root = workspace_target_for_write()?;
+    let sources = SkillSources::for_workspace(&root)?;
+    let catalog = sources.catalog()?;
+    let disabled = sources.disabled()?;
+    if revision != selection_revision(&root, &catalog, disabled)
+        || names.iter().any(|name| {
+            !catalog
+                .iter()
+                .any(|entry| entry.pack.is_none() && &entry.skill.name == *name)
+        })
+    {
+        return Err(
+            "Skill sources or choices changed. Reload the Library and review again.".into(),
+        );
+    }
+    crate::disabled_skills::change(&root, &enable, &disable)
 }
 
 /// Disables (`enabled` false) or enables the skills `names` for every harness. Writes only

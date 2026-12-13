@@ -50,6 +50,10 @@ pub struct AppSettings {
     /// predate the field; the app then records its version without showing anything.
     #[serde(default)]
     pub last_seen_version: Option<String>,
+    /// Only a new desktop profile gets the smaller bundle. Older settings omit this field.
+    /// Bind it to the original data folder so switching folders cannot change another installation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) base_skill_workspace: Option<PathBuf>,
     /// Whether the app looks for a new version: "ask" (the default; nothing is requested until the user chooses),
     /// "daily" (once a day at startup) or "manual" (only from Check for Updates). Used only when updates are on.
     #[serde(default = "default_update_check")]
@@ -94,6 +98,7 @@ impl Default for AppSettings {
             revision: 0,
             target_defaults_version: TARGET_DEFAULTS_VERSION,
             last_seen_version: None,
+            base_skill_workspace: None,
             update_check: default_update_check(),
             last_update_check: None,
         }
@@ -496,6 +501,40 @@ fn disk_load_under_write_lock(recover_corrupt: bool) -> Result<DiskLoad, String>
     read_settings_from_path(&path, recover_corrupt)
 }
 
+/// Only desktop startup opts a new profile in. Never infer freshness from an empty
+/// disabled list: all previously enabled skills must survive upgrades and reinstalls.
+pub(crate) fn initialize_skill_profile() -> Result<(), String> {
+    let absent = |path: &Path| {
+        fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    let path = settings_file()?;
+    if !absent(&path) || crate::env_overrides::workspace_path_override().is_some() {
+        return Ok(());
+    }
+    let root = crate::workspace_layout::default_workspace_to_read()?;
+    if !absent(&root) {
+        return Ok(());
+    }
+    let home = agent_targets::home_dir()?;
+    let specialist = crate::disabled_skills::specialist_names();
+    for folder in crate::skill_roots::SkillRoot::ALL {
+        let Ok(dir) = folder.path(&home) else {
+            return Ok(());
+        };
+        if specialist.iter().any(|name| !absent(&dir.join(name))) {
+            return Ok(());
+        }
+    }
+    mutate_settings(|settings| {
+        if !absent(&path) || !absent(&root) {
+            return Ok(MutationOutcome::Unchanged);
+        }
+        settings.base_skill_workspace = Some(root);
+        Ok(MutationOutcome::Changed)
+    })?;
+    Ok(())
+}
+
 /// Read settings for action/status callers without recovery side effects or load warnings.
 pub fn load() -> AppSettings {
     let path = match settings_file() {
@@ -615,6 +654,7 @@ pub fn save_with_revision_check(
         }
         // A workspace folder cannot be chosen: only `reset_active_workspace_path` changes it.
         incoming.workspace_path = current.workspace_path.clone();
+        incoming.base_skill_workspace = current.base_skill_workspace.clone();
         *current = incoming;
         Ok(MutationOutcome::Changed)
     })
@@ -678,6 +718,7 @@ mod tests {
             revision: 0,
             target_defaults_version: TARGET_DEFAULTS_VERSION,
             last_seen_version: None,
+            base_skill_workspace: None,
             update_check: "ask".into(),
             last_update_check: None,
         }
@@ -799,6 +840,7 @@ mod tests {
             revision: 0,
             target_defaults_version: TARGET_DEFAULTS_VERSION,
             last_seen_version: None,
+            base_skill_workspace: None,
             update_check: "ask".into(),
             last_update_check: None,
         };
@@ -1158,6 +1200,7 @@ mod tests {
             revision: 0,
             target_defaults_version: TARGET_DEFAULTS_VERSION,
             last_seen_version: None,
+            base_skill_workspace: None,
             update_check: "ask".into(),
             last_update_check: None,
         };
@@ -1182,6 +1225,7 @@ mod tests {
             revision: 0,
             target_defaults_version: TARGET_DEFAULTS_VERSION,
             last_seen_version: None,
+            base_skill_workspace: None,
             update_check: "ask".into(),
             last_update_check: None,
         };

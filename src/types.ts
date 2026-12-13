@@ -1089,6 +1089,9 @@ export interface DisabledSkillChoice {
 
 /** Which skills are disabled, and which skills name each skill (`list_skill_choices`). */
 export interface SkillChoices {
+  /** The server binds a pack draft to these choices, skill sources and data folder. */
+  selection_revision?: string;
+  destinations?: Partial<Record<InstallAgent, string[]>> | null;
   disabled: DisabledSkillChoice[];
   /** Skill name to the skills whose `SKILL.md` names it in backticks. */
   named_by: Record<string, string[]>;

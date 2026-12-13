@@ -883,6 +883,7 @@ mod tests {
                 revision: 0,
                 target_defaults_version: crate::settings::TARGET_DEFAULTS_VERSION,
                 last_seen_version: None,
+                base_skill_workspace: None,
                 update_check: "ask".into(),
                 last_update_check: None,
             };
@@ -922,6 +923,7 @@ mod tests {
                 revision: 0,
                 target_defaults_version: crate::settings::TARGET_DEFAULTS_VERSION,
                 last_seen_version: None,
+                base_skill_workspace: None,
                 update_check: "ask".into(),
                 last_update_check: None,
             };
@@ -962,6 +964,7 @@ mod tests {
             revision: 0,
             target_defaults_version: crate::settings::TARGET_DEFAULTS_VERSION,
             last_seen_version: None,
+            base_skill_workspace: None,
             update_check: "ask".into(),
             last_update_check: None,
         };
@@ -989,6 +992,7 @@ mod tests {
             revision: 0,
             target_defaults_version: crate::settings::TARGET_DEFAULTS_VERSION,
             last_seen_version: None,
+            base_skill_workspace: None,
             update_check: "ask".into(),
             last_update_check: None,
         };

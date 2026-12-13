@@ -140,9 +140,10 @@ use commands::{
     preview_take_bundled, preview_uninstall, read_agent_source, read_agent_template,
     read_config_template, read_doc, read_opencode_config_source, read_opencode_model_selection,
     read_rules_file, read_skill, reset_active_workspace_path, reset_opencode_model_selection,
-    rollback_setup_transaction, save_doc, save_rules_refinements, set_answer_style,
-    set_codex_config_kept, set_comment_policy, set_decision_style, set_files_kept, set_own_rules,
-    set_rules_user_managed, set_skills_enabled, update_opencode_model_selection, update_settings,
+    rollback_setup_transaction, save_bundled_selection, save_doc, save_rules_refinements,
+    set_answer_style, set_codex_config_kept, set_comment_policy, set_decision_style,
+    set_files_kept, set_own_rules, set_rules_user_managed, set_skills_enabled,
+    update_opencode_model_selection, update_settings,
 };
 use commands::{
     commit_skill_import, copy_skill_to_pack, forget_pack, list_pack_skills, prefer_pack_skill,
@@ -188,6 +189,10 @@ pub fn run() {
                 .resolve("default-workspace", tauri::path::BaseDirectory::Resource)
                 .map_err(|e| format!("resolve bundled workspace: {e}"))?;
             setup_roots::initialize(bundled)?;
+            // The normal settings UI reports an unwritable profile. Keep the app usable for recovery.
+            if settings::initialize_skill_profile().is_err() {
+                eprintln!("Could not initialize the Base skill selection. Check your settings before installing.");
+            }
             apply_progress::install(app.handle().clone());
             window_placement::place_and_show(app);
             Ok(())
@@ -202,6 +207,7 @@ pub fn run() {
             get_light_runtime_health,
             list_skills,
             list_skill_choices,
+            save_bundled_selection,
             set_skills_enabled,
             get_comment_policy,
             set_comment_policy,

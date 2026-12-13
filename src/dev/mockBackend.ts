@@ -1,3 +1,4 @@
+import specialistGroups from "../lib/specialist.json";
 /**
  * Browser-only mock of the Tauri backend for visual QA (`vite dev` + `?mock=<scenario>`).
  *
@@ -1585,6 +1586,8 @@ const SKILL_ROWS: Array<[string, string, string, string]> = [
   ["current-docs", "security · data · domain", "research", "low"],
   ["zoom-out", "security · data · domain", "research", "low"],
   ["retro", "workflow · diagnosis", "workflow", "low"],
+  ...["adversarial-implementation", "adversarial-review", "adversarial-test", "grill-me", "raise-the-bar", "orchestrate"]
+    .map((name): [string, string, string, string] => [name, "workflow", "workflow", "low"]),
 ];
 
 const skills: SkillSummary[] = scenario === "empty"
@@ -1605,7 +1608,8 @@ const skills: SkillSummary[] = scenario === "empty"
 // stays installed, and one whose `routing.md` is refused as a whole.
 const MINE_ROUTING = ["- Release checklists: `my-checklist`."];
 /** Skills disabled in this session (`set_skills_enabled`). */
-const disabledSkills = new Set<string>();
+const disabledSkills = new Set<string>(scenario === "fresh" ? Object.values(specialistGroups).flat() : []);
+const selectionRevision = () => JSON.stringify([[...disabledSkills].sort(), packLibrary.choices]);
 
 const packLibrary: PackLibrary = scenario === "empty" || scenario === "fresh"
   ? { folder: "~/.config/riggverk/packs", packs: [], skills: [], ignored: [] }
@@ -2364,6 +2368,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           source: skills.some(s => s.name === name) ? "bundle" : packLibrary.skills.some(s => s.name === name && s.state === "active") ? `pack:${packLibrary.skills.find(s => s.name === name)!.pack}` : "unknown",
           installed: true,
         })),
+        selection_revision: selectionRevision(),
+        destinations: { codex: ["~/.agents/skills"], opencode: ["~/.agents/skills"], antigravity: ["~/.gemini/config/skills"], claude: ["~/.claude/skills"] },
         named_by: includeNamedBy ? { diagnose: ["ci-triage"] } : {},
         problem: null,
       } satisfies SkillChoices;
@@ -2404,6 +2410,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const level = arg<DecisionStyleLevel>(args, "level");
       if (!Object.prototype.hasOwnProperty.call(DECISION_SECTIONS, level)) throw new Error(`unknown decision style: ${String(level)}`);
       decisionStyleLevel = level;
+      return null;
+    }
+    case "save_bundled_selection": {
+      if (arg<string>(args, "revision") !== selectionRevision()) throw new Error("Skill choices changed");
+      for (const name of arg<string[]>(args, "enable")) disabledSkills.delete(name);
+      for (const name of arg<string[]>(args, "disable")) disabledSkills.add(name);
       return null;
     }
     case "set_skills_enabled": {

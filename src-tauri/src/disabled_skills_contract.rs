@@ -760,6 +760,82 @@ mod tests {
     }
 
     #[test]
+    fn new_desktop_starts_with_base_without_creating_the_data_folder() {
+        let env = Env::new("base-default");
+        unsafe { std::env::remove_var("RIGGVERK_WORKSPACE_PATH") };
+        let ws = crate::workspace_layout::default_workspace_to_read().unwrap();
+        assert!(!ws.exists());
+        crate::settings::initialize_skill_profile().unwrap();
+        let initial = crate::commands::list_skill_choices(None).unwrap();
+        let off = crate::disabled_skills::specialist_names();
+        assert_eq!(initial.disabled.len(), 8);
+        assert!(initial
+            .disabled
+            .iter()
+            .all(|c| c.source == "bundle" && off.contains(&c.name)));
+        assert!(!ws.exists());
+        assert!(crate::disabled_skills::load(&env.ws).unwrap().is_empty());
+        crate::commands::save_bundled_selection(
+            off.into_iter().collect(),
+            vec![],
+            initial.selection_revision,
+        )
+        .unwrap();
+        crate::settings::initialize_skill_profile().unwrap();
+        assert!(crate::disabled_skills::load(&ws).unwrap().is_empty());
+    }
+
+    #[test]
+    fn old_data_or_an_existing_specialist_prevents_implicit_removal() {
+        let env = Env::new("base-previous");
+        unsafe { std::env::remove_var("RIGGVERK_WORKSPACE_PATH") };
+        let ws = crate::workspace_layout::default_workspace_to_read().unwrap();
+        fs::create_dir_all(&ws).unwrap();
+        crate::settings::initialize_skill_profile().unwrap();
+        assert!(crate::disabled_skills::load(&ws).unwrap().is_empty());
+        fs::remove_dir(&ws).unwrap();
+        fs::create_dir_all(env.root(SkillRoot::Claude).join("tdd")).unwrap();
+        crate::settings::initialize_skill_profile().unwrap();
+        assert!(crate::disabled_skills::load(&ws).unwrap().is_empty());
+    }
+
+    #[test]
+    fn existing_settings_keep_the_full_selection_even_without_a_choices_file() {
+        let _env = Env::new("base-upgrade");
+        unsafe { std::env::remove_var("RIGGVERK_WORKSPACE_PATH") };
+        crate::settings::save_with_revision_check(Default::default(), None).unwrap();
+        crate::settings::initialize_skill_profile().unwrap();
+        assert!(crate::commands::list_skill_choices(None)
+            .unwrap()
+            .disabled
+            .is_empty());
+    }
+
+    #[test]
+    fn a_pack_draft_is_atomic_and_refuses_a_stale_or_replaced_name() {
+        use crate::commands::{list_skill_choices, save_bundled_selection};
+        let env = Env::new("mixed-draft");
+        env.disable(&["retro", "unknown"]);
+        let first = list_skill_choices(None).unwrap().selection_revision;
+        save_bundled_selection(names(&["retro"]), names(&["tdd"]), first.clone()).unwrap();
+        let before = fs::read(env.disabled_file()).unwrap();
+        assert_eq!(
+            crate::disabled_skills::load(&env.ws)
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            names(&["tdd", "unknown"])
+        );
+        assert!(save_bundled_selection(names(&["tdd"]), vec![], first).is_err());
+        assert_eq!(fs::read(env.disabled_file()).unwrap(), before);
+        env.pack_skill("mine", "diagnose");
+        crate::commands::prefer_pack_skill("diagnose".into(), Some("mine".into())).unwrap();
+        let current = list_skill_choices(None).unwrap().selection_revision;
+        assert!(save_bundled_selection(names(&["tdd"]), names(&["diagnose"]), current).is_err());
+        assert_eq!(fs::read(env.disabled_file()).unwrap(), before);
+    }
+
+    #[test]
     fn enable_forgets_an_unknown_name() {
         use crate::commands::{list_skill_choices, set_skills_enabled};
         let env = Env::new("forget");
