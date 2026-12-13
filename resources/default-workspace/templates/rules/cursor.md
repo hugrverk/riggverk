@@ -1,7 +1,7 @@
 ## Default operating mode
 
 Cursor rules, skills, subagents, and MCP are separate surfaces.
-Use subagents only when requested by the user and useful for investigation or verification.
+Use subagents only when they reduce risk, context load, or verification burden and the user requests delegation.
 Do not duplicate workflow instructions across all surfaces.
 
 ## Cursor harness
