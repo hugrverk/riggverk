@@ -191,7 +191,7 @@ pub fn run() {
             setup_roots::initialize(bundled)?;
             // The normal settings UI reports an unwritable profile. Keep the app usable for recovery.
             if settings::initialize_skill_profile().is_err() {
-                eprintln!("Could not initialize the Base skill selection. Check your settings before installing.");
+                eprintln!("Could not initialize the Standard skill selection. Check your settings before installing.");
             }
             apply_progress::install(app.handle().clone());
             window_placement::place_and_show(app);

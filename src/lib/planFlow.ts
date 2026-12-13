@@ -1,3 +1,4 @@
+import catalog from "./skillPackages.json";
 import { INSTALL_AGENTS, type InstallAgent } from "../types";
 import { BASE_SOURCE_ID, edgeId, packSourceId, type FlowAgent, type FlowEdge, type FlowModel, type FlowSource, type RunTrace } from "./flowModel";
 import { HARNESS_LABELS, HARNESS_NAV_ORDER } from "./harnessInstallation";
@@ -140,13 +141,15 @@ export function buildPlanFlow(
     : [];
 
   // The backend groups built-in writes by destination. It cannot say which of the
-  // two groups changed from a folder total. A separate Specialist curve would
-  // incorrectly report "in sync" even when all of its copies are being removed.
+  // built-in groups changed from a folder total. Group them for the file review.
   const inputs = base?.sources.length ? base.sources : [SYNTHETIC_BASE];
-  const specialist = inputs.find(source => source.id === "specialist");
-  const sources = specialist
-    ? inputs.filter(source => source !== specialist).map(source =>
-        source.id === BASE_SOURCE_ID ? { ...source, label: "Riggverk bundle", total: source.total + specialist.total } : source)
+  const grouped = (source: FlowSource) => source.id !== BASE_SOURCE_ID && catalog.some(pack => pack.id === source.id);
+  const extras = inputs.filter(grouped);
+  const sources = extras.length
+    ? inputs.filter(source => !grouped(source)).map(source =>
+        source.id === BASE_SOURCE_ID
+          ? { ...source, label: "Riggverk bundle", total: source.total + extras.reduce((n, extra) => n + extra.total, 0) }
+          : source)
     : inputs;
   const packEdges: FlowEdge[] = [];
   const sourceCurves: Record<string, SourceCurve> = {};

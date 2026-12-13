@@ -1,4 +1,4 @@
-import groups from "./specialist.json";
+import { builtInPacks } from "./builtInPacks";
 import { bundledToggle } from "./bundledSkills";
 import type { ApplyProgress, InstallAgent, PackLibrary, RulesFileSummary, SetupHistoryEntry } from "../types";
 import { HARNESS_LABELS, HARNESS_NAV_ORDER, HARNESS_SURFACES, harnessForSurface } from "./harnessInstallation";
@@ -246,10 +246,10 @@ export function buildFlowModel(input: {
   const names = catalog?.bundledNames && catalog.disabledSkills && catalog.packs
     ? bundledToggle(catalog.bundledNames, catalog.disabledSkills, catalog.packs)
     : null;
-  const optional = new Set(Object.values(groups).flat());
-  const specialists = names?.names.filter(name => optional.has(name)) ?? [];
-  const on = specialists.filter(name => !disabled.has(name)).length;
-  const data = names && catalog ? { ...catalog, bundledSkills: names.enabled.length - on } : catalog;
+  const packages = builtInPacks(names?.names ?? []);
+  const count = (skills: string[]) => skills.filter(n => !disabled.has(n)).length;
+  const baseCount = count(packages.find(pack => pack.id === BASE_SOURCE_ID)!.names);
+  const data = names && catalog ? { ...catalog, bundledSkills: baseCount } : catalog;
   const allAgents = HARNESS_NAV_ORDER.map(harness => flowAgent(harness, cards.find(card => card.harness === harness)));
   const agents = allAgents.filter(agent => agent.status !== "off");
   const offAgents = allAgents.filter(agent => agent.status === "off");
@@ -312,16 +312,18 @@ export function buildFlowModel(input: {
   }
 
   // One node per skill pack: its active skills reach every enabled agent that installs skills. A pack that is held shows a fix ring.
-  if (specialists.length) {
+  for (const pack of packages) {
+    if (!pack.names.length || pack.id === BASE_SOURCE_ID) continue;
+    const on = count(pack.names);
     const items = on ? [item("skills", SURFACE_LABEL.skills, on, SKILLS_UNIT)] : [];
     sources.push({
-      id: "specialist", label: "Specialist", kind: "pack", state: "ok", items, total: on,
-      subtitle: `${on} of ${specialists.length} selected`,
-      notes: [on ? "Optional workflows from Riggverk." : "Off. Choose individual workflows in Library."],
+      id: pack.id, label: pack.label, kind: "pack", state: "ok", items, total: on,
+      subtitle: `${on} of ${pack.names.length} selected`,
+      notes: [on ? pack.description : "Off. Choose individual workflows in Library."],
     });
     for (const agent of active) {
       if (managedSurfaces(agent.card, agent.id).includes("skills")) {
-        push({ source: "specialist", agent: agent.id, items, status: flowStatus(agent) });
+        push({ source: pack.id, agent: agent.id, items, status: flowStatus(agent) });
       }
     }
   }

@@ -1,13 +1,10 @@
-import groups from "./specialist.json";
+import { builtInPacks, optionalSkills } from "./builtInPacks";
 import { bundledToggle } from "./bundledSkills";
 import { BASE_SOURCE_ID, edgeId, packSourceId, type FlowAgent, type FlowModel, type FlowSource } from "./flowModel";
 import { HARNESS_LABELS, HARNESS_NAV_ORDER } from "./harnessInstallation";
 import type { InstallAgent, PackLibrary, SkillChoices } from "../types";
 
 export const SPECIALIST = "specialist";
-export const specialistGroups = Object.entries(groups);
-const specialistNames = new Set(Object.values(groups).flat());
-
 export interface PackDraft {
   revision: string;
   enable: string[];
@@ -34,8 +31,8 @@ export function packSelection(bundled: string[], choices: SkillChoices, packs: P
   const selected = new Set(saved);
   for (const name of draft?.enable ?? []) selected.add(name);
   for (const name of draft?.disable ?? []) selected.delete(name);
-  const base = toggle.names.filter(n => !specialistNames.has(n));
-  const specialist = toggle.names.filter(n => specialistNames.has(n));
+  const builtIns = builtInPacks(toggle.names);
+  const standard = toggle.names.filter(n => !optionalSkills.has(n));
   const personal = packs.skills.filter(s => s.state === "active" && !disabled.has(s.name));
   const effective = new Set([...selected, ...personal.map(s => s.name)]);
   const references = Object.entries(choices.named_by).flatMap(([name, by]) => {
@@ -43,12 +40,12 @@ export function packSelection(bundled: string[], choices: SkillChoices, packs: P
     const active = by.filter(other => effective.has(other));
     return active.length ? [active.join(", ") + " → " + name] : [];
   });
-  return { saved, selected, base, specialist, personal, references };
+  return { saved, selected, builtIns, standard, all: toggle.names, personal, references };
 }
 
 /** A selection is intent, not the result of a runtime health check. */
 export function packFlow(selection: ReturnType<typeof packSelection>, packs: PackLibrary, destinations: NonNullable<SkillChoices["destinations"]>): FlowModel {
-  const { base, specialist, personal, saved, selected } = selection;
+  const { builtIns, personal, saved, selected } = selection;
   const builtIn = (id: string, label: string, names: string[]): FlowSource => {
     const total = names.filter(n => selected.has(n)).length;
     return {
@@ -56,7 +53,7 @@ export function packFlow(selection: ReturnType<typeof packSelection>, packs: Pac
       subtitle: total + " of " + names.length + " selected",
     };
   };
-  const sources: FlowSource[] = [builtIn(BASE_SOURCE_ID, "Riggverk Base", base), builtIn(SPECIALIST, "Specialist", specialist)];
+  const sources: FlowSource[] = builtIns.map(pack => builtIn(pack.id, pack.label, pack.names));
   for (const pack of packs.packs) {
     const skills = personal.filter(s => s.pack === pack.name);
     const held = packs.skills.filter(s => s.pack === pack.name && (s.state === "missing" || s.state === "error"));
@@ -75,7 +72,7 @@ export function packFlow(selection: ReturnType<typeof packSelection>, packs: Pac
   });
   const edges: FlowModel["edges"] = [];
   for (const source of sources) {
-    const names = source.id === SPECIALIST ? specialist : source.id === BASE_SOURCE_ID ? base : [];
+    const names = builtIns.find(pack => pack.id === source.id)?.names ?? [];
     const changed = names.some(n => selected.has(n) !== saved.has(n));
     for (const agent of agents) {
       const status = agent.status !== "active" ? "ghost" : source.state === "fix" ? "fix" : changed ? "ready" : source.total ? "ok" : "ghost";

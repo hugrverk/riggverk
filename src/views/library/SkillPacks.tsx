@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FlowMap } from "../../components/overview/FlowMap";
 import { BASE_SOURCE_ID, type FlowRef } from "../../lib/flowModel";
-import { editSelection, packFlow, packSelection, SPECIALIST, specialistGroups, type PackDraft } from "../../lib/skillPacks";
+import { editSelection, packFlow, packSelection, SPECIALIST, type PackDraft } from "../../lib/skillPacks";
 import { plural } from "../../lib/plural";
 import { Switch } from "../../ui/Switch";
 import { TButton } from "../../ui/TButton";
@@ -19,19 +19,27 @@ export interface PackEditor {
 export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; choices: SkillChoices; packs: PackLibrary }) {
   const [focus, setFocus] = useState<FlowRef>({ type: "source", id: editor.initialSource ?? SPECIALIST });
   const [filter, setFilter] = useState("");
-  const [expanded, setExpanded] = useState<string | null>("Adversarial");
+  const [expanded, setExpanded] = useState<string | null>(null);
   const { draft, busy, onDraft } = editor;
   const revision = choices.selection_revision;
   const stale = draft !== null && draft.revision !== revision;
   const selection = packSelection(editor.bundled, choices, packs, stale ? null : draft);
-  const { selected, saved, base, specialist, personal, references } = selection;
+  const { selected, saved, builtIns, standard, all, personal, references } = selection;
   const destinations = choices.destinations ?? {};
   const model = packFlow(selection, packs, destinations);
   const agent = focus.type === "agent" && model.agents.find(a => a.id === focus.id);
   const source = model.sources.find(s => s.id === focus.id) ?? model.sources.find(s => s.id === SPECIALIST)!;
-  const isBase = source.id === BASE_SOURCE_ID;
-  const builtIn = isBase || source.id === SPECIALIST;
-  const names = isBase ? base : specialist;
+  const builtIn = builtIns.find(pack => pack.id === source.id);
+  const names = builtIn?.names ?? [];
+  const base = builtIns.find(pack => pack.id === BASE_SOURCE_ID)!.names;
+  const presets = [
+    { label: "Base only", skills: base },
+    { label: "Standard", skills: standard },
+    { label: "All bundled", skills: all },
+  ];
+  const matchesPreset = (skills: string[]) => skills.length === selected.size && skills.every(n => selected.has(n));
+  const active = presets.find(preset => matchesPreset(preset.skills));
+  const openGroup = expanded ?? builtIn?.groups[0]?.label;
   const preset = (next: string[]) => {
     if (!revision) return;
     const enable = next.filter(n => !saved.has(n));
@@ -43,6 +51,7 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
     const edge = ref.type === "edge" && model.edges.find(e => e.id === ref.id);
     setFocus(edge ? { type: "source", id: edge.source } : ref);
     setFilter("");
+    setExpanded(null);
   };
   const toggle = (list: string[]) => {
     if (revision && !busy && !stale) onDraft(editSelection(selected, saved, list, revision));
@@ -64,16 +73,14 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
   return (
     <section className="skill-packs" aria-label="Skill selection">
       <div className="pack-heading pack-presets">
-        <h3>Bundled skills</h3>
-        <TButton keys={[]} disabled={busy || (selected.size === base.length && base.every(n => selected.has(n)))}
-          onClick={() => preset(base)}>
-          Base only
-        </TButton>
-        <TButton keys={[]} disabled={busy || selected.size === base.length + specialist.length}
-          onClick={() => preset([...base, ...specialist])}>
-          All bundled
-        </TButton>
+        <h3>Bundled skills <span>{active?.label ?? "Custom"}</span></h3>
+        {presets.map(({ label, skills }) => (
+          <TButton keys={[]} key={label} disabled={busy || matchesPreset(skills)} onClick={() => preset(skills)}>
+            {label} · {skills.length}
+          </TButton>
+        ))}
       </div>
+      <p className="pack-note">Standard includes Base, Frontend, Delivery and selected Specialist groups. Presets keep personal skills, rules and agent roles.</p>
       <div className="pack-layout">
         <div>
           <div className="pack-caption"><span>Sources</span><span>Enabled agents</span></div>
@@ -92,11 +99,11 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
           </> : <>
             <div className="pack-heading"><h3>{source.label}</h3>
               {builtIn && !filter.trim() && names.length > 0 && <TButton keys={[]} disabled={busy} onClick={() => toggle(names)}>
-                {names.every(n => selected.has(n)) ? "Disable" : "Enable"} {isBase ? "Base" : "Specialist"}
+                {names.every(n => selected.has(n)) ? "Disable" : "Enable"} {source.label}
               </TButton>}
             </div>
             {builtIn ? <>
-              <p>{isBase ? "Default skills for new setups. Rules and agent roles are separate." : "Optional workflows. Choose a group or individual skills."}</p>
+              <p>{builtIn.description}</p>
               <input type="search" className="lib-input" aria-label="Filter this pack" placeholder="Filter this pack" value={filter}
                 onChange={event => setFilter(event.target.value)} />
               {filter.trim() ? <>
@@ -104,22 +111,20 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
                   {matches.every(n => selected.has(n)) ? "Disable" : "Enable"} {matches.length} shown
                 </TButton> : <p>No matching skills.</p>}
                 {switches(matches)}
-              </> : isBase ? <div className="pack-scroll">{switches(base)}</div> :
-                specialistGroups.map(([label, group]) => {
-                  const available = group.filter(n => names.includes(n));
+              </> : builtIn.groups.map(({ label, skills: available }) => {
                   const count = available.filter(n => selected.has(n)).length;
-                  if (!available.length) return null;
+                  const open = openGroup === label;
                   return <div key={label} className="pack-group">
                     <div className="pack-choice">
-                      <button type="button" aria-expanded={expanded === label} onClick={() => setExpanded(expanded === label ? null : label)}>
-                        {expanded === label ? "▾" : "▸"} {label} <span>{count}/{available.length}</span>
+                      <button type="button" aria-expanded={open} onClick={() => setExpanded(open ? "" : label)}>
+                        {open ? "▾" : "▸"} {label} <span>{count}/{available.length}</span>
                       </button>
                       <Switch label={label} checked={count === available.length} disabled={busy} onChange={() => toggle(available)} />
                     </div>
-                    {expanded === label && <div className="pack-members">{switches(available)}</div>}
+                    {open && <div className="pack-members">{switches(available)}</div>}
                   </div>;
                 })}
-              {references.length > 0 && <div className="pack-notice"><b>References to skills that are off</b>
+              {references.length > 0 && <div className="pack-notice"><b>Optional references to inactive skills</b>
                 {references.map(line => <div key={line}>{line}</div>)}
               </div>}
             </> : <><p>{source.state === "fix" ? "This pack needs attention. Check its status below." : "Your pack. Manage its skills in the list below."}</p>{source.notes.map(n => <code key={n}>{n}</code>)}</>}

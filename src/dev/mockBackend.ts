@@ -1,4 +1,4 @@
-import specialistGroups from "../lib/specialist.json";
+import { optionalSkills } from "../lib/builtInPacks";
 /**
  * Browser-only mock of the Tauri backend for visual QA (`vite dev` + `?mock=<scenario>`).
  *
@@ -1609,7 +1609,7 @@ const skills: SkillSummary[] = scenario === "empty"
 // stays installed, and one whose `routing.md` is refused as a whole.
 const MINE_ROUTING = ["- Release checklists: `my-checklist`."];
 /** Skills disabled in this session (`set_skills_enabled`). */
-const disabledSkills = new Set<string>(scenario === "fresh" ? Object.values(specialistGroups).flat() : []);
+const disabledSkills = new Set<string>(scenario === "fresh" ? optionalSkills : []);
 const selectionRevision = () => JSON.stringify([[...disabledSkills].sort(), packLibrary.choices]);
 
 const packLibrary: PackLibrary = scenario === "empty" || scenario === "fresh"

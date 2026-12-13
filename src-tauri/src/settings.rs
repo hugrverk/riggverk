@@ -516,7 +516,7 @@ pub(crate) fn initialize_skill_profile() -> Result<(), String> {
         return Ok(());
     }
     let home = agent_targets::home_dir()?;
-    let specialist = crate::disabled_skills::specialist_names();
+    let specialist = crate::disabled_skills::optional_names();
     for folder in crate::skill_roots::SkillRoot::ALL {
         let Ok(dir) = folder.path(&home) else {
             return Ok(());

@@ -752,7 +752,7 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
       return [
         {
           key: "packs",
-          label: "Your packs",
+          label: "Personal packs",
           hint: "Use mine selects a personal copy",
           action: input.canImportSkill && input.dataFolderOk ? { label: "Import skill…", id: "import-skill" } : undefined,
           rows: packRows(input),

@@ -88,14 +88,34 @@ fn read_stored(workspace_root: &Path) -> Stored {
     Stored::Usable(document.disabled.into_iter().collect())
 }
 
-pub(crate) fn specialist_names() -> BTreeSet<String> {
-    let groups: std::collections::BTreeMap<String, Vec<String>> =
-        serde_json::from_str(include_str!("../../src/lib/specialist.json"))
-            .expect("bundled Specialist groups");
-    groups.into_values().flatten().collect()
+#[derive(Deserialize)]
+struct SkillPack {
+    groups: Vec<SkillGroup>,
 }
 
-/// Only the first desktop profile defaults to Base. Explicit choices, even an empty list,
+#[derive(Deserialize)]
+struct SkillGroup {
+    #[serde(default)]
+    optional: bool,
+    skills: Vec<String>,
+}
+
+fn skill_groups() -> impl Iterator<Item = SkillGroup> {
+    let packs: Vec<SkillPack> =
+        serde_json::from_str(include_str!("../../src/lib/skillPackages.json"))
+            .expect("built-in skill packages");
+    packs.into_iter().flat_map(|pack| pack.groups)
+}
+
+/// Standard retains the same eight exclusions as earlier profiles.
+pub(crate) fn optional_names() -> BTreeSet<String> {
+    skill_groups()
+        .filter(|group| group.optional)
+        .flat_map(|group| group.skills)
+        .collect()
+}
+
+/// Only a new desktop profile defaults to Standard. Explicit choices, even an empty list,
 /// always win. A file that cannot be used is an error with
 /// a fixed phrase that quotes nothing of it.
 pub fn load(workspace_root: &Path) -> Result<BTreeSet<String>, String> {
@@ -110,7 +130,7 @@ pub fn load(workspace_root: &Path) -> Result<BTreeSet<String>, String> {
                     (Ok(saved), Ok(current)) if saved == current)
             });
             Ok(if base {
-                specialist_names()
+                optional_names()
             } else {
                 BTreeSet::new()
             })
@@ -184,6 +204,19 @@ pub(crate) fn change(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn built_in_groups_cover_each_shipped_skill_exactly_once() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/default-workspace");
+        let shipped: BTreeSet<_> =
+            crate::skills_install::discover_workspace_skills(&root.join("skills"))
+                .unwrap()
+                .into_keys()
+                .collect();
+        let grouped: Vec<_> = skill_groups().flat_map(|group| group.skills).collect();
+        assert_eq!(grouped.len(), shipped.len());
+        assert_eq!(grouped.into_iter().collect::<BTreeSet<_>>(), shipped);
+    }
 
     fn temp(label: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()

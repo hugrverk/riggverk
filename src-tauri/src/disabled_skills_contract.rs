@@ -760,14 +760,14 @@ mod tests {
     }
 
     #[test]
-    fn new_desktop_starts_with_base_without_creating_the_data_folder() {
+    fn new_desktop_starts_with_standard_without_creating_the_data_folder() {
         let env = Env::new("base-default");
         unsafe { std::env::remove_var("RIGGVERK_WORKSPACE_PATH") };
         let ws = crate::workspace_layout::default_workspace_to_read().unwrap();
         assert!(!ws.exists());
         crate::settings::initialize_skill_profile().unwrap();
         let initial = crate::commands::list_skill_choices(None).unwrap();
-        let off = crate::disabled_skills::specialist_names();
+        let off = crate::disabled_skills::optional_names();
         assert_eq!(initial.disabled.len(), 8);
         assert!(initial
             .disabled

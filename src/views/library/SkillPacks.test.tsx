@@ -2,12 +2,13 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { PackLibrary, SkillChoices } from "../../types";
-import { specialistGroups, type PackDraft } from "../../lib/skillPacks";
+import { optionalSkills } from "../../lib/builtInPacks";
+import type { PackDraft } from "../../lib/skillPacks";
 import { SkillPacks } from "./SkillPacks";
 
 afterEach(cleanup);
 
-const optional = specialistGroups.flatMap(([, names]) => names);
+const optional = [...optionalSkills];
 const bundled = ["diagnose", "delegate", ...optional];
 const empty: PackLibrary = { packs: [], skills: [], ignored: [], folder: "~/packs" };
 const choices: SkillChoices = {
@@ -46,12 +47,24 @@ describe("Library pack selection", () => {
     render(<Harness current={{...choices, disabled: []}} packs={packs} />);
     expect(screen.getByRole("status")).toHaveTextContent("10 selected");
     expect(screen.queryByRole("switch", { name: "Test-first" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Base only" }));
-    expect(screen.getByRole("status")).toHaveTextContent("3 selected");
-    expect(screen.getByText(/7 pending/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "All bundled" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Base only/ }));
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+    expect(screen.getByText(/8 pending/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^All bundled/ }));
     expect(screen.queryByRole("button", { name: "Review selection" })).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("10 selected");
+  });
+
+  it("preserves Standard across packs and supports toggling a single package", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: /^Base only/ }));
+    expect(screen.getByRole("status")).toHaveTextContent("1 selected");
+    fireEvent.click(screen.getByRole("button", { name: /^Standard/ }));
+    expect(screen.getByRole("status")).toHaveTextContent("No pending choices");
+    fireEvent.click(screen.getByRole("button", { name: "Enable Specialist" }));
+    expect(screen.getByRole("status")).toHaveTextContent("10 selected");
+    fireEvent.click(screen.getByRole("button", { name: "Disable Specialist" }));
+    expect(screen.getByRole("status")).toHaveTextContent("1 selected");
   });
 
   it("explains shared destinations and blocks a draft whose revision has changed", () => {

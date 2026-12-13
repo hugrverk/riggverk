@@ -1,6 +1,0 @@
-{
-  "Adversarial": ["adversarial-implementation", "adversarial-review", "adversarial-test"],
-  "Planning & reflection": ["grill-me", "raise-the-bar", "retro"],
-  "Orchestration": ["orchestrate"],
-  "Test-first": ["tdd"]
-}
