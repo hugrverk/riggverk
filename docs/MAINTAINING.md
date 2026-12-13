@@ -8,7 +8,7 @@ Recipes for changing the repository without breaking the release gate. Cutting a
 |---|---|
 | `src/` | React and TypeScript UI |
 | `src-tauri/` | Rust backend (Tauri 2) |
-| `resources/default-workspace/` | the bundled workspace. The app installs it to `~/.config/riggverk` and bundles the directory exactly as it is on disk, ignored files included |
+| `resources/default-workspace/` | the canonical bundled workspace. The app reads it directly from the bundle. Packaging includes ignored files in this directory |
 | `scripts/` | generators, checkers, the release gate (`release-check.sh`) and the release script (`release.sh`) |
 | `release-notes/` | one Markdown file per release; the source of the app's "what's new" |
 | `docs/` | maintainer and contract docs |
