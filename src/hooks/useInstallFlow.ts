@@ -223,7 +223,8 @@ export function useInstallFlow(workspacePath: string | null = null): InstallFlow
 
   const start = useCallback(async (request: InstallFlowRequest): Promise<InstallReview | null> => {
     const status = flowRef.current.status;
-    if (status === "previewing" || status === "applying") return null;
+    // A folder change can clear the review while its old write still holds the lock.
+    if (applyingRef.current || status === "previewing" || status === "applying") return null;
     setOutcome(null);
     return runPreview(request);
   }, [runPreview]);

@@ -218,6 +218,8 @@ describe("useInstallScreen", () => {
     act(() => result.current.apply());
     expect(result.current.flow.status).toBe("applying");
     rerender(null);
+    await act(async () => { await result.current.open("workspace"); });
+    expect(invokeMock).toHaveBeenCalledTimes(2);
     await act(async () => { finish(); });
     expect(result.current.flow.status).toBe("idle");
     expect(result.current.flow.outcome).toBeNull();
