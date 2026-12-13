@@ -164,6 +164,20 @@ describe("useWorkspaceHealthController workspace diagnostics", () => {
     expect(deps.setError).not.toHaveBeenCalled();
   });
 
+  it("does not let an obsolete caller invalidate the current refresh", async () => {
+    const { deps } = createDeps(2);
+    const { result } = renderHook(() => useWorkspaceHealthController(deps));
+    const valid = deferred<WorkspaceDiagnostics>();
+    invoke.mockReturnValueOnce(valid.promise).mockResolvedValueOnce(diagnosticsB);
+    await act(async () => {
+      const current = result.current.loadWorkspaceDiagnostics(2);
+      await result.current.loadWorkspaceDiagnostics(1);
+      valid.resolve(diagnosticsA);
+      await current;
+    });
+    expect(result.current.workspaceDiagnostics).toBe(diagnosticsA);
+  });
+
   it("ignores a resolving request from an obsolete workspace generation", async () => {
     const { deps, workspaceLoadGenerationRef } = createDeps(0);
     const { result } = renderHook(() => useWorkspaceHealthController(deps));
