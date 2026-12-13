@@ -590,11 +590,11 @@ describe("Library topics", () => {
     expect(screen.getAllByText("routing.md")).toHaveLength(1);
   });
 
-  it("says No packs with the packs folder when there are none", async () => {
+  it("says No personal packs with the packs folder when there are none", async () => {
     fixture.packs = { folder: "~/.config/riggverk/packs", packs: [], skills: [], ignored: [] };
     await renderLibrary();
     await goToTopic("Packs");
-    expect(screen.getByText("No packs")).toBeTruthy();
+    expect(screen.getByText("No personal packs")).toBeTruthy();
     expect(screen.getByText("~/.config/riggverk/packs")).toBeTruthy();
     expect(tab("Packs").getAttribute("aria-describedby")).toBeNull();
   });

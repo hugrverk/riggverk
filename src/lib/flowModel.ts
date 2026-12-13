@@ -1,3 +1,5 @@
+import groups from "./specialist.json";
+import { bundledToggle } from "./bundledSkills";
 import type { ApplyProgress, InstallAgent, PackLibrary, RulesFileSummary, SetupHistoryEntry } from "../types";
 import { HARNESS_LABELS, HARNESS_NAV_ORDER, HARNESS_SURFACES, harnessForSurface } from "./harnessInstallation";
 import { surfaceShortName } from "./installationView";
@@ -30,6 +32,7 @@ export interface FlowSource {
   /** `fix`: a pack whose skills are held or missing, or that cannot be read. */
   state: "ok" | "fix";
   items: FlowItem[];
+  subtitle?: string;
   /** The items added up: what "N items" in the map says. */
   total: number;
   notes: string[];
@@ -150,7 +153,7 @@ interface PackSummary {
   reasons: string[];
 }
 
-function packSummaries(library: PackLibrary | null): PackSummary[] {
+function packSummaries(library: PackLibrary | null, disabled: ReadonlySet<string>): PackSummary[] {
   if (!library) return [];
   return library.packs.map(pack => {
     const skills = library.skills.filter(skill => skill.pack === pack.name);
@@ -161,7 +164,7 @@ function packSummaries(library: PackLibrary | null): PackSummary[] {
     ];
     return {
       name: pack.name,
-      active: skills.filter(skill => skill.state === "active").length,
+      active: skills.filter(skill => skill.state === "active" && !disabled.has(skill.name)).length,
       held: held.length,
       shadowed: skills.filter(skill => skill.state === "shadowed").length,
       listed: skills.length,
@@ -238,7 +241,15 @@ export function buildFlowModel(input: {
   personalDocs: number | null;
   lastUpdate: SetupHistoryEntry | null;
 }): FlowModel {
-  const { cards, sources: data, personalDocs, lastUpdate } = input;
+  const { cards, sources: catalog, personalDocs, lastUpdate } = input;
+  const disabled = new Set(catalog?.disabledSkills);
+  const names = catalog?.bundledNames && catalog.disabledSkills && catalog.packs
+    ? bundledToggle(catalog.bundledNames, catalog.disabledSkills, catalog.packs)
+    : null;
+  const optional = new Set(Object.values(groups).flat());
+  const specialists = names?.names.filter(name => optional.has(name)) ?? [];
+  const on = specialists.filter(name => !disabled.has(name)).length;
+  const data = names && catalog ? { ...catalog, bundledSkills: names.enabled.length - on } : catalog;
   const allAgents = HARNESS_NAV_ORDER.map(harness => flowAgent(harness, cards.find(card => card.harness === harness)));
   const agents = allAgents.filter(agent => agent.status !== "off");
   const offAgents = allAgents.filter(agent => agent.status === "off");
@@ -301,7 +312,20 @@ export function buildFlowModel(input: {
   }
 
   // One node per skill pack: its active skills reach every enabled agent that installs skills. A pack that is held shows a fix ring.
-  for (const pack of packSummaries(data?.packs ?? null)) {
+  if (specialists.length) {
+    const items = on ? [item("skills", SURFACE_LABEL.skills, on, SKILLS_UNIT)] : [];
+    sources.push({
+      id: "specialist", label: "Specialist", kind: "pack", state: "ok", items, total: on,
+      subtitle: `${on} of ${specialists.length} selected`,
+      notes: [on ? "Optional workflows from Riggverk." : "Off. Choose individual workflows in Library."],
+    });
+    for (const agent of active) {
+      if (managedSurfaces(agent.card, agent.id).includes("skills")) {
+        push({ source: "specialist", agent: agent.id, items, status: flowStatus(agent) });
+      }
+    }
+  }
+  for (const pack of packSummaries(data?.packs ?? null, disabled)) {
     const id = packSourceId(pack.name);
     const flowing = pack.broken ? Math.max(1, pack.listed) : pack.active;
     const items = [item("skills", SURFACE_LABEL.skills, pack.broken ? flowing : pack.active, SKILLS_UNIT)].filter(entry => entry.n > 0);

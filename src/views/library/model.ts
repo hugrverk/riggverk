@@ -752,12 +752,12 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
       return [
         {
           key: "packs",
-          label: "Skill packs",
-          hint: "the bundle wins on a name collision",
+          label: "Your packs",
+          hint: "Use mine selects a personal copy",
           action: input.canImportSkill && input.dataFolderOk ? { label: "Import skill…", id: "import-skill" } : undefined,
           rows: packRows(input),
           notes: packNoticeLines(input.packLibrary, input.packError),
-          empty: "No packs",
+          empty: "No personal packs",
           emptyPath: input.packLibrary?.folder,
         },
       ];

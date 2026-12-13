@@ -1,3 +1,4 @@
+import type { PackDraft } from "../lib/skillPacks";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { ActionResult } from "../components/TerminalOutput";
@@ -195,7 +196,15 @@ export function useLibraryController({
     activeConfigSourceTypeRef.current = activeConfigSourceType;
   }, [activeConfigSourceType]);
 
-  const libraryDirty = isLibraryDirty(docDirty, rulesDirty, skillDirty);
+  const [packDraft, setDraft] = useState<PackDraft | null>(null);
+  const draftRef = useRef<PackDraft | null>(null);
+  const [savingPack, setSavingPack] = useState(false);
+  const savingPackRef = useRef(false);
+  const setPackDraft = useCallback((draft: PackDraft | null) => {
+    draftRef.current = draft;
+    setDraft(draft);
+  }, []);
+  const libraryDirty = isLibraryDirty(docDirty, rulesDirty, skillDirty) || packDraft !== null;
 
   /**
    * The user confirmed leaving with unsaved changes: both drafts go back to what is saved, so nothing stays marked
@@ -223,6 +232,17 @@ export function useLibraryController({
    * go on, and the draft is then already settled (text typed while Save and continue ran keeps the caller here). `confirmLabel` words the save answer for the way out ("Save and quit").
    */
   const confirmLeave = useCallback(async (confirmLabel = "Save and continue"): Promise<boolean> => {
+    if (savingPackRef.current) return false;
+    if (draftRef.current) {
+      if (!(await confirm({
+        title: "Discard this skill selection?",
+        message: "Your pack choices have not been saved. Keep editing to review them first.",
+        confirmLabel: "Discard selection",
+        cancelLabel: "Keep editing",
+        destructive: true,
+      }))) return false;
+      setPackDraft(null);
+    }
     if (!docDirtyRef.current && !rulesDirtyRef.current && !skillDirtyRef.current) return true;
     const name = docDirtyRef.current ? activeDoc?.title : rulesDirtyRef.current ? activeRulesFile?.label : activeSkillContent?.title;
     const choice = await choose({
@@ -248,7 +268,7 @@ export function useLibraryController({
     // Text typed while the save ran is still unsaved: leaving now would drop it, so the caller stays and may ask again.
     if (saved && (docDirtyRef.current || rulesDirtyRef.current || skillDirtyRef.current)) return false;
     return saved;
-  }, [activeDoc?.title, activeRulesFile?.label, activeSkillContent?.title, choose, discardDrafts]);
+  }, [activeDoc?.title, activeRulesFile?.label, activeSkillContent?.title, choose, discardDrafts, confirm, setPackDraft]);
 
   const setGuardedLibrarySourceType = useCallback(async (type: LibrarySourceType) => {
     if (type === librarySourceType) return;
@@ -427,6 +447,37 @@ export function useLibraryController({
     await Promise.all([loadSkills(), agentTemplate ? loadAgentTemplate() : null]);
   }, [agentTemplate, loadAgentTemplate, loadSkills, onPacksChanged]);
 
+  const reviewPackSelection = useCallback(async () => {
+    const draft = draftRef.current;
+    if (!draft || savingPackRef.current) return false;
+    const generation = workspaceLoadGenerationRef.current;
+    const summary = [
+      draft.enable.length ? `Enable ${draft.enable.join(", ")}.` : "",
+      draft.disable.length ? `Disable ${draft.disable.join(", ")}.` : "",
+      "Saving changes your selection. Next, review the file changes before applying. Cancelling that review keeps the saved selection.",
+    ].filter(Boolean).join(" ");
+    if (!(await confirm({ title: "Save this skill selection?", message: summary, confirmLabel: "Save and preview", cancelLabel: "Keep editing" }))) return false;
+    if (draftRef.current !== draft || !isWorkspaceLoadCurrent(generation)) return false;
+    savingPackRef.current = true;
+    setSavingPack(true);
+    try {
+      await invoke("save_bundled_selection", { ...draft });
+      if (!isWorkspaceLoadCurrent(generation)) return false;
+      setPackDraft(null);
+      await reloadChangedPacks();
+      return isWorkspaceLoadCurrent(generation);
+    } catch (e) {
+      if (isWorkspaceLoadCurrent(generation)) {
+        setError(`Save skill selection: ${e}`);
+        await loadSkills();
+      }
+      return false;
+    } finally {
+      savingPackRef.current = false;
+      setSavingPack(false);
+    }
+  }, [confirm, isWorkspaceLoadCurrent, loadSkills, reloadChangedPacks, setError, setPackDraft, workspaceLoadGenerationRef]);
+
   /** Shows one rules file: its refinements become the draft, with nothing unsaved. */
   const applyRulesFile = useCallback((file: RulesFileContent, savedDraft?: string) => {
     setActiveRulesFile(file);
@@ -561,6 +612,10 @@ export function useLibraryController({
   }, [loadAgentSources, loadAgentTemplate, loadAnswerStyle, loadCommentPolicy, loadDecisionStyle, loadDocs, loadOwnRules, loadRulesFiles, loadSkills]);
 
   const resetLibraryState = useCallback(() => {
+    setPackDraft(null);
+    setSkillChoices(null);
+    setPackLibrary(null);
+    setPackError(null);
     docSaveOpRef.current.invalidate();
     clearActiveRulesFile();
     setRulesFiles([]);
@@ -594,7 +649,7 @@ export function useLibraryController({
     setConfigTemplateContent(null);
     setConfigEditorSources([]);
     setConfigEditorSourceContent(null);
-  }, [clearActiveRulesFile]);
+  }, [clearActiveRulesFile, setPackDraft]);
 
   /** Opens a rules file (or, with null, the bundled base row); asks first when it would drop unsaved refinements. */
   const selectRulesFile = useCallback(async (surface: RulesSurfaceId | null) => {
@@ -1312,6 +1367,10 @@ export function useLibraryController({
     skillChoices,
     setSkillsEnabled,
     setBundledEnabled,
+    packDraft,
+    setPackDraft,
+    savingPack,
+    reviewPackSelection,
     commentPolicy,
     setCommentPolicy,
     loadCommentPolicy,

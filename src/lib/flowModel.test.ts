@@ -372,3 +372,21 @@ describe("the run", () => {
     expect(runChecklist(trace, []).every(row => row.state === "done")).toBe(true);
   });
 });
+
+it("splits Specialist from Base without counting disabled skills or personal replacements twice", () => {
+  const sources: FlowSourceData = {
+    ...SOURCES,
+    bundledNames: ["diagnose", "tdd", "retro", "orchestrate"],
+    disabledSkills: ["retro", "a"],
+    packs: {
+      ...SOURCES.packs!,
+      choices: [{ name: "tdd", pack: "mine", in_use: true }],
+      skills: SOURCES.packs!.skills.map(entry => entry.name === "tdd" ? { ...entry, state: "active" } : entry),
+    },
+  };
+  const flow = buildFlowModel({ cards: cardsFor(CURRENT), sources, personalDocs: null, lastUpdate: null });
+  expect(flow.sources.find(s => s.id === "base")?.items.find(i => i.key === "skills")?.n).toBe(1);
+  expect(flow.sources.find(s => s.id === "specialist")?.total).toBe(1);
+  expect(flow.sources.find(s => s.id === "pack:mine")?.total).toBe(2);
+  expect(receivedBy(flow, "claude").skills).toBe(4);
+});

@@ -56,7 +56,7 @@ function truncate(text: string, max: number): string {
 
 function sourceDescription(source: FlowSource): string {
   const kind = source.kind === "pack" ? "skill pack" : source.kind === "base" ? "base" : "yours";
-  const total = source.total > 0 ? `, ${source.total} ${source.total === 1 ? "item" : "items"}` : "";
+  const total = source.subtitle ? `, ${source.subtitle}` : source.total > 0 ? `, ${source.total} ${source.total === 1 ? "item" : "items"}` : "";
   return `${source.label}, ${kind}${total}${source.state === "fix" ? ", held" : ""}`;
 }
 
@@ -174,7 +174,7 @@ export function FlowMap({ model, selected, onSelect, live, liveFiles, room = 0 }
                 {truncate(source.label, 20)}
               </text>
               <text className="flow-sub" x={layout.labelEnd} y={y + layout.subDy} textAnchor="end">
-                {source.state === "fix" ? "held" : source.total > 0 ? `${source.total} ${source.total === 1 ? "item" : "items"}` : "nothing yet"}
+                {source.state === "fix" ? "held" : source.subtitle ?? (source.total > 0 ? `${source.total} ${source.total === 1 ? "item" : "items"}` : "nothing yet")}
               </text>
             </g>
           );

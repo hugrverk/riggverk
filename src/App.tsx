@@ -107,6 +107,10 @@ function AppShell() {
     skillChoices,
     setSkillsEnabled,
     setBundledEnabled,
+    packDraft,
+    setPackDraft,
+    savingPack,
+    reviewPackSelection,
     commentPolicy,
     setCommentPolicy,
     answerStyle,
@@ -419,6 +423,7 @@ function AppShell() {
     if (previous !== null && previous !== savedSelectionKey) void loadEnabledHarnessHealth();
   }, [savedSelectionKey, loadEnabledHarnessHealth]);
 
+  const [packSource, setPackSource] = useState<string>();
   const lastWorkspaceRefreshRef = useRef(0);
   const switchView = useCallback(async (v: View) => {
     const requestedHarness = harnessForView(v);
@@ -826,6 +831,11 @@ function AppShell() {
             backupCount={backups.length}
             onOpenBackupsFolder={openBackupsFolder}
             onSetBundledEnabled={setBundledEnabled}
+            onChoosePacks={source => {
+              setPackSource(source);
+              void setGuardedLibrarySourceType("packs");
+              void switchView("library");
+            }}
             onChooseSkills={() => {
               void setGuardedLibrarySourceType("skills");
               void switchView("library");
@@ -936,6 +946,16 @@ function AppShell() {
             onForgetPack={forgetPack}
             onPreferPackSkill={preferPackSkill}
             skillChoices={skillChoices}
+            packEditor={{
+              bundled: skills.filter(skill => !skill.packState).map(skill => skill.name),
+              initialSource: packSource,
+              draft: packDraft,
+              busy: savingPack || wsRunning !== null || settingsSaving || settingsDirty,
+              onDraft: setPackDraft,
+              onReview: async () => {
+                if (await reviewPackSelection()) await install.open("all");
+              },
+            }}
             onSetSkillsEnabled={setSkillsEnabled}
             onSetBundledEnabled={setBundledEnabled}
             commentPolicy={commentPolicy}

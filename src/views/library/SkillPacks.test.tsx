@@ -1,0 +1,69 @@
+import { useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { PackLibrary, SkillChoices } from "../../types";
+import { specialistGroups, type PackDraft } from "../../lib/skillPacks";
+import { SkillPacks } from "./SkillPacks";
+
+afterEach(cleanup);
+
+const optional = specialistGroups.flatMap(([, names]) => names);
+const bundled = ["diagnose", "delegate", ...optional];
+const empty: PackLibrary = { packs: [], skills: [], ignored: [], folder: "~/packs" };
+const choices: SkillChoices = {
+  selection_revision: "original",
+  disabled: optional.map(name => ({ name, source: "bundle", installed: false })),
+  named_by: { tdd: ["adversarial-test"], orchestrate: ["delegate"] },
+  destinations: { codex: ["~/.agents/skills"], opencode: ["~/.agents/skills"], claude: ["~/.claude/skills"] },
+};
+
+function Harness({ current = choices, packs = empty }: { current?: SkillChoices; packs?: PackLibrary }) {
+  const [draft, onDraft] = useState<PackDraft | null>(null);
+  return <SkillPacks editor={{ bundled, draft, onDraft, onReview: vi.fn(), busy: false }} choices={current} packs={packs} />;
+}
+
+describe("Library pack selection", () => {
+  it("stages the three visible workflows, updates active references and discards without saving", () => {
+    render(<Harness />);
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+    expect(screen.queryByText("adversarial-test → tdd")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "adversarial" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enable 3 shown" }));
+    expect(screen.getByRole("status")).toHaveTextContent("5 selected");
+    expect(screen.getByText("adversarial-test → tdd")).toBeTruthy();
+    expect(screen.getAllByRole("switch", { checked: true })).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Discard selection" }));
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+    expect(screen.queryByRole("button", { name: "Review selection" })).toBeNull();
+  });
+
+  it("leaves an existing selection intact and excludes the personal tdd from both presets", () => {
+    const packs: PackLibrary = {
+      ...empty, packs: [{ name: "mine", state: "ok", reason: "", forgettable: false }],
+      skills: [{ id: "pack:mine/tdd", name: "tdd", description: "", pack: "mine", state: "active", reason: "", path: "" }],
+      choices: [{ name: "tdd", pack: "mine", in_use: true }],
+    };
+    render(<Harness current={{...choices, disabled: []}} packs={packs} />);
+    expect(screen.getByRole("status")).toHaveTextContent("10 selected");
+    expect(screen.queryByRole("switch", { name: "Test-first" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Base only" }));
+    expect(screen.getByRole("status")).toHaveTextContent("3 selected");
+    expect(screen.getByText(/7 pending/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "All bundled" }));
+    expect(screen.queryByRole("button", { name: "Review selection" })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("10 selected");
+  });
+
+  it("explains shared destinations and blocks a draft whose revision has changed", () => {
+    const { rerender } = render(<Harness />);
+    fireEvent.click(screen.getByRole("switch", { name: "Adversarial" }));
+    fireEvent.click(screen.getByRole("button", { name: /^OpenCode,/ }));
+    expect(screen.getByText("~/.agents/skills")).toBeTruthy();
+    expect(screen.getByText(/3 agents · 2 skill folders/)).toBeTruthy();
+    rerender(<Harness current={{ ...choices, selection_revision: "other" }} />);
+    expect(screen.getByText(/Skill sources or choices changed/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Review selection" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Discard selection" }));
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+  });
+});

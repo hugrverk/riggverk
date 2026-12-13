@@ -1586,7 +1586,8 @@ const SKILL_ROWS: Array<[string, string, string, string]> = [
   ["current-docs", "security · data · domain", "research", "low"],
   ["zoom-out", "security · data · domain", "research", "low"],
   ["retro", "workflow · diagnosis", "workflow", "low"],
-  ...["adversarial-implementation", "adversarial-review", "adversarial-test", "grill-me", "raise-the-bar", "orchestrate"]
+  ...["adversarial-implementation", "adversarial-review", "adversarial-test", "grill-me", "raise-the-bar", "orchestrate",
+    "pr-modernize", "ci-triage", "delegate", "release-notes", "agents-md", "journey-qa", "review-response", "security-audit", "pr-workflow", "status-report"]
     .map((name): [string, string, string, string] => [name, "workflow", "workflow", "low"]),
 ];
 
@@ -2369,8 +2370,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           installed: true,
         })),
         selection_revision: selectionRevision(),
-        destinations: { codex: ["~/.agents/skills"], opencode: ["~/.agents/skills"], antigravity: ["~/.gemini/config/skills"], claude: ["~/.claude/skills"] },
-        named_by: includeNamedBy ? { diagnose: ["ci-triage"] } : {},
+        destinations: Object.fromEntries(settings.enabled_harness_ids.map(agent => [
+          agent, installedSkillFolders(settings.enabled_harness_ids).filter(folder => SKILL_READ_FOLDERS[agent].includes(folder)).map(folder => SKILL_FOLDER_PATHS[folder]),
+        ])),
+        named_by: includeNamedBy ? { diagnose: ["ci-triage"], tdd: ["adversarial-test", "adversarial-implementation"], orchestrate: ["delegate"] } : {},
         problem: null,
       } satisfies SkillChoices;
     }

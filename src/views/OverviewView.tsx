@@ -64,6 +64,7 @@ export interface OverviewViewProps extends PageOutputProps, PageInstallProps {
    */
   onSetBundledEnabled?: (enabled: boolean, ask: boolean) => Promise<boolean>;
   onChooseSkills?: () => void;
+  onChoosePacks?: (source: string) => void;
 }
 
 /**
@@ -104,6 +105,7 @@ export function OverviewView({
   onUndo,
   onSetBundledEnabled,
   onChooseSkills,
+  onChoosePacks,
   wsLogCompletedAt,
   wsRunning,
   wsProgress,
@@ -281,6 +283,7 @@ export function OverviewView({
             installDisabled={updateDisabled}
             onInstall={() => void install.open("all", { scope: "start" })}
             bundledChoice={bundledChoice}
+            onChoosePacks={onChoosePacks}
             onBundledChoice={onSetBundledEnabled && onChooseSkills ? choice => {
               if (choice === "choose") onChooseSkills();
               else void onSetBundledEnabled(choice === "all", false);

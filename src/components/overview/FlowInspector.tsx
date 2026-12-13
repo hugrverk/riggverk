@@ -100,6 +100,7 @@ function HomeView({ props }: { props: FlowInspectorProps }) {
                 <TButton keys={[]} disabled={props.bundledChoice.on === props.bundledChoice.total} onClick={() => props.onBundledChoice?.("all")}>
                   All
                 </TButton>
+                {props.onChoosePacks && <TButton keys={[]} onClick={() => props.onChoosePacks?.("specialist")}>Packs…</TButton>}
                 <TButton keys={[]} onClick={() => props.onBundledChoice?.("choose")}>
                   Choose…
                 </TButton>

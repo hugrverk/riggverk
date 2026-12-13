@@ -24,6 +24,7 @@ import { TButton } from "../../ui/TButton";
 import { Receipt } from "../run/Receipt";
 
 export interface InspectorActions {
+  onChoosePacks?: (source: string) => void;
   onNavigate: (view: AppView) => void;
   onUndo: (transactionId: string) => void;
   /** Why Undo cannot start right now (a task is running), or false. */
@@ -203,7 +204,7 @@ export function SourceView({ source, model, actions }: { source: FlowSource; mod
         </p>
       ))}
       <div className="flow-acts">
-        <TButton keys={[]} onClick={() => actions.onNavigate("library")}>
+        <TButton keys={[]} onClick={() => actions.onChoosePacks && source.kind !== "yours" ? actions.onChoosePacks(source.id) : actions.onNavigate("library")}>
           Open in Library
         </TButton>
       </div>
@@ -234,7 +235,7 @@ export function EdgeView({ edge, model, actions }: { edge: FlowEdge; model: Flow
         <TButton keys={[]} onClick={() => actions.onNavigate(agent.id)}>
           Open {agent.label}
         </TButton>
-        <TButton keys={[]} onClick={() => actions.onNavigate("library")}>
+        <TButton keys={[]} onClick={() => actions.onChoosePacks && source.kind !== "yours" ? actions.onChoosePacks(source.id) : actions.onNavigate("library")}>
           Open in Library
         </TButton>
       </div>

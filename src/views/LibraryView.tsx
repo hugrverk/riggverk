@@ -1,3 +1,4 @@
+import { SkillPacks, type PackEditor } from "./library/SkillPacks";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ActionResult } from "../components/TerminalOutput";
 import { redactTerminalOutput } from "../lib/redactTerminalOutput";
@@ -125,6 +126,7 @@ export interface LibraryViewProps {
   onCopySkill?: (name: string, newName: string) => Promise<{ id: string }>;
   /** Skill packs: the packs, their problems and the way to forget one that cannot be read. */
   packLibrary?: PackLibrary | null;
+  packEditor?: PackEditor;
   packError?: string | null;
   /** Resolves true once the pack is forgotten; its row is then gone and focus moves to the next one. */
   onForgetPack?: (name: string) => void | boolean | Promise<boolean | void>;
@@ -684,6 +686,11 @@ export function LibraryView(props: LibraryViewProps) {
           aria-label={searching ? "Search results" : undefined}
           aria-labelledby={searching ? undefined : `${ids}-tab-${topicId}`}
         >
+          {topicId === "packs" && props.packEditor && dataFolderOk && props.packLibrary && props.skillChoices && (
+            <div hidden={searching}>
+              <SkillPacks editor={props.packEditor} choices={props.skillChoices} packs={props.packLibrary} />
+            </div>
+          )}
           {searching ? (
             results.length === 0 ? (
               <p className="lib-empty" role="status">Nothing matches “{query.trim()}”.</p>

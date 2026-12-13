@@ -1733,3 +1733,43 @@ describe("useLibraryController decision style", () => {
     expect(result.current.decisionStyle).toEqual({ level: "as_questions", problem: null });
   });
 });
+
+describe("reviewing bundled skill choices", () => {
+  const draft = { revision: "saved", enable: ["tdd"], disable: ["diagnose"] };
+  beforeEach(() => {
+    invoke.mockReset();
+    confirm.mockReset().mockResolvedValue(true);
+  });
+
+  it("saves a mixed choice once and clears the leave guard before preview", async () => {
+    const { deps } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_skills") return [];
+      if (cmd === "list_pack_skills") return { packs: [], skills: [], ignored: [] };
+      if (cmd === "list_skill_choices") return { disabled: [], named_by: {} };
+      if (cmd !== "save_bundled_selection") throw Error(cmd);
+    });
+    act(() => result.current.setPackDraft(draft));
+    confirm.mockResolvedValueOnce(false);
+    await act(async () => { expect(await result.current.reviewPackSelection()).toBe(false); });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(result.current.libraryDirty).toBe(true);
+    await act(async () => { expect(await result.current.reviewPackSelection()).toBe(true); });
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "save_bundled_selection")).toEqual([["save_bundled_selection", draft]]);
+    expect(result.current.libraryDirty).toBe(false);
+    expect(await result.current.confirmLeave()).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not submit a confirmation for a previous workspace", async () => {
+    const { deps, workspaceLoadGenerationRef } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    act(() => result.current.setPackDraft(draft));
+    confirm.mockImplementationOnce(async () => { workspaceLoadGenerationRef.current++; return true; });
+    await act(async () => { expect(await result.current.reviewPackSelection()).toBe(false); });
+    expect(invoke).not.toHaveBeenCalled();
+    act(() => result.current.resetLibraryState());
+    expect(result.current.packDraft).toBeNull();
+  });
+});
