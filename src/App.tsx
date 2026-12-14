@@ -39,6 +39,7 @@ const SettingsView = lazy(() => import("./views/SettingsView").then(m => ({ defa
 import { harnessForView } from "./lib/harnessInstallation";
 import { filterVisibleMetadataTargets } from "./lib/harnessVisibility";
 import type { HarnessRuntimeHealth } from "./lib/harnessRuntimeRows";
+import type { FlowRef } from "./lib/flowModel";
 import { redactTerminalOutput } from "./lib/redactTerminalOutput";
 import { AppFrame, ShellProviders, useAppCommands, useShellState, type AppView } from "./shell";
 import { LIGHT_AGENTS, type InstallAgent, type SetupResult } from "./types";
@@ -427,7 +428,7 @@ function AppShell() {
     }
   }, [savedSelectionKey, loadEnabledHarnessHealth, loadSkills]);
 
-  const [packSource, setPackSource] = useState<string>();
+  const [packFocus, setPackFocus] = useState<FlowRef>();
   const lastWorkspaceRefreshRef = useRef(0);
   const switchView = useCallback(async (v: View) => {
     const requestedHarness = harnessForView(v);
@@ -838,8 +839,8 @@ function AppShell() {
             backupCount={backups.length}
             onOpenBackupsFolder={openBackupsFolder}
             onSetBundledEnabled={setBundledEnabled}
-            onChoosePacks={source => {
-              setPackSource(source);
+            onChoosePacks={focus => {
+              setPackFocus(focus);
               void setGuardedLibrarySourceType("packs");
               void switchView("library");
             }}
@@ -955,11 +956,13 @@ function AppShell() {
             skillChoices={skillChoices}
             packEditor={{
               bundled: skills.filter(skill => !skill.packState).map(skill => skill.name),
-              initialSource: packSource,
+              initialFocus: packFocus,
               draft: packDraft,
               busy: savingPack || wsRunning !== null || settingsSaving || settingsDirty,
               onDraft: setPackDraft,
               overview,
+              skillLoads,
+              skills,
               onPreviewFiles: () => void install.open("all"),
               onReview: async () => {
                 if (await reviewPackSelection()) await install.open("all");

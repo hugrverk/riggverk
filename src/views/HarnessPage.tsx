@@ -490,18 +490,18 @@ export function HarnessPage({
             >
               {/* A suggestion only, like the .env deny lines: Riggverk never writes Claude Code's settings for it. */}
               {dataFolderOk && runtime.harness === "claude" && offersSkillListingBudget(runtime.health) && (
-                <div className="hp-env-deny">
-                  <p>
-                    Claude Code cuts skill descriptions over its listing budget (1% of the context window). This setting in{" "}
-                    <code>~/.claude/settings.json</code> doubles it. Riggverk does not write it.
-                  </p>
+                <details className="hp-listing">
+                  <summary>Check the skill listing budget</summary>
+                  <p>Run <code>/context</code> in Claude Code to see actual usage and <code>/skill-doctor</code> to find rarely used skills.</p>
+                  <p>Claude Code defaults to 1% of the context window. It may drop descriptions for less used skills first.
+                    This optional example sets 2% in <code>~/.claude/settings.json</code>. Riggverk never writes it.</p>
                   <div className="copyable-block">
                     <CopyButton getText={() => CLAUDE_SKILL_LISTING_SETTING} fallbackElementId="skill-listing-setting" copyLabel="Copy the skill listing setting" />
                     <pre id="skill-listing-setting" className="markdown-code">
                       {CLAUDE_SKILL_LISTING_SETTING}
                     </pre>
                   </div>
-                </div>
+                </details>
               )}
             </RuntimeCell>
             {dataFolderOk && runtimeExtra && (

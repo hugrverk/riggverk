@@ -1,9 +1,10 @@
 import { packPresets } from "./builtInPacks";
 import { bundledToggle } from "./bundledSkills";
+import { folderCheck, healthSummary } from "./skillHealth";
 import { BASE_SOURCE_ID, edgeId, packSourceId, type FlowAgent, type FlowModel, type FlowSource } from "./flowModel";
 import { HARNESS_LABELS, HARNESS_NAV_ORDER } from "./harnessInstallation";
 import type { InstallationOverview } from "../hooks/useInstallationOverview";
-import type { InstallAgent, PackLibrary, SkillChoices } from "../types";
+import type { EffectiveSkillLoads, InstallAgent, PackLibrary, SkillChoices } from "../types";
 
 export const SPECIALIST = "specialist";
 export interface PackDraft {
@@ -57,12 +58,14 @@ export function packSelection(bundled: string[], choices: SkillChoices, packs: P
     const active = by.filter(other => effective.has(other));
     return active.length ? [active.join(", ") + " → " + name] : [];
   });
-  return { saved, selected, ...presets, all: toggle.names, personal, references };
+  return { saved, selected, ...presets, all: toggle.names, personal, effective, references };
 }
 
 /** A selection is intent, not the result of a runtime health check. */
-export function packFlow(selection: ReturnType<typeof packSelection>, packs: PackLibrary, destinations: NonNullable<SkillChoices["destinations"]>): FlowModel {
+export function packFlow(selection: ReturnType<typeof packSelection>, packs: PackLibrary, destinations: NonNullable<SkillChoices["destinations"]>, loads?: EffectiveSkillLoads | null): FlowModel {
   const { builtIns, personal, saved, selected } = selection;
+  const checks = new Map(loads?.harnesses.map(h => [h.harness, folderCheck(h)]));
+  const wanted = [...selection.effective];
   const builtIn = (id: string, label: string, names: string[]): FlowSource => {
     const total = names.filter(n => selected.has(n)).length;
     return {
@@ -83,16 +86,26 @@ export function packFlow(selection: ReturnType<typeof packSelection>, packs: Pac
   }
   const agents = HARNESS_NAV_ORDER.filter(id => destinations[id] !== undefined).map((id: InstallAgent): FlowAgent => {
     const served = !!destinations[id]?.length;
-    const sub = served ? (selected.size + personal.length) + " selected" : "No destination";
-    return { id, label: HARNESS_LABELS[id], status: served ? "active" : "missing", state: served ? "ok" : null,
+    const check = checks.get(id);
+    const result = check && healthSummary(check, wanted);
+    const sub = !served ? "No destination" : !check?.complete || !result ? wanted.length + " selected"
+      : result.attention ? result.attention + " to check" : result.found + "/" + wanted.length + " found";
+    const state = !served || !check?.complete ? null : result?.attention ? "fix" : result?.missing ? "ready" : "ok";
+    return { id, label: HARNESS_LABELS[id], status: served ? "active" : "missing", state,
       decision: false, sub, pillText: sub, card: null };
   });
   const edges: FlowModel["edges"] = [];
   for (const source of sources) {
     const names = builtIns.find(pack => pack.id === source.id)?.names ?? [];
     const changed = names.some(n => selected.has(n) !== saved.has(n));
+    const members = names.length ? names.filter(n => selected.has(n))
+      : personal.filter(s => packSourceId(s.pack) === source.id).map(s => s.name);
     for (const agent of agents) {
-      const status = agent.status !== "active" || (source.state === "fix" && !source.total) ? "ghost" : source.state === "fix" ? "fix" : changed ? "ready" : source.total ? "ok" : "ghost";
+      const check = checks.get(agent.id);
+      const result = check && healthSummary(check, members);
+      const status = agent.status !== "active" || (source.state === "fix" && !source.total) ? "ghost"
+        : source.state === "fix" || result?.attention ? "fix"
+        : changed || result?.missing ? "ready" : source.total ? "ok" : "ghost";
       edges.push({ id: edgeId(source.id, agent.id), source: source.id, agent: agent.id, total: source.total, items: [], status, glow: false });
     }
   }

@@ -100,7 +100,7 @@ function HomeView({ props }: { props: FlowInspectorProps }) {
                 <TButton keys={[]} disabled={props.bundledChoice.on === props.bundledChoice.total} onClick={() => props.onBundledChoice?.("all")}>
                   All
                 </TButton>
-                {props.onChoosePacks && <TButton keys={[]} onClick={() => props.onChoosePacks?.("specialist")}>Packs…</TButton>}
+                {props.onChoosePacks && <TButton keys={[]} onClick={() => props.onChoosePacks?.({ type: "source", id: "specialist" })}>Packs…</TButton>}
                 <TButton keys={[]} onClick={() => props.onBundledChoice?.("choose")}>
                   Choose…
                 </TButton>
@@ -133,7 +133,7 @@ function HomeView({ props }: { props: FlowInspectorProps }) {
           )}
           <div className="flow-acts">
             {lastUpdate.status === "rolled_back" && props.onChoosePacks && (
-              <TButton keys={[]} onClick={() => props.onChoosePacks?.("base")}>Review packs</TButton>
+              <TButton keys={[]} onClick={() => props.onChoosePacks?.({ type: "source", id: "base" })}>Review packs</TButton>
             )}
             {lastUpdate.undoable && (
               <TButton keys={[]} disabled={props.undoDisabled} onClick={() => props.onUndo(lastUpdate.transaction_id)}>

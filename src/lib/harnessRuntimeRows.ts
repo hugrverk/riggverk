@@ -250,27 +250,18 @@ function lightRows(health: LightRuntimeHealth): KvItem[] {
   ];
 }
 
-/**
- * Claude Code cuts skill descriptions once its listing is over a budget: 1% of the context window, 8,000 characters
- * when it cannot tell the window. Only the fallback is known here, so that is what the listing is held against.
- */
-const SKILL_LISTING_FALLBACK = 8000;
-
-/** The setting the Claude Code page suggests while the listing is over the fallback. Riggverk never writes it. */
+/** Example only. The session's context window and effective budget are unknown to Riggverk. */
 export const CLAUDE_SKILL_LISTING_SETTING = '"skillListingBudgetFraction": 0.02';
 
-/** Whether the page offers {@link CLAUDE_SKILL_LISTING_SETTING}: only while the listing is over the fallback. */
 export function offersSkillListingBudget(health: ClaudeRuntimeHealth | null): boolean {
-  return (health?.skill_listing?.characters ?? 0) > SKILL_LISTING_FALLBACK;
+  return (health?.skill_listing?.skills ?? 0) > 0;
 }
 
 function skillListingRow(health: ClaudeRuntimeHealth): KvItem[] {
   const listing = health.skill_listing;
   if (!listing) return [];
   const counts = `${listing.skills} ${listing.skills === 1 ? "skill" : "skills"} · ${listing.characters} characters`;
-  return offersSkillListingBudget(health)
-    ? [{ label: "skill listing", value: `${counts} · over the 8,000 fallback, descriptions may be cut`, tone: "warn", wrap: true }]
-    : [{ label: "skill listing", value: counts, tone: "dim" }];
+  return [{ label: "skill listing", value: `${counts} before limits`, tone: "dim", wrap: true }];
 }
 
 function claudeRows(health: ClaudeRuntimeHealth): KvItem[] {

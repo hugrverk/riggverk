@@ -1195,6 +1195,10 @@ function applyPlan(surfaces: SetupSurfaceId[]): SetupResult {
     file_count: applied.length,
   });
   installSnapshots.set(lastTransactionId, before);
+  if (before.some(([surface]) => surface === "skills")) {
+    skillSnapshots.set(lastTransactionId, installedNames);
+    installedNames = selectedNames();
+  }
   installRulesSnapshots.set(lastTransactionId, rulesBefore);
   recordInstallRun(lastTransactionId, surfaces, changes, operations);
   return {
@@ -1597,7 +1601,8 @@ const skills: SkillSummary[] = scenario === "empty"
   : SKILL_ROWS.map(([id, group, category, risk]) => ({
     id,
     name: id,
-    description: `Use the ${id} skill for ${category} work; pair with related skills when the slice map is unclear.`,
+    description: id === "grill-me" ? "Interview the user to sharpen an idea, plan, or design. Use when explicitly asked to grill them."
+      : `Use the ${id} skill for ${category} work.`,
     path: `skills/${id}/SKILL.md`,
     group,
     category,
@@ -1633,6 +1638,15 @@ const packLibrary: PackLibrary = scenario === "empty" || scenario === "fresh"
     ignored: [],
     undo_import: { action: "import", name: "pdf-tools" },
   };
+
+function selectedNames(): string[] {
+  const active = packLibrary.skills.filter(s => s.state === "active" && !s.privileged?.length);
+  return [...new Set([...skills, ...active].map(s => s.name).filter(name => !disabledSkills.has(name)))];
+}
+
+// Saving changes the desired set. Only Apply or Undo changes the files reported by the scan.
+let installedNames = scenario === "fresh" || scenario === "empty" ? [] : skills.map(s => s.name);
+const skillSnapshots = new Map<string, string[]>();
 
 function skillContent(id: string): string {
   const title = id.split("-").map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
@@ -1976,8 +1990,7 @@ function skillWinner(harness: InstallAgent, copies: readonly SkillCopy[]): numbe
 
 function effectiveSkillLoads(): EffectiveSkillLoads {
   const enabled = settings.enabled_harness_ids;
-  const installed = scenario === "fresh" || scenario === "empty" ? [] : installedSkillFolders(enabled);
-  const names = scenario === "empty" ? [] : skills.map(skill => skill.name);
+  const installed = installedNames.length ? installedSkillFolders(enabled) : [];
   const extras = extraSkillCopies();
   const harnesses = enabled.map(harness => {
     const reads: SkillReadFolder[] = harness === "antigravity"
@@ -1988,7 +2001,7 @@ function effectiveSkillLoads(): EffectiveSkillLoads {
     const seen = new Set<string>();
     for (const folder of reads) {
       const found: NamedCopy[] = [
-        ...installed.filter(root => root === folder).flatMap(root => names.map((name): NamedCopy => ({
+        ...installed.filter(root => root === folder).flatMap(root => installedNames.map((name): NamedCopy => ({
           name, folder: root, path: `${SKILL_FOLDER_PATHS[root]}/${name}`, hash: fakeHash(name), owner: "aw", current: true,
         }))),
         ...extras.filter(copy => copy.folder === folder || (folder === "dot_codex" && copy.folder === "codex_home")),
@@ -2282,6 +2295,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           for (const [surface, state] of installSnapshots.get(id)!) surfaceStates.set(surface, state);
           for (const [surface, file] of installRulesSnapshots.get(id) ?? []) rulesFiles.set(surface, file);
           installSnapshots.delete(id);
+          installedNames = skillSnapshots.get(id) ?? installedNames;
+          skillSnapshots.delete(id);
           installRulesSnapshots.delete(id);
         } else {
           for (const surface of ["claude_rules", "claude_agents", "skills"] as SetupSurfaceId[]) surfaceStates.set(surface, "update_available");
@@ -2319,6 +2334,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       uninstallPreview = null;
       await emitProgress("apply_uninstall", ["~/.claude/CLAUDE.md", "~/.codex/agents/verifier.toml", "~/.codex/agents/inspector.toml"]);
       for (const surface of ALL_SURFACES) surfaceStates.set(surface, "not_installed");
+      installedNames = [];
       lastTransactionId = "2026-10-06T09-00-00Z-u001";
       return { success: true, transaction_id: lastTransactionId, applied: ["~/.claude/CLAUDE.md", "~/.codex/agents"], failed: [], rolled_back: [], manual_steps: [], message: "uninstalled 2 · preserved 1 · merged 1" } satisfies SetupResult;
     }
@@ -2372,7 +2388,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         disabled: [...disabledSkills].sort().map(name => ({
           name,
           source: skills.some(s => s.name === name) ? "bundle" : packLibrary.skills.some(s => s.name === name && s.state === "active") ? `pack:${packLibrary.skills.find(s => s.name === name)!.pack}` : "unknown",
-          installed: true,
+          installed: installedNames.includes(name),
         })),
         selection_revision: selectionRevision(),
         destinations: Object.fromEntries(settings.enabled_harness_ids.map(agent => [

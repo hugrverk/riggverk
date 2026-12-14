@@ -65,7 +65,7 @@ export interface OverviewViewProps extends PageOutputProps, PageInstallProps {
    */
   onSetBundledEnabled?: (enabled: boolean, ask: boolean) => Promise<boolean>;
   onChooseSkills?: () => void;
-  onChoosePacks?: (source: string) => void;
+  onChoosePacks?: (focus: FlowRef) => void;
 }
 
 /**

@@ -1,0 +1,87 @@
+import type { HarnessSkillLoads, InstallAgent, SkillLoad, SkillSummary } from "../types";
+import { isWarningFlag } from "./skillLoadRows";
+
+// These are policies of the shipped sources. A personal replacement can have a different policy.
+const codexExplicit = new Set(["grill-me", "retro"]);
+const onRequest = new Set([...codexExplicit, "tdd", "orchestrate", "adversarial-implementation", "adversarial-review", "adversarial-test"]);
+
+export function invocation(agent: InstallAgent, name: string, personal: boolean): string {
+  if (personal) return "Personal policy";
+  if (agent === "codex" && codexExplicit.has(name)) return `Explicit · $${name}`;
+  if (onRequest.has(name)) return "On request";
+  return "Can match a request";
+}
+
+/** Counts only source text that the Library already has. A model's actual usage is session-specific. */
+export function listingEstimate(agent: InstallAgent, skills: readonly SkillSummary[]) {
+  let characters = 0;
+  let explicit = 0;
+  const descriptions = new Map<string, string[]>();
+  const missing: string[] = [];
+  for (const skill of skills) {
+    if (agent === "codex" && !skill.packState && codexExplicit.has(skill.name)) {
+      explicit++;
+      continue;
+    }
+    const description = skill.description.trim();
+    characters += Array.from(skill.name).length + Array.from(description).length;
+    if (!description) missing.push(skill.name);
+    else {
+      const key = description.toLowerCase().replace(/\s+/g, " ");
+      const names = descriptions.get(key) ?? [];
+      names.push(skill.name);
+      descriptions.set(key, names);
+    }
+  }
+  return { characters, explicit, missing, repeated: [...descriptions.values()].filter(names => names.length > 1) };
+}
+
+function matchingOriginal(load: SkillLoad, index: number) {
+  const copy = load.copies[index];
+  return copy.original && load.copies.some(other => other.owner === "aw" && other.current && other.hash === copy.hash);
+}
+
+function partialAntigravity(load: SkillLoad, agent?: InstallAgent) {
+  return agent === "antigravity" && !load.copies.some(copy => copy.folder === "antigravity_app");
+}
+
+/** A local file is evidence of a candidate, never proof that a session has invoked it. */
+export function copyState(load: SkillLoad | undefined, complete: boolean, agent?: InstallAgent) {
+  if (!load?.copies.length) return complete ? "Not found" : "Not verified";
+  if (load.flags.includes("disabled")) return "Still on disk";
+  if (!complete) return "Partial check";
+  if (partialAntigravity(load, agent)) return load.copies.some(c => c.folder === "agents") ? "App and CLI only" : "CLI only";
+  if (load.flags.includes("possible_duplicate") && load.copies.every(c => c.hash === load.copies[0].hash)) return "Possible duplicate";
+  if (load.flags.some(isWarningFlag)) return load.winner == null || !complete ? "Multiple copies" : "Shadowed copy";
+  if (load.copies.some(copy => copy.kept)) return "Kept";
+  if (load.copies.some((copy, i) => copy.owner === "foreign" && !matchingOriginal(load, i))) return "Personal file";
+  if (load.copies.some((copy, i) => !copy.current && !matchingOriginal(load, i))) return "Different version";
+  if (load.copies.length > 1) return "Identical copies";
+  return "Found";
+}
+
+export function needsReview(load: SkillLoad, agent?: InstallAgent): boolean {
+  if (partialAntigravity(load, agent)) return true;
+  if (load.copies.some((copy, i) => !copy.current && !copy.kept && !matchingOriginal(load, i))) return true;
+  return load.flags.some(flag => flag === "possible_duplicate"
+    ? load.copies.some(c => c.hash !== load.copies[0].hash)
+    : isWarningFlag(flag));
+}
+
+export function folderCheck(harness: HarnessSkillLoads | undefined) {
+  const complete = !!harness?.folders.length && harness.folders.every(folder => !folder.note);
+  const byName = new Map(harness?.skills.map(load => [load.name, load]));
+  return { complete, byName, agent: harness?.harness };
+}
+
+export function healthSummary(check: ReturnType<typeof folderCheck>, names: readonly string[]) {
+  let found = 0;
+  let attention = 0;
+  for (const name of names) {
+    const skill = check.byName.get(name);
+    if (!skill?.copies.length) continue;
+    found++;
+    if (needsReview(skill, check.agent)) attention++;
+  }
+  return { found, attention, missing: check.complete && found < names.length };
+}

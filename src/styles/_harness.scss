@@ -617,6 +617,15 @@
 
 .hp-env-deny .copyable-block .markdown-code { padding: 10px 40px 10px 14px; }
 
+.hp-listing {
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  summary { cursor: pointer; padding: 7px 0; }
+  summary:focus-visible { outline: 2px solid var(--focus-ring); }
+  p { color: var(--text-muted); line-height: 1.45; margin: 0 0 8px; }
+  .markdown-code { padding: 10px 40px 10px 14px; }
+}
+
 /* ---- fewer columns when the page is narrow, which a larger text size makes happen sooner ---- */
 
 @container hp (max-width: 640px) {

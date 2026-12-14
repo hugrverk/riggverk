@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { PackLibrary, SkillChoices } from "../../types";
 import { optionalSkills } from "../../lib/builtInPacks";
-import { installationStatus, overviewOf, surfaceStatus } from "../../test/pageFixtures";
+import { installationStatus, overviewOf, skillLoadsOf, surfaceStatus } from "../../test/pageFixtures";
 import type { PackDraft } from "../../lib/skillPacks";
 import { SkillPacks } from "./SkillPacks";
 
@@ -25,6 +25,30 @@ function Harness({ current = choices, packs = empty }: { current?: SkillChoices;
 }
 
 describe("Library pack selection", () => {
+  it("inspects a skill across agents without editing the draft and keeps the filter on return", () => {
+    const onDraft = vi.fn();
+    const skills = bundled.map(name => ({ name, id: name, description: name, path: "", group: "", category: "", risk: "", targets: [], related: [] }));
+    const skillLoads = skillLoadsOf({
+      harnesses: [{
+        harness: "codex", folders: [{ folder: "agents", path: "~/.agents/skills", exists: true }],
+        skills: [{ name: "grill-me", flags: [], winner: 0, copies: [
+          { folder: "agents", path: "~/.agents/skills/grill-me", hash: "a", current: true, owner: "aw" },
+        ] }],
+      }], foreign_duplicates: [],
+    });
+    render(<SkillPacks editor={{ bundled, skills, skillLoads, draft: null, onDraft, onReview: vi.fn(), busy: false }} choices={choices} packs={empty} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Codex,/ }));
+    expect(screen.getByText("1 of 3 selected names found in global folders.")).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "grill" } });
+    fireEvent.click(screen.getByRole("button", { name: "Inspect grill-me · Found" }));
+    expect(screen.getByText("Explicit · $grill-me")).toBeTruthy();
+    expect(screen.getByText("~/.agents/skills/grill-me")).toBeTruthy();
+    expect(screen.getAllByText("Not verified")).toHaveLength(2);
+    fireEvent.click(screen.getByText("← Codex"));
+    expect(screen.getByRole("searchbox")).toHaveValue("grill");
+    expect(onDraft).not.toHaveBeenCalled();
+  });
+
   it("stages the three visible workflows, updates active references and discards without saving", () => {
     render(<Harness />);
     expect(screen.getByRole("status")).toHaveTextContent("3 selected");
