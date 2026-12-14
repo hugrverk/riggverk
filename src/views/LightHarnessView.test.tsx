@@ -373,13 +373,14 @@ describe("LightHarnessView", () => {
     expect(facts(cell(detail("Kilo"), "skills")).reads).toBe("~/.kilo/skills (missing), ~/.agents/skills, ~/.claude/skills");
   });
 
-  it("names both folders Antigravity reads in the skills cell, and counts the one installed into", () => {
+  it("labels the Antigravity CLI and shared fallbacks without adding them to the install roots", () => {
     const skillLoads = skillLoadsOf({
       harnesses: [{
         harness: "antigravity",
         folders: [
           { folder: "antigravity_app", path: "~/.gemini/config/skills", exists: true },
           { folder: "antigravity_cli", path: "~/.gemini/antigravity-cli/skills", exists: false },
+          { folder: "agents", path: "~/.agents/skills", exists: true },
         ],
         skills: [],
       }],
@@ -387,12 +388,14 @@ describe("LightHarnessView", () => {
     } satisfies EffectiveSkillLoads);
     renderLight("antigravity", health({
       harness: "antigravity",
-      cli: { status: "found", version: "1.2.0", source: "path", detail: "Antigravity 1.2.0" },
+      cli: { status: "found", version: "1.5.30", source: "path", detail: "Antigravity 1.5.30" },
       skills: { status: "partial", synced: 14, expected: 17, roots: ["~/.gemini/config/skills"] },
     }), { skillLoads });
     const antigravity = detail("Antigravity");
-    expect(facts(cell(antigravity, "skills")).reads).toBe("~/.gemini/config/skills, ~/.gemini/antigravity-cli/skills (missing)");
-    expect(facts(antigravity)).toMatchObject({ cli: "1.2.0", skills: "partial · 14/17" });
+    expect(facts(cell(antigravity, "skills")).reads).toBe(
+      "~/.gemini/config/skills, ~/.gemini/antigravity-cli/skills (CLI only · missing), ~/.agents/skills (App and CLI fallback)",
+    );
+    expect(facts(antigravity)).toMatchObject({ cli: "1.5.30", skills: "partial · 14/17" });
   });
 
   it("opens the install review for this harness with u and a read-only preview with p", () => {
