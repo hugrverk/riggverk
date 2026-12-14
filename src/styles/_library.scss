@@ -22,7 +22,8 @@
   flex-direction: column;
   gap: 0;
   padding: 0;
-  overflow: hidden;
+  // Keep focus scrolling inside the list or sheet body. The sheet header must stay in view.
+  overflow: clip;
   background: var(--bg-panel);
   font-family: var(--font-sans);
 }
