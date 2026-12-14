@@ -134,7 +134,7 @@ The adversarial skills and `orchestrate` are visible to the model for the same r
 
 Claude-only frontmatter keys sit directly in the skill's frontmatter, because Claude Code reads them only there: `context`, `agent`, `background`, `disable-model-invocation`, and `allowed-tools` (for example `release-check` runs in a forked `verifier` context on Claude Code). `allowed-tools` pre-approves a command prefix, so a bundled skill lists only exact read forms (`git remote -v`, `git config --get commit.template`, `git tag --list *`, `gh auth status`, `gh pr diff` without arguments) and never a prefix that can write, run code or print a secret (`git config *`, `git log *`, `jq *`, or a gh read command, which takes `--jq env`); `scripts/check-skill-routing.py` refuses those, and Claude Code's built-in read-only handling covers `git status`, `git log`, `git diff`, `head` and `tail` without a prompt. Codex and OpenCode ignore them. A skill that sets one of `context`, `agent`, `background` or `allowed-tools` also carries a `### Claude Code` notes section (see below).
 
-The spec allows `allowed-tools` (experimental). The other four are outside it, and a strict validator (`skills-ref validate`, a skill upload to claude.ai or the Skills API) refuses them: today that is `release-check` (`context`, `agent`, `background`). They stay because moving them under `metadata:` would turn the behaviour off; remove them from a copy you upload elsewhere. Every other bundled skill passes a strict validator, and `scripts/check-skill-routing.py` refuses any other top-level key in a bundled skill.
+The spec allows `allowed-tools` (experimental). Two bundled skills use client extensions that strict validators may reject. Claude Code reads `context`, `agent` and `background` on `release-check`. Antigravity reads `disable-slash-command` on `grill-me`. These fields must be at the top level to take effect. For an upload to a strict service, remove the extension fields from the upload copy only.
 
 Packs and personal skills may keep `category`, `risk`, `targets` and `related` at the top level, as older releases wrote them; the app reads both layouts. When a file sets a key in both places, the non-empty `metadata.<key>` wins. A Library save writes the text as you typed it and never moves keys between the layouts.
 
@@ -160,7 +160,7 @@ Text that only one harness should act on goes at the end of the file under `## H
 
 Claude Code runs `!` followed by a backtick-quoted command (and a fence opened with three backticks and `!`) when the skill loads. Other harnesses show that text literally. It is therefore allowed only inside `### Claude Code`, with a one-sentence plain-text preface saying that other harnesses should run the commands themselves (see `handoff` and `release-check`). The skill's `## Process` must already name those commands as plain steps, so the injection only saves a step on Claude Code and no other harness depends on it. The same holds for the Claude-only frontmatter keys: a harness that ignores `context`, `agent`, `background` or `allowed-tools` runs the skill inline with the same steps.
 
-In the source repository `python3 scripts/check-skill-routing.py` validates every `SKILL.md`: frontmatter and names, spec-valid top-level keys (plus the documented Claude keys), `license` and `metadata`, the notes structure and order, injection syntax only under `### Claude Code`, Claude-only frontmatter keys only with Claude notes, and LF line endings without a BOM.
+In the source repository `python3 scripts/check-skill-routing.py` validates every `SKILL.md`: frontmatter and names, spec-valid top-level keys (plus the documented Claude and Antigravity keys), `license` and `metadata`, the notes structure and order, injection syntax only under `### Claude Code`, Claude-only frontmatter keys only with Claude notes, and LF line endings without a BOM.
 
 ## Agent Metadata
 
@@ -232,6 +232,10 @@ The preview chooses install folders for the enabled harnesses.
 - Antigravity needs `~/.gemini/config/skills` for the IDE. The App and CLI also read it. Riggverk checks the CLI-only `~/.gemini/antigravity-cli/skills` for competing copies and leaves `~/.gemini/skills` alone. Shared fallback copies appear in diagnostics.
 
 The folders are worked out again on every preview from the enabled harnesses; switching a harness on or off writes nothing by itself. The next update installs what a harness now needs and removes the app's copies from a folder nobody needs any more (`~/.gemini/config/skills` included), in the same reviewed, backed-up and restorable transaction. A copy you edited stays and is reported, and files you added, your own skills and Codex's `.system` are never touched. Older versions installed copies into `$XDG_CONFIG_HOME/opencode/skills`, `~/.cursor/skills`, `$CODEX_HOME/skills` and `~/.gemini/antigravity-cli/skills`; those hold the app's copies until the first update removes them. `CLAUDE_SKILLS_PATH` moves the Claude folder (inside your home folder only).
+
+### Antigravity interviews
+
+Antigravity's [native `/grill-me` command](https://antigravity.google/docs/commands/grill-me/) asks one question at a time. For Riggverk's interview in rounds, ask “Use Riggverk grill-me on this plan” in plain language. Riggverk keeps the skill in Base and sets [`disable-slash-command: true`](https://antigravity.google/docs/skills/) on that skill alone to avoid a second menu entry. Codex still uses `$grill-me`.
 
 ### Where skills load
 

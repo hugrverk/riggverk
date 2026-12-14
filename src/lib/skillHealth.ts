@@ -8,6 +8,7 @@ const onRequest = new Set([...codexExplicit, "tdd", "orchestrate", "adversarial-
 export function invocation(agent: InstallAgent, name: string, personal: boolean): string {
   if (personal) return "Personal policy";
   if (agent === "codex" && codexExplicit.has(name)) return `Explicit · $${name}`;
+  if (agent === "antigravity" && name === "grill-me") return "/grill-me is built in. Ask for “Riggverk grill-me” to interview in rounds.";
   if (onRequest.has(name)) return "On request";
   return "Can match a request";
 }

@@ -14,6 +14,7 @@
         {
           "title": "Fixes",
           "items": [
+            "Antigravity now shows a single `/grill-me` command for its native interview. For questions in rounds, ask for “Riggverk grill-me” by name. The skill stays in Base.",
             "OpenCode 2 uses the skill folder ID even when the display name differs. Riggverk checks folder priority against OpenCode 2.5.1 and flags uncertain results when it cannot read a folder.",
             "Antigravity diagnostics include the shared `~/.agents/skills` fallback for the App and CLI. Riggverk keeps installing to `~/.gemini/config/skills` for the IDE too.",
             "The Claude page explains how to check the session's listing budget. A large character count alone no longer triggers a warning."

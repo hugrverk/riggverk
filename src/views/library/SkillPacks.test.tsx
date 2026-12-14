@@ -60,14 +60,16 @@ describe("Library pack selection", () => {
         ] }],
       }], foreign_duplicates: [],
     });
-    render(<SkillPacks editor={{ bundled, skills, skillLoads, draft: null, onDraft, onReview: vi.fn(), busy: false }} choices={choices} packs={empty} />);
+    const withAntigravity = { ...choices, destinations: { ...choices.destinations, antigravity: ["~/.gemini/config/skills"] } };
+    render(<SkillPacks editor={{ bundled, skills, skillLoads, draft: null, onDraft, onReview: vi.fn(), busy: false }} choices={withAntigravity} packs={empty} />);
     fireEvent.click(screen.getByRole("button", { name: /^Codex,/ }));
     expect(screen.getByText("1 of 3 selected names found in global folders.")).toBeTruthy();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "grill" } });
     fireEvent.click(screen.getByRole("button", { name: "Inspect grill-me · Found" }));
     expect(screen.getByText("Explicit · $grill-me")).toBeTruthy();
+    expect(screen.getByText(/\/grill-me is built in.*Riggverk grill-me/)).toBeTruthy();
     expect(screen.getByText("~/.agents/skills/grill-me")).toBeTruthy();
-    expect(screen.getAllByText("Not verified")).toHaveLength(2);
+    expect(screen.getAllByText("Not verified")).toHaveLength(3);
     fireEvent.click(screen.getByText("← Codex"));
     expect(screen.getByRole("searchbox")).toHaveValue("grill");
     expect(onDraft).not.toHaveBeenCalled();

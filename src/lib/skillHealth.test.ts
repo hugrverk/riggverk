@@ -25,6 +25,8 @@ describe("skill health", () => {
     expect(explicit.length).toBeGreaterThan(0);
     expect(bundled.filter(name => invocation("codex", name, false).startsWith("Explicit")).sort()).toEqual(explicit);
     expect(invocation("claude", "grill-me", false)).toBe("On request");
+    expect(invocation("antigravity", "grill-me", false)).toContain("/grill-me is built in");
+    expect(invocation("antigravity", "grill-me", true)).toBe("Personal policy");
     expect(invocation("codex", "grill-me", true)).toBe("Personal policy");
   });
 
