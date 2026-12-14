@@ -20,6 +20,22 @@ python3 scripts/antigravity_probe.py
 
 The CLI wrapper itself disables updates. An update-enabled comparison and an online run remain open. The CLI help exposed no standalone skills or rules listing. Print mode can start a model turn, so these checks omit it. No client result here proves automatic invocation.
 
+## Project checks on 15 December 2026
+
+These additional smoke checks used synthetic working directories and the installed clients. The Codex, Claude Code and OpenCode checks used fresh homes. They were separate from the sandboxed global runs above. The CLI controls compare documented conventions with a single client version. A model reporting a marker cannot establish precedence for other versions or prove invocation.
+
+| Project fixture | Observation |
+|---|---|
+| Empty directory | No project rule markers or test skills appeared in Codex or Claude Code. OpenCode returned no test skills. |
+| AGENTS.md only | Codex prompt diagnostics contained the rule marker. Claude Code listed AGENTS.md in local context diagnostics. |
+| AGENTS.md and CLAUDE.md | Codex retained the AGENTS marker. Claude Code listed CLAUDE.md and omitted AGENTS.md. |
+| Add AGENTS.override.md | Codex switched to the override marker. Claude Code kept CLAUDE.md. |
+| Distinct skills in .agents, .claude and .opencode | Codex listed the .agents skill. Claude Code listed the .claude skill. OpenCode 2 listed all three IDs. |
+
+Claude checks used Sonnet 5.5 with local `/context` output. Each reported zero agent turns and zero charge. OpenCode returned discovery data through the local server. No user project contents were used.
+
+An additional Antigravity CLI check used two real Neon High turns through agy with an existing subscription, temporary projects and a restricted test agent. Neither turn used tools. The empty control returned no markers. In the second project, the model reproduced three independent random markers from `AGENTS.md`, an always-on `.agents/rules/sample.md` and the description of `.agents/skills/rv-probe-sample/SKILL.md`. The prompt specified only the marker format. This is evidence for those three project sources under these conditions. It does not answer which global folders take precedence, whether the skill body was loaded or how the App and IDE behave.
+
 ## Antigravity manual checks for [#38](https://github.com/hugrverk/riggverk/issues/38)
 
 Use a disposable OS profile or VM for each client. Changing HOME alone may leave a desktop application connected to an existing profile. Keep external network access blocked. Stop at a sign-in or model request and record the check as unverified. Never copy a real profile, settings contents, logs or credentials into the report.
