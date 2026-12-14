@@ -423,6 +423,7 @@ export type SkillReadFolder =
 export type SkillLoadFlag =
   | "plain_mention_ambiguous"
   | "winner_nondeterministic"
+  | "precedence_unknown"
   | "duplicate_identical"
   | "possible_duplicate"
   | "shadowed_by_folder_order"

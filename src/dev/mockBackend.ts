@@ -1890,8 +1890,8 @@ async function emitProgress(task: string, files: string[], options: { backup?: b
 /* ---- effective skill loads ---- */
 
 /**
- * Copilot, Pi and Kilo list their folders by precedence: the first one holding a name wins. Antigravity's App reads the
- * first of its two only; its CLI reads both and ranks the second higher.
+ * Copilot, Pi and Kilo list folders by precedence. Antigravity's CLI-only folder can change the
+ * outcome. The mock OpenCode runtime reports 1.x.
  */
 const SKILL_READ_FOLDERS: Record<InstallAgent, SkillReadFolder[]> = {
   claude: ["claude"],
@@ -1929,7 +1929,7 @@ function installedSkillFolders(enabled: readonly InstallAgent[]): SkillReadFolde
   return [
     ...(on("claude") ? ["claude" as const] : []),
     ...(agents ? ["agents" as const] : []),
-    // Antigravity's App reads neither shared folder (agy reads ~/.agents/skills from 1.5.16, below ~/.gemini): its App folder, which every surface reads, is installed while it is on.
+    // The shared fallback cannot serve the IDE. Keep the dedicated install root.
     ...(on("antigravity") ? ["antigravity_app" as const] : []),
   ];
 }
@@ -1962,6 +1962,7 @@ function skillFlags(harness: InstallAgent, copies: readonly SkillCopy[]): SkillL
   if (harness === "codex") return ["plain_mention_ambiguous"];
   if (harness === "cursor") return ["possible_duplicate"];
   if (harness === "opencode") return [copies.every(copy => copy.hash === copies[0].hash) ? "duplicate_identical" : "winner_nondeterministic"];
+  if (harness === "antigravity" && copies.some(copy => copy.folder === "antigravity_cli") && copies.some(copy => copy.hash !== copies[0].hash)) return ["precedence_unknown"];
   if (isLightAgent(harness)) return [copies.every(copy => copy.hash === copies[0].hash) ? "duplicate_identical" : "shadowed_by_folder_order"];
   return [];
 }
@@ -1969,6 +1970,7 @@ function skillFlags(harness: InstallAgent, copies: readonly SkillCopy[]): SkillL
 /** The copy that is loaded: the only one, or the first of a harness that ranks its folders (copies are in folder order). */
 function skillWinner(harness: InstallAgent, copies: readonly SkillCopy[]): number | null {
   if (copies.length === 1) return 0;
+  if (harness === "antigravity" && copies.some(copy => copy.folder === "antigravity_cli")) return null;
   return isLightAgent(harness) && copies.length > 1 && copies[0].folder !== copies[1].folder ? 0 : null;
 }
 
@@ -1978,7 +1980,9 @@ function effectiveSkillLoads(): EffectiveSkillLoads {
   const names = scenario === "empty" ? [] : skills.map(skill => skill.name);
   const extras = extraSkillCopies();
   const harnesses = enabled.map(harness => {
-    const reads = SKILL_READ_FOLDERS[harness];
+    const reads: SkillReadFolder[] = harness === "antigravity"
+      ? [...SKILL_READ_FOLDERS[harness], "agents"]
+      : SKILL_READ_FOLDERS[harness];
     const byName = new Map<string, SkillCopy[]>();
     // A copy is listed once however many folders lead to it: the literal ~/.codex/skills is Codex's folder too.
     const seen = new Set<string>();

@@ -1721,6 +1721,7 @@ mod tests {
             &crate::agent_targets::default_enabled_harness_ids(),
             &crate::skill_loads::FolderPaths::resolve(&env.home),
             &proof,
+            None,
         );
         let copies: Vec<_> = loads
             .harnesses

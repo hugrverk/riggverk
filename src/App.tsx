@@ -648,6 +648,7 @@ function AppShell() {
   // The folders the overview describes, read as the harnesses will load them.
   const skillLoads = useEffectiveSkillLoads({
     dataFolderOk,
+    opencodeMajor: opencodeRuntimeHealth?.cli?.major,
     busy: wsRunning !== null,
     enabledHarnessIds: savedSelection?.harnessIds ?? [],
     refreshKey: overviewRefreshKey,

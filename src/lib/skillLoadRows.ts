@@ -77,7 +77,8 @@ function copyFolders(harness: HarnessSkillLoads, copies: readonly { folder: Skil
 function effectOf(flag: SkillLoadFlag): string {
   switch (flag) {
     case "plain_mention_ambiguous": return "plain $name mention is ambiguous";
-    case "winner_nondeterministic": return "winner varies between runs";
+    case "winner_nondeterministic": return "OpenCode 1.x may load either copy";
+    case "precedence_unknown": return "priority depends on the client or version";
     case "possible_duplicate": return "possible duplicate";
     case "shadowed_by_folder_order": return "first folder wins, the others are hidden";
     case "duplicate_identical": return "identical copies";
@@ -168,7 +169,9 @@ export function skillReadsRows({ loads }: SkillLoadsView, harness: InstallAgent)
   if (!summary || summary.harness.folders.length === 0) return [];
   const value = summary.harness.folders
     .map((folder) => {
-      const note = folder.note ?? (folder.exists ? "" : "missing");
+      const scope = folder.folder === "antigravity_cli" ? "CLI only"
+        : harness === "antigravity" && folder.folder === "agents" ? "App and CLI fallback" : "";
+      const note = [scope, folder.note ?? (folder.exists ? "" : "missing")].filter(Boolean).join(" · ");
       return note ? `${folder.path} (${note})` : folder.path;
     })
     .join(", ");

@@ -147,7 +147,10 @@ describe("skillLoadRows", () => {
 
     const warned = skillLoadRows(loadsOf([harnessOf("opencode", folders, [differ, same, single("c", "claude")])]), "opencode");
     expect(warned[0]).toMatchObject({ value: "1 name with 2 copies", tone: "warn" });
-    expect(warned[1]!.value).toBe("a · ~/.claude/skills + ~/.config/opencode/skills · winner varies between runs");
+    expect(warned[1]!.value).toBe("a · ~/.claude/skills + ~/.config/opencode/skills · OpenCode 1.x may load either copy");
+    const unknown = load("a", differ.copies, ["precedence_unknown"]);
+    expect(skillLoadRows(loadsOf([harnessOf("opencode", folders, [unknown])]), "opencode")[1]?.value)
+      .toContain("priority depends on the client or version");
     expect(warned).toHaveLength(2);
 
     const info = skillLoadRows(loadsOf([harnessOf("opencode", folders, [same, single("c", "claude")])]), "opencode");

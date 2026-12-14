@@ -18,6 +18,8 @@ export interface UseEffectiveSkillLoadsOptions {
   /** A workspace task (apply, uninstall, rollback) is running; the view is read again when it ends. */
   busy: boolean;
   enabledHarnessIds: readonly InstallAgent[];
+  /** Reuse the CLI probe. A missing version cannot prove which duplicate OpenCode reads. */
+  opencodeMajor?: number | null;
   /** Bump to force a read (shared with the installation overview). */
   refreshKey?: number;
 }
@@ -31,6 +33,7 @@ export function useEffectiveSkillLoads({
   dataFolderOk,
   busy,
   enabledHarnessIds,
+  opencodeMajor,
   refreshKey,
 }: UseEffectiveSkillLoadsOptions): EffectiveSkillLoadsState {
   const [loads, setLoads] = useState<EffectiveSkillLoads | null>(null);
@@ -39,6 +42,7 @@ export function useEffectiveSkillLoads({
   const generationRef = useRef(0);
   // A string key keeps `refresh` stable while the set is unchanged (the array identity changes every render).
   const harnessKey = HARNESS_NAV_ORDER.filter((harness) => enabledHarnessIds.includes(harness)).join(",");
+  const major = enabledHarnessIds.includes("opencode") ? opencodeMajor ?? null : null;
 
   const refresh = useCallback(async () => {
     const generation = ++generationRef.current;
@@ -50,7 +54,7 @@ export function useEffectiveSkillLoads({
     }
     setLoading(true);
     try {
-      const next = await invoke<EffectiveSkillLoads>("get_effective_skill_loads");
+      const next = await invoke<EffectiveSkillLoads>("get_effective_skill_loads", { opencodeMajor: major });
       if (generation !== generationRef.current) return;
       setLoads(next);
       setError(null);
@@ -60,7 +64,7 @@ export function useEffectiveSkillLoads({
       setError(failure instanceof Error ? failure.message : String(failure));
     }
     setLoading(false);
-  }, [dataFolderOk, harnessKey]);
+  }, [dataFolderOk, harnessKey, major]);
 
   useEffect(() => {
     if (!busy) void refresh();

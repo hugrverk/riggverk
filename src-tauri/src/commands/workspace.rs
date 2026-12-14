@@ -821,7 +821,7 @@ mod tests {
             let _ = crate::commands::list_docs();
             let _ = crate::commands::list_skills();
             let _ = crate::commands::list_rules_files();
-            let _ = crate::commands::get_effective_skill_loads();
+            let _ = crate::commands::get_effective_skill_loads(None);
             let _ = crate::commands::get_claude_runtime_health();
             let _ = crate::commands::get_codex_runtime_health();
             let _ = crate::commands::get_cursor_profile_health();
