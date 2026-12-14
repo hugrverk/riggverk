@@ -44,9 +44,10 @@ export function editSelection(selected: Set<string>, saved: Set<string>, names: 
 
 export function packSelection(bundled: string[], choices: SkillChoices, packs: PackLibrary, draft: PackDraft | null) {
   const disabled = new Set(choices.disabled.map(entry => entry.name));
+  // The backend marks installed personal copies as missing when their source cannot be read.
   const held = packs.choices?.find(choice => choice.in_use && !disabled.has(choice.name) && !packs.skills.some(skill =>
     skill.name === choice.name && skill.pack === choice.pack && skill.state === "active",
-  ));
+  )) ?? packs.skills.find(skill => skill.state === "missing" && !disabled.has(skill.name));
   const toggle = bundledToggle(bundled, [...disabled], packs);
   const saved = new Set(toggle.enabled);
   const selected = new Set(saved);

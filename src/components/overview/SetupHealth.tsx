@@ -43,7 +43,10 @@ function report({ agents, sources, choices, loads, pending, saveStatus, savedAge
   }
 
   const { effective, selected, personal, label, held, disabled } = packSelection(bundledNames, choices, packs, null);
-  if (held) return { message: "Replacement unavailable · " + held.name + " · Check " + held.pack + " in Library → Packs." };
+  if (held) {
+    const kind = "in_use" in held ? "Replacement" : "Personal skill";
+    return { message: kind + " unavailable · " + held.name + " · Check " + held.pack + " in Library → Packs." };
+  }
   const count = selected.size + " bundled" + (personal.length ? " + " + personal.length + " personal" : "");
   const preset = label === "All bundled" ? count : label + " · " + count;
   if (loads.error || !loads.loads) return { message: "Skill files not verified. Use Check to try again." };

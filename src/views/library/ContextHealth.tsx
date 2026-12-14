@@ -46,7 +46,11 @@ function clientGuidance(agent: InstallAgent, size: number) {
 }
 
 export function ContextHealth({ agent, catalog, selection, draft, budget, onBudget }: Props) {
-  if (selection.held) return <p>Context health unavailable. Check the replacement for {selection.held.name}.</p>;
+  if (selection.held) {
+    const { held } = selection;
+    const source = "in_use" in held ? "the replacement" : "the source";
+    return <p>Context health unavailable. Check {source} for {held.name} in {held.pack}.</p>;
+  }
   const personal = selection.personal.map(s => s.name);
   const estimate = (bundled: Iterable<string>) => {
     const names = new Set([...bundled, ...personal]);

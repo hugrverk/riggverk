@@ -65,6 +65,17 @@ describe("Library pack selection", () => {
     expect(screen.getByText(/Check the replacement for grill-me/)).toBeVisible();
   });
 
+  it("withholds the budget for an installed personal skill whose source is missing", () => {
+    const packs: PackLibrary = { ...empty, skills: [{
+      id: "pack:away/custom", name: "custom", pack: "away", state: "missing", description: "", path: "", reason: "missing",
+    }] };
+    const skills = bundled.map(name => ({ name, id: name, description: name, path: "", group: "", category: "", risk: "", targets: [], related: [] }));
+    render(<Harness skills={skills} packs={packs} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Codex,/ }));
+    expect(screen.getByText(/Context health unavailable.*custom/)).toBeVisible();
+    expect(screen.queryByText(/Test budget/)).toBeNull();
+  });
+
   it("withholds the estimate when duplicate sources mask a missing selected name", () => {
     const skills = ["grill-me", "grill-me", "handoff"].map(name => ({
       name, id: name, description: "A", path: "", group: "", category: "", risk: "", targets: [], related: [],
