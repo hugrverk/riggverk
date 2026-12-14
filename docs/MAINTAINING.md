@@ -127,6 +127,8 @@ The routing checker reports the largest skill bodies in UTF-8 bytes, excluding f
 
 For selection experiments, use an empty working directory and separate temporary homes for the tool and its data, as in `Sandbox` in `scripts/kit_listing_probe.py`. Check that the empty control sees no bundled skills. Keep fixture runs separate from normal usage and compare correct selections, false activations and task outcomes on the same inputs.
 
+The [maintenance workflow comparison](WORKFLOW_BENCHMARKS.md) records the historical code tasks, controls and scores used to evaluate extra skill and reviewer instructions.
+
 ### Add or change a posture check
 
 The code lives in `src-tauri/src/commands/security_posture.rs`, the phrases in `src/lib/securityPostureRows.ts`.
