@@ -4,7 +4,7 @@ import { rulesHealth } from "./rulesHealth";
 describe("rules health", () => {
   it("measures the effective file and draft separately, including Unicode and mixed line endings", () => {
     expect(rulesHealth("A\r\nB", "\nÅ\n")).toEqual({
-      effective: { lines: 3, bytes: 8 },
+      effective: { lines: 4, bytes: 8 },
       refinements: { lines: 2, bytes: 4 },
       findings: [],
       limited: false,
@@ -33,6 +33,16 @@ describe("rules health", () => {
       "## Examples", "Use English.", "## Rules", "Use English.",
     ];
     expect(rulesHealth("Use English.", draft.join("\n"))?.findings.map(item => item.line)).toEqual([draft.length]);
+  });
+
+  it("keeps nested headings inside examples until the next peer heading", () => {
+    const draft = "## Examples\n### Valid\nUse English.\n### Invalid\nNever use English.\n## Rules\nUse English.";
+    expect(rulesHealth("Use English.", draft)?.findings.map(item => item.line)).toEqual([7]);
+  });
+
+  it("limits a plain examples label to the following paragraph", () => {
+    const draft = "Examples:\n\nUse English.\nNever use English.\n\nUse English.";
+    expect(rulesHealth("Use English.", draft)?.findings.map(item => item.line)).toEqual([6]);
   });
 
   it("limits diagnostics and skips oversized input", () => {

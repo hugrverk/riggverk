@@ -4,8 +4,12 @@ import { effectiveRulesText, overrideHint, refinementsDiff, refinementsEndingsNo
 const BEFORE = "<!-- BEGIN -->\n## Communication\nBe direct.\n\n## Verification\nEvidence first.\n<!-- END -->";
 
 describe("rules text", () => {
-  it("reads the file as before and draft joined byte for byte", () => {
-    expect(effectiveRulesText({ before: BEFORE }, "\n\n## Mine\nText\n")).toBe(`${BEFORE}\n\n## Mine\nText\n`);
+  it("terminates END before a non-empty draft, preserving draft blank lines", () => {
+    expect(effectiveRulesText({ before: BEFORE }, "Text")).toBe(`${BEFORE}\nText`);
+    expect(effectiveRulesText({ before: BEFORE }, "\nText")).toBe(`${BEFORE}\n\nText`);
+    expect(effectiveRulesText({ before: BEFORE + "\n" }, "Text")).toBe(`${BEFORE}\nText`);
+    expect(effectiveRulesText({ before: BEFORE }, "")).toBe(BEFORE);
+    expect(effectiveRulesText({ before: "" }, "Text")).toBe("Text");
   });
 
   it("diffs the saved refinements against the draft, and is empty when they match", () => {

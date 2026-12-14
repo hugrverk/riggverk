@@ -65,7 +65,7 @@ function RulesHealth({ before, draft, editor }: RulesHealthProps) {
         <p>File too large for local checks.</p>
       ) : (
         <>
-          <p>Effective file · {size(health.effective)}<br />Draft · {size(health.refinements)}</p>
+          <p>Preview (UTF-8, LF) · {size(health.effective)}<br />Draft · {size(health.refinements)}</p>
           {health.findings.length ? (
             <>
               <p>A refinement can intentionally override an earlier rule.</p>
@@ -204,7 +204,7 @@ export function RulesEditor({ entry, mode, onMode, onOpenHarness }: RulesEditorP
         {mode === "effective" && (
           <>
             <p className="lib-dim">
-              Exactly what {harnessName(harness)} reads from <span className="lib-mono">{entry.path}</span>
+              Preview of what {harnessName(harness)} reads from <span className="lib-mono">{entry.path}</span>
               {entry.dirty ? " after you save" : ""}.
             </p>
             <pre className="lib-pre" tabIndex={0} aria-label="Effective file">{effective}</pre>

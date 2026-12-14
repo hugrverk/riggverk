@@ -843,7 +843,7 @@ describe("Library rules sheet", () => {
     fireEvent.change(within(sheet).getByRole("textbox", { name: /your refinements/i }), { target: { value: "\n\n## Mine\nDanish.\n" } });
 
     fireEvent.click(within(sheet).getByRole("tab", { name: "Effective" }));
-    expect(within(sheet).getByLabelText("Effective file").textContent).toBe(`${BEFORE}\n\n## Mine\nDanish.\n`);
+    expect(within(sheet).getByLabelText("Effective file").textContent).toBe(`${BEFORE}\n\n\n## Mine\nDanish.\n`);
     expect(within(sheet).getByText(/after you save/)).toBeTruthy();
 
     fireEvent.click(within(sheet).getByRole("tab", { name: "Diff against disk" }));

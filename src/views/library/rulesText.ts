@@ -1,12 +1,10 @@
 import { endingsOnlyNote, unifiedLineDiff } from "../../lib/lineDiff";
 import type { RulesFileContent } from "../../types";
 
-/**
- * The rules file as it will read once `draft` is saved: the text above the refinements (the user's text above
- * BEGIN and the managed block, which the backend returns as `before`) followed by the draft, byte for byte.
- */
+/** Mirror render_with_suffix in the editor's LF representation, without the disk BOM. */
 export function effectiveRulesText(file: Pick<RulesFileContent, "before">, draft: string): string {
-  return file.before + draft;
+  const separator = file.before && draft && !file.before.endsWith("\n") ? "\n" : "";
+  return (file.before + separator + draft).replace(/\r\n/g, "\n");
 }
 
 /** The refinements on disk against the draft, as unified-diff lines for `DiffView`; "" when they are equal. */

@@ -1,3 +1,5 @@
+import { effectiveRulesText } from "./rulesText";
+
 type Reference = { source: "draft" | "base"; line: number };
 type Finding = { kind: "duplicate" | "opposite"; line: number; earlier: Reference };
 
@@ -16,7 +18,8 @@ function measure(text: string) {
 function* instructions(text: string) {
   let fence = "";
   let comment = false;
-  let example = false;
+  let exampleDepth = 0;
+  let exampleParagraph: "pending" | "active" | null = null;
   const lines = text.split(/\r\n?|\n/);
   for (const [index, raw] of lines.entries()) {
     const line = raw.trim();
@@ -28,14 +31,21 @@ function* instructions(text: string) {
       comment = !line.includes("-->");
       continue;
     }
+    if (exampleParagraph && line) exampleParagraph = "active";
+    if (exampleParagraph === "active" && !line) exampleParagraph = null;
     const marker = /^(`{3,}|~{3,})/.exec(line);
     if (marker) {
       fence = marker[1];
       continue;
     }
-    if (/^#{1,6}\s/.test(line)) example = /\bexamples?\b/i.test(line);
-    if (/^(?:for )?examples?:/i.test(line)) example = true;
-    if (example || /^(?: {4}| *\t)/.test(raw) || /^(?:=+|-+)\s*$/.test(lines[index + 1] ?? "")) continue;
+    const depth = /^(#{1,6})\s/.exec(line)?.[1].length;
+    if (depth) {
+      exampleParagraph = null;
+      if (!exampleDepth || depth <= exampleDepth) exampleDepth = /\bexamples?\b/i.test(line) ? depth : 0;
+      continue;
+    }
+    if (/^(?:for )?examples?:$/i.test(line)) exampleParagraph = "pending";
+    if (exampleDepth || exampleParagraph || /^(?: {4}| *\t)/.test(raw) || /^(?:=+|-+)\s*$/.test(lines[index + 1] ?? "")) continue;
     const instruction = line.replace(/^(?:[-*+]|\d+[.)])\s+/, "");
     const action = instruction.replace(/^(?:always|never|do not|don't)\s+/i, "");
     if (action.length > 300 || !imperative.test(action) || excluded.test(action)) continue;
@@ -47,8 +57,8 @@ function* instructions(text: string) {
 /** Only draft lines can raise findings. Return references, never the text being compared. */
 export function rulesHealth(before: string, draft: string) {
   if (before.length + draft.length > MAX_LENGTH) return null;
-  const effective = measure(before + draft);
-  const refinements = measure(draft);
+  const effective = measure(effectiveRulesText({ before }, draft));
+  const refinements = measure(draft.replace(/\r\n/g, "\n"));
   const findings: Finding[] = [];
   const exact = new Map<string, Reference>();
   const positive = new Map<string, Reference>();
