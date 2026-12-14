@@ -116,4 +116,19 @@ describe("useEffectiveSkillLoads", () => {
     await act(async () => releaseFirst(stale));
     expect(result.current.loads).toEqual(LOADS);
   });
+
+  it("never promotes a scan that resolves during a workspace write", async () => {
+    let finish!: (value: EffectiveSkillLoads) => void;
+    invokeMock.mockImplementationOnce(() => new Promise<EffectiveSkillLoads>(resolve => { finish = resolve; }));
+    const { result, rerender } = renderHook((props: UseEffectiveSkillLoadsOptions) => useEffectiveSkillLoads(props), {
+      initialProps: options(),
+    });
+    rerender(options({ busy: true }));
+    await act(async () => finish({ harnesses: [], foreign_duplicates: [] }));
+    expect(result.current.loading).toBe(true);
+    expect(result.current.loads).toBeNull();
+    rerender(options({ busy: false }));
+    await waitFor(() => expect(result.current.loads).toEqual(LOADS));
+    expect(result.current.loading).toBe(false);
+  });
 });

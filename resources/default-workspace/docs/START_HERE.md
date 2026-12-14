@@ -24,9 +24,9 @@ It does not:
 
 ## First install
 
-1. Start the app. The Overview says `Nothing is set up yet.` on a fresh profile: there is no copy of the bundle to install. The agents are what you install. Beside **Install everything** it asks which bundled skills you want: **All** (the default), **None**, or **Choose…** to pick them in Library → Skills. The rules, the agents and the skills of your own packs install either way.
-2. Open an agent from the sidebar (`2`, `3`, `4` or `5` for Codex, OpenCode, Antigravity or Claude; `4` does nothing while Antigravity is off, as it is at first, and Cursor opens from the sidebar). Each part has a switch, "Let Riggverk manage this", that decides whether it may be written.
-3. Click **Install** (or press `u`). A plan table lists every file to create. Nothing is written yet.
+1. Start in **Overview**. A new desktop setup starts with **Standard**. Choose **Packs…** to compare presets or **Skills…** for individual skills. **All** and **None** change only the bundled selection.
+2. Select **Review installation** to see changes for the enabled agents. To set up just one, open its page and check the **Manage with Riggverk** switches first.
+3. On an individual agent page, click **Install** (or press `u`) to open its plan. In either plan, review the files before applying.
 4. Press `d` to expand a row. `n`, Escape or **Cancel** cancels.
 5. Click **Apply** (or press `y`). A backup and a transaction are recorded first; a line under the page shows the result, and History keeps it.
 

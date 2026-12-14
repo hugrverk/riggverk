@@ -5,13 +5,13 @@ User stories for `journey-qa`, walked in the real app. `APP_RELEASE_SMOKE.md` st
 Use a built Riggverk bundle in an isolated test home as described in [APP_RELEASE_SMOKE.md](../APP_RELEASE_SMOKE.md). Verify the temporary data folder in the app before the first write. Do not print the process environment.
 Isolation: a new, empty temp home per run. No real agent folders, accounts or tokens. Undo or remove the temp home after the run.
 
-## J1 Install everything on a fresh machine, then undo it
+## J1 Review installation on a fresh machine, then undo it
 
 Preconditions: an empty temp home.
 
 1. Launch the app → the Overview says `Nothing is set up yet.`, the sidebar shows the version, and no `~/.config/riggverk` exists in the temp home.
-2. Check the choice beside Install everything → the selected count matches Standard in `src/lib/skillPackages.json`.
-3. Press Install everything → the review lists creates for the agents' rules, skills and agents, with no conflict.
+2. Check the choice beside Review installation → the selected count matches Standard in `src/lib/skillPackages.json`.
+3. Press Review installation → the review lists creates for the agents' rules, skills and agents, with no conflict.
 4. Apply → the Overview says `Everything is set up.` and nothing is pending.
 5. Check the temp home → `~/.claude/skills` holds the Standard skills and no `~/.config/playwright-mcp/config.json` exists.
 6. Press Undo last update and roll back → the Overview says `Nothing is set up yet.` again, and the files the install created are gone.

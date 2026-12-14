@@ -824,6 +824,8 @@ function AppShell() {
             appSettings={appSettings}
             enabledHarnessIds={enabledHarnessIds}
             savedSelection={savedSelection}
+            skillLoads={skillLoads}
+            settingsSaveStatus={settingsSaveStatus}
             agentTargets={agentTargets}
             runtimeHealth={runtimeHealthByHarness}
             checkedAt={checkedAt}

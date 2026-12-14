@@ -30,7 +30,7 @@ export interface FlowInspectorProps extends InspectorActions {
   /** Set while a task runs: the inspector shows it instead of the selection. */
   run: FlowInspectorRun | null;
   codexOverride: RulesOverrideWarning | null;
-  /** Why Install everything cannot start right now, or false. */
+  /** Why Review installation cannot start right now, or false. */
   installDisabled: string | false;
   onInstall: () => void;
   /** Saved selection, independent of which files are currently installed. */
@@ -91,18 +91,18 @@ function HomeView({ props }: { props: FlowInspectorProps }) {
       ))}
       {installing && (
         <>
-          <p>Nothing is installed yet.</p>
+          <p>Review the files for your enabled agents before anything is written.</p>
           {props.bundledChoice && props.onBundledChoice && (
             <div className="flow-choice" role="group" aria-label="Bundled skills">
-              <b>Bundled skills: {bundledChoiceText(props.bundledChoice)}</b>
-              <span className="flow-dim">The rules, the agents and the skills of your own packs install either way.</span>
+              <b>{props.bundledChoice.label} · {bundledChoiceText(props.bundledChoice)} bundled skills</b>
+              <span className="flow-dim">Changing this selection keeps your personal skills and agent settings.</span>
               <div className="flow-acts">
                 <TButton keys={[]} disabled={props.bundledChoice.on === props.bundledChoice.total} onClick={() => props.onBundledChoice?.("all")}>
                   All
                 </TButton>
-                {props.onChoosePacks && <TButton keys={[]} onClick={() => props.onChoosePacks?.({ type: "source", id: "specialist" })}>Packs…</TButton>}
+                {props.onChoosePacks && <TButton keys={[]} onClick={() => props.onChoosePacks?.({ type: "source", id: "base" })}>Packs…</TButton>}
                 <TButton keys={[]} onClick={() => props.onBundledChoice?.("choose")}>
-                  Choose…
+                  Skills…
                 </TButton>
                 <TButton keys={[]} disabled={props.bundledChoice.on === 0} onClick={() => props.onBundledChoice?.("none")}>
                   None
@@ -112,10 +112,10 @@ function HomeView({ props }: { props: FlowInspectorProps }) {
           )}
           <div className="flow-acts">
             <TButton keys={[]} variant="primary" disabled={props.installDisabled} onClick={props.onInstall}>
-              Install everything
+              Review installation
             </TButton>
           </div>
-          <p className="flow-dim">Backs up first; nothing is written before you confirm.</p>
+          <p className="flow-dim">Apply backs up existing files before writing.</p>
         </>
       )}
       {lastUpdate && (

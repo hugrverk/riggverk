@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { FlowSourceData } from "../lib/flowModel";
 import type { AgentMetadataListResponse, PackLibrary, RulesFileSummary, SkillChoices, SkillSummary } from "../types";
@@ -37,18 +37,25 @@ async function settled<T>(read: () => Promise<unknown>, accept: (value: unknown)
  * (`list_skills`, less the disabled ones of `list_skill_choices`, `list_agent_metadata`), the rules files with their
  * refinement lines (`list_rules_files`) and the skill packs (`list_pack_skills`). Each part fails on its own into null, and the map leaves out a count it does not have.
  * Read when `enabled` turns on and whenever `refreshKey` changes (the same key the last update uses) or the enabled
- * agents and targets change (`scopeKey`); the last answer stays while the next one loads.
+ * agents and targets change (`scopeKey`). Keep the map stable while loading, but do not
+ * describe old results as current. Wait for writes to finish before reading the five sources.
  */
-export function useFlowSources({ enabled, refreshKey, scopeKey }: { enabled: boolean; refreshKey: string | number; scopeKey: string }): FlowSourceData {
-  const [data, setData] = useState<FlowSourceData>(NONE);
-  const generationRef = useRef(0);
+export function useFlowSources({ enabled, busy, refreshKey, scopeKey }: {
+  enabled: boolean;
+  busy: boolean;
+  refreshKey: string | number;
+  scopeKey: string;
+}) {
+  const request = useMemo(() => ({ enabled, busy, refreshKey, scopeKey }), [enabled, busy, refreshKey, scopeKey]);
+  const [result, setResult] = useState<{ request: typeof request; data: FlowSourceData; choices: SkillChoices | null } | null>(null);
 
   useEffect(() => {
-    const generation = ++generationRef.current;
-    if (!enabled) {
-      setData(NONE);
+    if (!request.enabled) {
+      setResult(null);
       return;
     }
+    if (request.busy) return;
+    let active = true;
     void Promise.all([
       settled(() => invoke<SkillSummary[]>("list_skills"), (value): value is SkillSummary[] => Array.isArray(value)),
       settled(() => invoke<AgentMetadataListResponse>("list_agent_metadata"), hasAgents),
@@ -56,18 +63,25 @@ export function useFlowSources({ enabled, refreshKey, scopeKey }: { enabled: boo
       settled(() => invoke<PackLibrary>("list_pack_skills"), isPackLibrary),
       settled(() => invoke<SkillChoices>("list_skill_choices", { includeNamedBy: false }), isSkillChoices),
     ]).then(([skills, agents, rulesFiles, packs, choices]) => {
-      if (generation !== generationRef.current) return;
+      if (!active) return;
       const disabled = new Set(choices?.disabled.map(entry => entry.name) ?? []);
-      setData({
-        bundledSkills: skills ? skills.filter(skill => !disabled.has(skill.name)).length : null,
+      const data: FlowSourceData = {
+        bundledSkills: skills && choices ? skills.filter(skill => !disabled.has(skill.name)).length : null,
         bundledNames: skills ? skills.map(skill => skill.name) : null,
         disabledSkills: choices ? [...disabled] : null,
         bundledAgents: agents ? agents.agents.filter(agent => agent.exists).length : null,
         rulesFiles,
         packs,
-      });
+      };
+      setResult({ request, data, choices });
     });
-  }, [enabled, refreshKey, scopeKey]);
+    return () => { active = false; };
+  }, [request]);
 
-  return data;
+  const current = result?.request === request;
+  return {
+    data: enabled && result ? result.data : NONE,
+    choices: current ? result.choices : null,
+    pending: enabled && !current,
+  };
 }

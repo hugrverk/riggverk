@@ -3,6 +3,7 @@ import { FlowInspector } from "../components/overview/FlowInspector";
 import { FlowMap } from "../components/overview/FlowMap";
 import { MoreAgentsRow } from "../components/overview/MoreAgentsRow";
 import { OverviewHeader } from "../components/overview/OverviewHeader";
+import { SetupHealth } from "../components/overview/SetupHealth";
 import { WorkspaceFolderCell } from "../components/overview/WorkspaceFolderCell";
 import { WorthALookCell } from "../components/overview/WorthALookCell";
 import { useFlowRoom } from "../components/overview/useFlowRoom";
@@ -25,6 +26,8 @@ import { disabledHarnesses, overviewSummaryModel, worthALook } from "../lib/over
 import { rulesOverrideWarning } from "../lib/rulesView";
 import { updateAllDisabledReason } from "../lib/shellSummary";
 import type { SavedSelection } from "../hooks/useAppSettingsController";
+import type { EffectiveSkillLoadsState } from "../hooks/useEffectiveSkillLoads";
+import type { SettingsSaveStatus } from "../lib/settingsDraft";
 import { DEFAULT_WORKSPACE_PATH } from "../lib/settingsDraft";
 import type { AppView } from "../shell/views";
 import { Page } from "../ui/Page";
@@ -38,6 +41,8 @@ export interface OverviewViewProps extends PageOutputProps, PageInstallProps {
   enabledHarnessIds: InstallAgent[];
   /** The toggles as the backend last acknowledged them; the flow sources are read for these, not for an edit waiting for its autosave. */
   savedSelection?: SavedSelection | null;
+  skillLoads?: EffectiveSkillLoadsState;
+  settingsSaveStatus?: SettingsSaveStatus;
   /** The agents' targets: where each agent keeps its files, so the map can tell whose file a running task is writing. */
   agentTargets?: readonly AgentTargetMeta[];
   /** Runtime health per enabled agent: the Codex AGENTS.override.md warning and the runtime sub-lines. */
@@ -72,7 +77,7 @@ export interface OverviewViewProps extends PageOutputProps, PageInstallProps {
  * The first page: how the setup stands, in two lines (a short verdict, then the counts of the states that are not
  * zero), over a flow map beside an inspector: sources (Riggverk base, your refinements, one node per skill pack) on the
  * left, the agents on the right, a curve for what flows between them. Selecting a node or a curve fills the inspector
- * (its rows, receipt and actions); with nothing selected it holds the verdict, any decision, Install everything on a
+ * (its rows, receipt and actions); with nothing selected it holds the verdict, any decision, Review installation on a
  * fresh profile and the receipt of the last update with Undo; while a task runs it follows the run, and the map marks
  * the agent being written. Below the map sit anything worth a look in the agents' security settings, the agents that
  * are off, and the workspace folder (collapsed, with Uninstall). Nothing here writes. `u` opens the review of every
@@ -85,6 +90,8 @@ export function OverviewView({
   appSettings,
   enabledHarnessIds,
   savedSelection,
+  skillLoads,
+  settingsSaveStatus,
   agentTargets = [],
   runtimeHealth,
   checkedAt = null,
@@ -136,8 +143,9 @@ export function OverviewView({
   // A finished apply, uninstall or rollback changes the history; so does starting and ending a task.
   const refreshKey = `${wsLogCompletedAt ?? 0}:${busy ? "run" : "idle"}`;
   const lastUpdate = useLastUpdate({ enabled: dataFolderOk, refreshKey });
-  const flowSources = useFlowSources({
+  const { data: flowSources, choices, pending } = useFlowSources({
     enabled: dataFolderOk,
+    busy,
     // Also read again whenever the status is (a Check, a change of skill choices or packs in the Library).
     refreshKey: `${refreshKey}:${checkedAt?.getTime() ?? 0}`,
     scopeKey: `${(savedSelection?.harnessIds ?? enabledHarnessIds).join(",")}|${(savedSelection?.targetIds ?? appSettings?.enabled_target_ids ?? []).join(",")}`,
@@ -297,6 +305,19 @@ export function OverviewView({
           />
         </div>
         <div className="ov-grid">
+          {dataFolderOk && skillLoads && onChoosePacks && enabledHarnessIds.length > 0 && (
+            <SetupHealth
+              agents={enabledHarnessIds}
+              sources={flowSources}
+              choices={choices}
+              loads={skillLoads}
+              pending={pending || busy || overview.loading}
+              saveStatus={settingsSaveStatus}
+              savedAgents={savedSelection?.harnessIds}
+              firstInstall={nothingInstalled(summary.cards)}
+              onOpen={onChoosePacks}
+            />
+          )}
           <WorthALookCell look={look} span={3} onOpen={openAgent} />
           <MoreAgentsRow disabled={off} onAdd={() => onNavigate("settings")} />
           <WorkspaceFolderCell

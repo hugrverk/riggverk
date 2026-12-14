@@ -11,6 +11,7 @@ import {
   overviewOf,
   RISKY_CLAUDE,
   settingsOf,
+  skillLoadsOf,
   surfaceStatus,
   VALID_DIAGNOSTICS,
 } from "../test/pageFixtures";
@@ -227,6 +228,100 @@ describe("Overview agents that are off", () => {
   });
 });
 
+describe("Setup health", () => {
+  const saved = { harnessIds: ["codex" as const], targetIds: ["codex_rules"] };
+  const folder = { folder: "agents" as const, path: "~/.agents/skills", exists: true };
+  const scan = (note?: string) => skillLoadsOf({
+    harnesses: [{
+      harness: "codex", folders: [{ ...folder, note }],
+      skills: ["s0", "local", "extra", "s1"].map(name => ({
+        name, winner: 0, flags: name === "s1" ? ["disabled"] : [],
+        copies: [{ folder: "agents", path: folder.path + "/" + name, owner: "aw", current: true, hash: "a" }],
+      })),
+    }],
+    foreign_duplicates: [],
+  });
+  const health = () => within(screen.getByRole("region", { name: "Setup health" }));
+  const choices = { disabled: [{ name: "s1" }], named_by: {}, destinations: { codex: [folder.path] } };
+  const initial = () => ({
+    enabledHarnessIds: saved.harnessIds, savedSelection: saved, skillLoads: scan(), onChoosePacks: vi.fn(),
+  });
+
+  beforeEach(() => {
+    sources = {
+      skills: 2, agents: 1, rules: [],
+      packs: {
+        folder: "~/packs", packs: [PACKS.packs[0]], ignored: [],
+        choices: [{ name: "s0", pack: "mine", in_use: true }],
+        skills: ["s0", "local"].map(name => ({
+          id: "pack:mine/" + name, name, pack: "mine", state: "active", description: "", path: "", reason: "",
+        })),
+      },
+    };
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((command, args) => command === "list_skill_choices" ? Promise.resolve(choices) : base(command, args));
+  });
+
+  it("counts a replacement once, separates extra from disabled and opens the matching agent without scanning again", async () => {
+    const view = renderOverview(initial());
+    fireEvent.click(await health().findByRole("button", { name: /0 bundled \+ 2 personal/ }));
+    const row = health().getByRole("button", { name: /Codex/ });
+    expect(row).toHaveTextContent("2/2 found · 1 disabled on disk (s1) · 1 outside selection (extra)");
+    fireEvent.click(row);
+    expect(view.props.onChoosePacks).toHaveBeenCalledWith({ type: "agent", id: "codex" });
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "list_skill_choices")).toHaveLength(1);
+    expect(invokeMock.mock.calls.some(([cmd]) => cmd === "get_effective_skill_loads")).toBe(false);
+  });
+
+  it("does not claim a match after a partial scan or while preferences are out of sync", async () => {
+    const view = renderOverview({ ...initial(), skillLoads: scan("unreadable") });
+    fireEvent.click(await health().findByRole("button", { name: /1 unverified/ }));
+    expect(health().getByRole("button", { name: /Codex/ })).toHaveTextContent("Not verified");
+    expect(health().queryByText(/missing|outside selection|All selected/)).toBeNull();
+    view.rerenderFrame(<OverviewView {...view.props} settingsSaveStatus="saving" />);
+    expect(health().getByText("Checking skill files…")).toBeTruthy();
+    view.rerenderFrame(<OverviewView {...view.props} savedSelection={{ ...saved, harnessIds: [] }} />);
+    expect(await health().findByText(/Saved selection unavailable/)).toBeTruthy();
+  });
+
+  it("does not count a held personal replacement as an unrelated skill or claim success", async () => {
+    sources!.packs!.skills[0].state = "missing";
+    renderOverview(initial());
+    expect(await health().findByText(/Replacement unavailable.*s0/)).toBeTruthy();
+    expect(health().queryByText(/outside selection|All selected/)).toBeNull();
+  });
+
+  it("counts the same extra name only once across agents and explains which file to inspect", async () => {
+    const skillLoads = scan();
+    const codex = skillLoads.loads!.harnesses[0];
+    codex.skills = codex.skills.filter(s => s.name !== "s1");
+    skillLoads.loads!.harnesses.push({ ...codex, harness: "claude" });
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((cmd, args) => cmd === "list_skill_choices"
+      ? Promise.resolve({ ...choices, destinations: { ...choices.destinations, claude: ["~/.claude/skills"] } }) : base(cmd, args));
+    const agents: InstallAgent[] = ["codex", "claude"];
+    renderOverview({ ...initial(), skillLoads, enabledHarnessIds: agents, savedSelection: { ...saved, harnessIds: agents } });
+    fireEvent.click(await health().findByRole("button", { name: /1 outside selection · All selected names found/ }));
+    expect(health().getAllByText(/outside selection \(extra\)/)).toHaveLength(2);
+  });
+
+  it("defers reads during a write and retires the previous selection on a failed refresh", async () => {
+    const view = renderOverview(initial());
+    await health().findByText(/1 outside selection/);
+    let finish!: (value: unknown) => void;
+    const read = new Promise(resolve => { finish = resolve; });
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((command, args) => command === "list_skill_choices" ? read : base(command, args));
+    view.rerenderFrame(<OverviewView {...view.props} wsRunning="update all" />);
+    expect(health().queryByText(/outside selection/)).toBeNull();
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "list_skill_choices")).toHaveLength(1);
+    view.rerenderFrame(<OverviewView {...view.props} wsLogCompletedAt={123} />);
+    expect(health().getByText("Checking skill files…")).toBeTruthy();
+    await act(async () => finish({ ...choices, problem: "unreadable" }));
+    expect(await health().findByText(/Saved selection unavailable/)).toBeTruthy();
+  });
+});
+
 describe("Overview worth a look", () => {
   it("lists risky findings per agent, links to the agent and counts them", async () => {
     postures = { claude: RISKY_CLAUDE, codex: CLEAN_CODEX };
@@ -384,11 +479,11 @@ describe("Overview inspector", () => {
     expect(p.onNavigate).toHaveBeenCalledWith("claude");
   });
 
-  it("shows Install everything on a fresh profile, which does what Update all does", () => {
+  it("shows Review installation on a fresh profile, which does what Update all does", () => {
     const fresh = installationStatus("not_installed", [surfaceStatus("codex_rules", "not_installed"), surfaceStatus("skills", "not_installed")]);
     const { props: p } = renderOverview({ overview: overviewOf({ workspace: OVERVIEW.entries.workspace!.status, codex: fresh }), enabledHarnessIds: ["codex"] });
     expect(within(inspector()).getByText("Ready to install")).toBeTruthy();
-    fireEvent.click(within(inspector()).getByRole("button", { name: "Install everything" }));
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Review installation" }));
     expect(p.install.open).toHaveBeenCalledWith("all", { scope: "start" });
   });
 
@@ -406,7 +501,7 @@ describe("Overview inspector", () => {
     });
     expect(invokeMock).toHaveBeenCalledWith("list_pack_skills");
     expect(within(inspector()).queryByRole("group", { name: "Bundled skills" })).toBeNull();
-    expect(within(inspector()).getByRole("button", { name: "Install everything" })).toBeTruthy();
+    expect(within(inspector()).getByRole("button", { name: "Review installation" })).toBeTruthy();
   });
 
   it("offers all, none or a choice of the bundled skills before the first install", async () => {
@@ -426,29 +521,29 @@ describe("Overview inspector", () => {
     // tdd stands in for a pack skill of the user's and is not counted; retro is off.
     const choice = await within(inspector()).findByRole("group", { name: "Bundled skills" });
     expect(invokeMock).toHaveBeenCalledWith("list_skill_choices", { includeNamedBy: false });
-    expect(choice.textContent).toContain("Bundled skills: 1 of 2");
+    expect(choice.textContent).toContain("1 of 2 bundled skills");
     expect((within(choice).getByRole("button", { name: "All" }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(within(choice).getByRole("button", { name: "None" }));
     expect(onSetBundledEnabled).toHaveBeenCalledWith(false, false);
     fireEvent.click(within(choice).getByRole("button", { name: "All" }));
     expect(onSetBundledEnabled).toHaveBeenLastCalledWith(true, false);
-    fireEvent.click(within(choice).getByRole("button", { name: "Choose…" }));
+    fireEvent.click(within(choice).getByRole("button", { name: "Skills…" }));
     expect(onChooseSkills).toHaveBeenCalledTimes(1);
   });
 
-  it("still offers Install everything after None, when the skills surface is empty", () => {
+  it("still offers Review installation after None, when the skills surface is empty", () => {
     const fresh = installationStatus("not_installed", [
       surfaceStatus("codex_rules", "not_installed"),
       { ...surfaceStatus("skills", "current"), detail: "nothing to install", empty: true },
     ]);
     renderOverview({ overview: overviewOf({ workspace: OVERVIEW.entries.workspace!.status, codex: fresh }), enabledHarnessIds: ["codex"] });
     expect(within(page()).getByText("Nothing is set up yet.")).toBeTruthy();
-    expect(within(inspector()).getByRole("button", { name: "Install everything" })).toBeTruthy();
+    expect(within(inspector()).getByRole("button", { name: "Review installation" })).toBeTruthy();
   });
 
-  it("does not offer Install everything once something is installed", () => {
+  it("does not offer Review installation once something is installed", () => {
     renderOverview();
-    expect(within(inspector()).queryByRole("button", { name: "Install everything" })).toBeNull();
+    expect(within(inspector()).queryByRole("button", { name: "Review installation" })).toBeNull();
   });
 
   it("opens the Settings page for an agent that is off", () => {
