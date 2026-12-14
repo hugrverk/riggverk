@@ -4,6 +4,8 @@ import type { FlowRef } from "../../lib/flowModel";
 import { editSelection, packFileStatus, packFlow, packSelection, SPECIALIST, withSavedChoices, type PackDraft } from "../../lib/skillPacks";
 import type { InstallationOverview } from "../../hooks/useInstallationOverview";
 import type { EffectiveSkillLoadsState } from "../../hooks/useEffectiveSkillLoads";
+import { PRIMARY_AGENTS } from "../../types";
+import { ClientEvidence } from "./ClientEvidence";
 import { ContextHealth } from "./ContextHealth";
 import { AgentSkills, SkillDetail } from "./SkillHealth";
 import { plural } from "../../lib/plural";
@@ -43,6 +45,9 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
   const model = packFlow(selection, packs, destinations, loads);
   const catalog = editor.skills?.filter(s => s.packState ? s.packState === "active" : selection.all.includes(s.name)) ?? [];
   const agent = focus.type === "agent" && model.agents.find(a => a.id === focus.id);
+  const evidence = agent && !draft && !busy && !pending && !selection.held && !editor.skillLoads?.error
+    && PRIMARY_AGENTS.some(id => id === agent.id)
+    && editor.skillLoads?.loads?.harnesses.find(h => h.harness === agent.id);
   const source = model.sources.find(s => s.id === focus.id) ?? model.sources.find(s => s.id === SPECIALIST)!;
   const builtIn = builtIns.find(pack => pack.id === source.id);
   const names = builtIn?.names ?? [];
@@ -137,6 +142,8 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
             loads={loads} pending={pending} inspect={inspect} query={filter} onQuery={setFilter}>
             <ContextHealth agent={agent.id} catalog={catalog} selection={selection} draft={!!draft}
               budget={budgets[agent.id] ?? ""} onBudget={value => setBudgets(previous => ({ ...previous, [agent.id]: value }))} />
+            {evidence && evidence.folders.length > 0 && evidence.folders.every(folder => !folder.note) &&
+              <ClientEvidence key={revision} agent={agent.id} harness={evidence} selected={selection.effective} />}
           </AgentSkills> : <>
             <div className="pack-heading"><h3>{source.label}</h3>
               {builtIn && !filter.trim() && names.length > 0 && <TButton keys={[]} disabled={busy} onClick={() => toggle(names)}>

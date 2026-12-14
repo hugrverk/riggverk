@@ -120,6 +120,8 @@ Open **Library → Packs** to choose individual workflows or switch presets. **B
 
 Select an agent on the pack map and expand **Context health** to compare presets, see the largest entries and check a draft against your saved selection. The estimate counts characters in selected names and descriptions before client limits. A test budget applies only to that comparison. It stays in the Packs view and never changes an agent setting. Check the client for actual session usage.
 
+For an enabled primary agent with a complete scan and no pending selection, expand **Client evidence**. Paste only skill names, one per line, or the supported skills excerpt from Codex or Claude Code. Never paste full prompts, configurations or secrets. **Installed** counts global names found on disk. **Discovered** counts known names in the supplied list. **Verified** counts matching diagnostic rows in that excerpt. The app cannot authenticate the excerpt, identify the winning copy from a name or prove invocation.
+
 **Review selection** shows the draft. **Save and preview** saves the choices and opens the file review. Cancelling there leaves the new choices in place. Use **Discard selection** before saving to drop a draft.
 
 The bundled catalog is listed in [SKILLS.md](resources/default-workspace/docs/SKILLS.md). `retro`, `grill-me`, `orchestrate` and the adversarial skills run only when you ask for them, by slash command or in plain words (they are not in the routing rules).
