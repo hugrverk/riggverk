@@ -8,7 +8,7 @@ import {
 import { HARNESS_NAV_ORDER } from "../lib/harnessInstallation";
 import type { InstallTarget } from "../lib/installPlan";
 import { dataFolderReason, WORKSPACE_FOLDER_UNUSABLE, type DataFolderVerdict } from "../lib/installationView";
-import { BUNDLED_RELEASES } from "../lib/releaseNotes";
+import { loadReleaseNotes } from "../lib/releaseNotes";
 import { workspaceTaskBlockedMessage } from "../lib/workspaceErrors";
 import type { AppSettings, InstallAgent } from "../types";
 import type { LibrarySourceType } from "../views/LibraryView";
@@ -231,8 +231,11 @@ export function useAppCommands(deps: AppCommandDeps): void {
       name: "whatsnew",
       summary: "show what changed in this and earlier releases",
       group: "App",
-      enabled: () => (BUNDLED_RELEASES.length > 0 ? true : "this build has no release notes"),
-      run: () => openWhatsNew({ releases: BUNDLED_RELEASES }),
+      run: async () => {
+        const releases = await loadReleaseNotes();
+        if (!releases.length) throw new Error("this build has no release notes");
+        openWhatsNew({ releases });
+      },
     },
     {
       name: "update",

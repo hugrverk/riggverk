@@ -53,7 +53,7 @@ function runLine(line: string) {
 }
 
 describe(":whatsnew", () => {
-  it("opens the overlay with every bundled release, newest first, and Esc closes it", () => {
+  it("opens the overlay with every bundled release, newest first, and Esc closes it", async () => {
     bundle.releases.push(
       { version: "2026.10.2", sections: [{ title: "Fixes", items: ["Close the gap"] }] },
       { version: "2026.10.1", sections: [{ title: "New", items: ["Manage the rules block"] }] },
@@ -62,7 +62,7 @@ describe(":whatsnew", () => {
 
     runLine("whatsnew");
 
-    const dialog = screen.getByRole("dialog", { name: "What's new" });
+    const dialog = await screen.findByRole("dialog", { name: "What's new" });
     expect(within(dialog).getAllByRole("region").map(region => region.getAttribute("aria-label"))).toEqual([
       "2026.10.2",
       "2026.10.1",
@@ -74,24 +74,24 @@ describe(":whatsnew", () => {
     expect(screen.queryByRole("dialog", { name: "What's new" })).toBeNull();
   });
 
-  it("can be opened again at any time", () => {
+  it("can be opened again at any time", async () => {
     bundle.releases.push({ version: "2026.10.1", sections: [{ title: "New", items: ["Manage the rules block"] }] });
     renderInFrame(<Harness />);
 
     for (let round = 0; round < 2; round++) {
       runLine("whatsnew");
-      expect(screen.getByRole("dialog", { name: "What's new" })).not.toBeNull();
+      expect(await screen.findByRole("dialog", { name: "What's new" })).not.toBeNull();
       fireEvent.keyDown(screen.getByRole("dialog", { name: "What's new" }), { key: "Escape" });
       expect(screen.queryByRole("dialog", { name: "What's new" })).toBeNull();
     }
   });
 
-  it("says so when the build has no release notes", () => {
+  it("says so when the build has no release notes", async () => {
     renderInFrame(<Harness />);
 
     runLine("whatsnew");
 
-    expect(screen.getByRole("alert").textContent).toBe("whatsnew: this build has no release notes");
+    expect(await screen.findByText("whatsnew: this build has no release notes")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "What's new" })).toBeNull();
   });
 
