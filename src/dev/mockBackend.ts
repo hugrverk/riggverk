@@ -1931,6 +1931,8 @@ const SKILL_FOLDER_PATHS: Record<SkillReadFolder, string> = {
   kilo: "~/.kilo/skills",
   antigravity_app: "~/.gemini/config/skills",
   antigravity_cli: "~/.gemini/antigravity-cli/skills",
+  antigravity_shared_cli: "~/.gemini/skills",
+  antigravity_legacy_ide: "~/.gemini/antigravity/skills",
   grok: "~/.grok/skills",
 };
 
@@ -1970,6 +1972,10 @@ function extraSkillCopies(): NamedCopy[] {
   ];
 }
 
+function isAntigravitySurfaceFolder(folder: SkillReadFolder): boolean {
+  return folder === "antigravity_cli" || folder === "antigravity_shared_cli" || folder === "antigravity_legacy_ide";
+}
+
 function skillFlags(harness: InstallAgent, copies: readonly SkillCopy[], major: number | null): SkillLoadFlag[] {
   if (copies.length < 2) return [];
   if (copies.some(copy => copy.owner === "foreign")) return ["foreign_copy"];
@@ -1979,14 +1985,14 @@ function skillFlags(harness: InstallAgent, copies: readonly SkillCopy[], major: 
     if (copies.every(copy => copy.hash === copies[0].hash)) return ["duplicate_identical"];
     return [major === 2 ? "shadowed_by_folder_order" : major === 1 ? "winner_nondeterministic" : "precedence_unknown"];
   }
-  if (harness === "antigravity" && copies.some(copy => copy.folder === "antigravity_cli") && copies.some(copy => copy.hash !== copies[0].hash)) return ["precedence_unknown"];
+  if (harness === "antigravity" && copies.some(copy => isAntigravitySurfaceFolder(copy.folder)) && copies.some(copy => copy.hash !== copies[0].hash)) return ["precedence_unknown"];
   if (isLightAgent(harness)) return [copies.every(copy => copy.hash === copies[0].hash) ? "duplicate_identical" : "shadowed_by_folder_order"];
   return [];
 }
 
 /** The copy that is loaded: the only one, or the first of a harness that ranks its folders (copies are in folder order). */
 function skillWinner(harness: InstallAgent, copies: readonly SkillCopy[], major: number | null): number | null {
-  if (harness === "antigravity" && copies.some(copy => copy.folder === "antigravity_cli")) return null;
+  if (harness === "antigravity" && copies.some(copy => isAntigravitySurfaceFolder(copy.folder))) return null;
   if (copies.length === 1) return 0;
   const ranked = isLightAgent(harness) || (harness === "opencode" && major === 2);
   return ranked && copies.length > 1 && copies[0].folder !== copies[1].folder ? 0 : null;
@@ -1998,7 +2004,7 @@ function effectiveSkillLoads(major: number | null): EffectiveSkillLoads {
   const extras = extraSkillCopies();
   const harnesses = enabled.map(harness => {
     const reads: SkillReadFolder[] = harness === "antigravity"
-      ? [...SKILL_READ_FOLDERS[harness], "agents"]
+      ? [...SKILL_READ_FOLDERS[harness], "agents", "antigravity_shared_cli", "antigravity_legacy_ide"]
       : harness === "opencode" && major === 2 ? ["open_code", "agents", "claude"] : SKILL_READ_FOLDERS[harness];
     const byName = new Map<string, SkillCopy[]>();
     // A copy is listed once however many folders lead to it: the literal ~/.codex/skills is Codex's folder too.

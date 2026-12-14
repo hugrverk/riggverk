@@ -178,6 +178,11 @@ impl FolderPaths {
                 (ReadFolder::PiAgent, ".pi/agent/skills"),
                 (ReadFolder::Kilo, ".kilo/skills"),
                 (ReadFolder::AntigravityApp, ".gemini/config/skills"),
+                (ReadFolder::AntigravitySharedCli, ".gemini/skills"),
+                (
+                    ReadFolder::AntigravityLegacyIde,
+                    ".gemini/antigravity/skills",
+                ),
                 (ReadFolder::AntigravityCli, ".gemini/antigravity-cli/skills"),
                 (ReadFolder::Grok, ".grok/skills"),
             ]
@@ -302,6 +307,13 @@ impl OwnershipProof {
 
     /// Owner of the copy in `skill_dir_name` below `folder`, and whether it is the bundled version.
     fn classify(&self, folder: ReadFolder, skill_dir_name: &str, digest: &str) -> (Owner, bool) {
+        // A byte-identical file in one of these folders is still owned by the user.
+        if matches!(
+            folder,
+            ReadFolder::AntigravitySharedCli | ReadFolder::AntigravityLegacyIde
+        ) {
+            return (Owner::Foreign, false);
+        }
         let Some(skill) = SkillName::new(skill_dir_name) else {
             return (Owner::Foreign, false);
         };
@@ -536,6 +548,8 @@ fn diagnostic_folders(harness: HarnessId, opencode_major: Option<u32>) -> &'stat
             ReadFolder::AntigravityApp,
             ReadFolder::AntigravityCli,
             ReadFolder::Agents,
+            ReadFolder::AntigravitySharedCli,
+            ReadFolder::AntigravityLegacyIde,
         ],
         HarnessId::OpenCode if opencode_major == Some(2) => {
             &[ReadFolder::OpenCode, ReadFolder::Agents, ReadFolder::Claude]
@@ -593,16 +607,25 @@ fn winner_for(
     copies: &[SkillCopy],
     opencode_major: Option<u32>,
 ) -> Option<usize> {
+    // The App, CLI and IDE do not share a single winner for surface-specific copies.
+    if harness == HarnessId::Antigravity
+        && copies.iter().any(|copy| {
+            matches!(
+                copy.folder,
+                ReadFolder::AntigravityCli
+                    | ReadFolder::AntigravitySharedCli
+                    | ReadFolder::AntigravityLegacyIde
+            )
+        })
+    {
+        return None;
+    }
     let ranked = match harness {
         HarnessId::OpenCode => opencode_major == Some(2),
-        // A CLI-only copy can outrank the App's copy in agy. Never pick one for both.
-        HarnessId::Antigravity => !copies
-            .iter()
-            .any(|copy| copy.folder == ReadFolder::AntigravityCli),
+        HarnessId::Antigravity => true,
         _ => resolves_duplicates_by_folder_order(harness),
     };
     match copies {
-        [only] if only.folder == ReadFolder::AntigravityCli => None,
         [_] => Some(0),
         [first, second, ..] if ranked && first.folder != second.folder => Some(0),
         _ => None,
@@ -1160,6 +1183,35 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_extra_folders_are_diagnostic_only_even_for_identical_files() {
+        let fixture = Fixture::new("antigravity-extra");
+        let proof = OwnershipProof::new(&fixture.bundle, &[]).unwrap();
+        let folders = FolderPaths::under(&fixture.home);
+        let agent = HarnessId::Antigravity;
+        for (folder, name) in [
+            (ReadFolder::AntigravitySharedCli, "alpha"),
+            (ReadFolder::AntigravityLegacyIde, "beta"),
+        ] {
+            let root = folder.fixed_path(&fixture.home).unwrap();
+            assert_eq!(folder.root(), None);
+            assert!(!readers(agent).contains(&folder));
+            assert_eq!(folders.get(folder), Some(root.as_path()));
+            let path = root.join(name);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("SKILL.md"), fixture.current(name)).unwrap();
+            assert!(!proof.installed_by_app(&folders, &path));
+            let loads = fixture.loads(&[agent, X]);
+            let load = skill(of(&loads, agent), name);
+            assert_eq!(load.winner, None);
+            assert_eq!(load.copies[0].owner, Owner::Foreign);
+            assert!(of(&loads, X).skills.is_empty());
+            fixture.skill(".gemini/config/skills", name, &fixture.current(name));
+            let both = fixture.loads(&[agent]);
+            assert_eq!(skill(of(&both, agent), name).winner, None);
+        }
+    }
+
+    #[test]
     fn antigravity_reports_shared_fallbacks_without_claiming_a_common_cli_winner() {
         let fixture = Fixture::new("antigravity");
         let (older, _guard) = shipped_alpha_v1();
@@ -1191,7 +1243,9 @@ mod tests {
             [
                 ReadFolder::AntigravityApp,
                 ReadFolder::AntigravityCli,
-                ReadFolder::Agents
+                ReadFolder::Agents,
+                ReadFolder::AntigravitySharedCli,
+                ReadFolder::AntigravityLegacyIde,
             ]
         );
         let alpha = skill(harness, "alpha");

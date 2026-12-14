@@ -1,0 +1,13 @@
+{
+  "onRequest": [
+    "adversarial-implementation",
+    "adversarial-review",
+    "adversarial-test",
+    "grill-me",
+    "orchestrate",
+    "retro",
+    "security-audit",
+    "tdd"
+  ],
+  "codexExplicit": ["grill-me", "retro"]
+}

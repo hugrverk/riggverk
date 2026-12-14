@@ -1,6 +1,6 @@
 import type { FlowAgent } from "../../lib/flowModel";
 import { HARNESS_LABELS } from "../../lib/harnessInstallation";
-import { copyState, folderCheck, healthSummary, invocation, listingEstimate, needsReview } from "../../lib/skillHealth";
+import { copyState, folderCheck, invocation, listingEstimate, needsReview, skillInventory } from "../../lib/skillHealth";
 import { plural } from "../../lib/plural";
 import type { EffectiveSkillLoads, InstallAgent, SkillLoad, SkillSummary } from "../../types";
 
@@ -14,7 +14,8 @@ function Paths({ load, complete, agent }: { load: SkillLoad; complete: boolean; 
     {load.copies.map((copy, i) => <li key={copy.path}>
       <code>{copy.path}</code>
       {load.copies.length > 1 && complete && load.winner !== null && <span>{load.winner === i ? "First in search order" : "Lower priority"}</span>}
-      {copy.folder === "antigravity_cli" && <span>CLI only</span>}
+      {(copy.folder === "antigravity_cli" || copy.folder === "antigravity_shared_cli") && <span>CLI only</span>}
+      {copy.folder === "antigravity_legacy_ide" && <span>Legacy IDE folder</span>}
       {agent === "antigravity" && copy.folder === "agents" && <span>App and CLI fallback · excludes the IDE</span>}
       {copy.original && <span>Original import</span>}
       {copy.kept && <span>Personal edits kept</span>}
@@ -42,7 +43,8 @@ export function SkillDetail({ name, skill, selected, agents, loads, pending }: H
         <div className="pack-heading"><b>{agent.label}</b>
           <span>{pending ? "Checking…" : copyState(load, complete, agent.id)}</span>
         </div>
-        {skill && <p>{invocation(agent.id, name, !!skill.packState)}</p>}
+        {skill && <p>{invocation(agent.id, name, !!skill.packState)}{!skill.packState && load?.copies.some(copy => copy.kept)
+          ? " · Kept files may use a different policy." : ""}</p>}
         {agent.status === "missing" && <p>No install destination.</p>}
         {load && <Paths load={load} complete={complete} agent={agent.id} />}
         {load?.flags.includes("plain_mention_ambiguous") && <p>Several copies match the same $name.</p>}
@@ -77,17 +79,15 @@ export function AgentSkills({ agent, folders, selected, skills, loads, pending, 
   query: string;
   onQuery: (value: string) => void;
 }) {
-  const harness = loads?.harnesses.find(h => h.harness === agent);
-  const check = folderCheck(harness);
+  const harness = pending ? undefined : loads?.harnesses.find(h => h.harness === agent);
+  const check = skillInventory(harness, selected);
   const priority = (name: string) => {
     const load = check.byName.get(name);
     if (!load) return check.complete ? 1 : 2;
-    return needsReview(load, agent) ? 0 : 2;
+    return check.complete && needsReview(load, agent) ? 0 : 2;
   };
   const names = [...selected].sort((a, b) => priority(a) - priority(b));
-  const { found, attention } = healthSummary(check, names);
-  const remaining = check.disabled.filter(name => !selected.has(name));
-  const extra = [...check.byName.keys()].filter(name => !selected.has(name) && !check.byName.get(name)?.flags.includes("disabled"));
+  const { found, attention, remaining, extra } = check;
   const filter = query.toLowerCase().trim();
   const matches = (name: string) => name.toLowerCase().includes(filter);
   const rows = (items: string[]) => items.filter(matches).map(name => {
@@ -104,6 +104,8 @@ export function AgentSkills({ agent, folders, selected, skills, loads, pending, 
     {!folders.length && <p>No shared skill folder reaches this agent.</p>}
     <p>{pending ? "Checking global folders…" : !harness ? "Skill files not verified." : !check.complete ? "Some folders could not be checked."
       : `${found} of ${names.length} selected names found in global folders.`}{attention > 0 && ` ${attention} to check.`}</p>
+    {!!remaining.length && <p>{plural(remaining.length, "disabled skill")} still on disk.</p>}
+    {!!extra.length && <p>{plural(extra.length, "other name")} outside your selection. Expand the list below to inspect the files.</p>}
     {harness?.folders.map(folder => folder.note && <p key={folder.folder}>{folder.path} · {folder.note}</p>)}
     {skills.length === names.length && names.length > 0 && <ContextEstimate agent={agent} skills={skills} />}
     <input type="search" className="lib-input" aria-label="Filter skill health" placeholder="Filter skills" value={query} onChange={event => onQuery(event.target.value)} />

@@ -138,9 +138,8 @@ fn override_dir(variable: &str, home: &Path) -> Option<PathBuf> {
 
 /// A folder some harness reads skills from. A superset of [`SkillRoot`]: `DotCodex` is read by
 /// Cursor, and Copilot, Pi and Kilo each have a folder of their own (`Copilot`, `PiAgent`,
-/// `Kilo`); the app never installs into any of them. Antigravity's two folders are skill roots:
-/// the app installs into the App's and cleans up the CLI's. The CLI also reads `~/.gemini/skills`,
-/// which is no `ReadFolder`: the app neither installs into it nor looks at it.
+/// `Kilo`); the app never installs into any of them. Antigravity's app and older CLI folders are
+/// skill roots. Its shared CLI and legacy IDE folders are diagnostic only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadFolder {
@@ -161,12 +160,16 @@ pub enum ReadFolder {
     AntigravityApp,
     /// `~/.gemini/antigravity-cli/skills`: the Antigravity CLI only (a root older versions filled)
     AntigravityCli,
+    /// Additional CLI skills, never managed by Riggverk.
+    AntigravitySharedCli,
+    /// The original IDE skills location, never managed by Riggverk.
+    AntigravityLegacyIde,
     /// `~/.grok/skills`: private to Grok Build (`GROK_HOME` moves the real one)
     Grok,
 }
 
 impl ReadFolder {
-    pub const ALL: [ReadFolder; 12] = [
+    pub const ALL: [ReadFolder; 14] = [
         ReadFolder::Claude,
         ReadFolder::Agents,
         ReadFolder::CodexHome,
@@ -178,6 +181,8 @@ impl ReadFolder {
         ReadFolder::Kilo,
         ReadFolder::AntigravityApp,
         ReadFolder::AntigravityCli,
+        ReadFolder::AntigravitySharedCli,
+        ReadFolder::AntigravityLegacyIde,
         ReadFolder::Grok,
     ];
 
@@ -192,6 +197,8 @@ impl ReadFolder {
             ReadFolder::AntigravityApp => Some(SkillRoot::AntigravityApp),
             ReadFolder::AntigravityCli => Some(SkillRoot::AntigravityCli),
             ReadFolder::DotCodex
+            | ReadFolder::AntigravitySharedCli
+            | ReadFolder::AntigravityLegacyIde
             | ReadFolder::Copilot
             | ReadFolder::PiAgent
             | ReadFolder::Kilo
@@ -203,6 +210,8 @@ impl ReadFolder {
     /// the environment variables that move the real folders are not followed.
     pub fn fixed_path(self, home: &Path) -> Option<PathBuf> {
         match self {
+            ReadFolder::AntigravitySharedCli => Some(home.join(".gemini/skills")),
+            ReadFolder::AntigravityLegacyIde => Some(home.join(".gemini/antigravity/skills")),
             ReadFolder::DotCodex => Some(home.join(".codex/skills")),
             ReadFolder::Copilot => Some(home.join(".copilot/skills")),
             ReadFolder::PiAgent => Some(home.join(".pi/agent/skills")),

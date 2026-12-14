@@ -30,6 +30,8 @@ const PATHS: Record<SkillReadFolder, string> = {
   kilo: "~/.kilo/skills",
   antigravity_app: "~/.gemini/config/skills",
   antigravity_cli: "~/.gemini/antigravity-cli/skills",
+  antigravity_shared_cli: "~/.gemini/skills",
+  antigravity_legacy_ide: "~/.gemini/antigravity/skills",
   grok: "~/.grok/skills",
 };
 
@@ -73,6 +75,12 @@ function codexTwice(count: number, start = 0): SkillLoad[] {
 const CODEX_FOLDERS: SkillReadFolder[] = ["agents", "codex_home"];
 
 describe("skillLoadRows", () => {
+  it("does not promise to remove a personal copy alongside a disabled managed copy", () => {
+    const view = loadsOf([harnessOf("antigravity", ["antigravity_app", "antigravity_shared_cli"], [
+      load("tdd", [copy("antigravity_app", "tdd"), copy("antigravity_shared_cli", "tdd", { owner: "foreign" })], ["disabled"]),
+    ])]);
+    expect(skillLoadRows(view, "antigravity")[1].value).toContain("your personal copies stay");
+  });
   it("flags a disabled skill's installed copy: Riggverk's goes with the next Update, the user's stays", () => {
     const view = loadsOf([
       harnessOf("claude", ["claude"], [

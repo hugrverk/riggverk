@@ -96,10 +96,11 @@ export function packFlow(selection: ReturnType<typeof packSelection>, packs: Pac
   });
   const edges: FlowModel["edges"] = [];
   for (const source of sources) {
-    const names = builtIns.find(pack => pack.id === source.id)?.names ?? [];
-    const changed = names.some(n => selected.has(n) !== saved.has(n));
-    const members = names.length ? names.filter(n => selected.has(n))
-      : personal.filter(s => packSourceId(s.pack) === source.id).map(s => s.name);
+    const builtIn = builtIns.find(pack => pack.id === source.id);
+    const names = builtIn?.names ?? packs.skills
+      .filter(s => s.state === "active" && packSourceId(s.pack) === source.id).map(s => s.name);
+    const changed = builtIn && names.some(n => selected.has(n) !== saved.has(n));
+    const members = names.filter(n => selection.effective.has(n));
     for (const agent of agents) {
       const check = checks.get(agent.id);
       const result = check && healthSummary(check, members);
