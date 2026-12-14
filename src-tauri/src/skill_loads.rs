@@ -360,11 +360,15 @@ impl FolderScan {
 /// location is outside it is not read. A folder that is configured outside the home folder
 /// (`CODEX_HOME`) is read, and links in it must stay inside it.
 fn scan_folder(path: &Path, home: &Path, home_canonical: &Path) -> FolderScan {
-    let Ok(canonical_root) = fs::canonicalize(path) else {
-        return FolderScan::empty(false, None);
+    let canonical_root = match fs::canonicalize(path) {
+        Ok(root) => root,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return FolderScan::empty(false, None)
+        }
+        Err(_) => return FolderScan::empty(true, Some("cannot resolve this folder".into())),
     };
     if !fs::metadata(&canonical_root).is_ok_and(|meta| meta.is_dir()) {
-        return FolderScan::empty(false, None);
+        return FolderScan::empty(true, Some("not a readable folder".into()));
     }
     let boundary = if path.starts_with(home) {
         if !canonical_root.starts_with(home_canonical) {
@@ -383,7 +387,11 @@ fn scan_folder(path: &Path, home: &Path, home_canonical: &Path) -> FolderScan {
 
     let mut skipped = 0usize;
     let mut names = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            skipped += 1;
+            continue;
+        };
         let Ok(name) = entry.file_name().into_string() else {
             skipped += 1;
             continue;
@@ -404,14 +412,24 @@ fn scan_folder(path: &Path, home: &Path, home_canonical: &Path) -> FolderScan {
     for dir_name in names {
         let dir = path.join(&dir_name);
         // No SKILL.md (or a dangling link): not a skill folder, nothing to report.
-        let Ok(canonical) = fs::canonicalize(dir.join("SKILL.md")) else {
-            continue;
+        let canonical = match fs::canonicalize(dir.join("SKILL.md")) {
+            Ok(file) => file,
+            Err(error) => {
+                if !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) {
+                    skipped += 1;
+                }
+                continue;
+            }
         };
         if !canonical.starts_with(&boundary) {
             skipped += 1;
             continue;
         }
         let Ok(meta) = fs::metadata(&canonical) else {
+            skipped += 1;
             continue;
         };
         if !meta.is_file() {
@@ -439,7 +457,7 @@ fn scan_folder(path: &Path, home: &Path, home_canonical: &Path) -> FolderScan {
 
     let note = (skipped > 0).then(|| {
         format!(
-            "{skipped} not read (a link outside your home folder, a SKILL.md over 1 MiB, or more than the app reads from one folder)"
+            "{skipped} not read (inaccessible, outside your home folder, a SKILL.md over 1 MiB, or too many entries)"
         )
     });
     FolderScan {
@@ -531,6 +549,7 @@ fn flags_for(
     harness: HarnessId,
     copies: &[SkillCopy],
     opencode_major: Option<u32>,
+    winner: Option<usize>,
 ) -> Vec<SkillLoadFlag> {
     if copies.len() < 2 {
         return Vec::new();
@@ -557,7 +576,7 @@ fn flags_for(
                 SkillLoadFlag::DuplicateIdentical
             } else if harness == HarnessId::OpenCode && opencode_major == Some(1) {
                 SkillLoadFlag::WinnerNondeterministic
-            } else if winner_for(harness, copies, opencode_major).is_some() {
+            } else if winner.is_some() {
                 SkillLoadFlag::ShadowedByFolderOrder
             } else {
                 SkillLoadFlag::PrecedenceUnknown
@@ -583,6 +602,7 @@ fn winner_for(
         _ => resolves_duplicates_by_folder_order(harness),
     };
     match copies {
+        [only] if only.folder == ReadFolder::AntigravityCli => None,
         [_] => Some(0),
         [first, second, ..] if ranked && first.folder != second.folder => Some(0),
         _ => None,
@@ -617,11 +637,19 @@ pub fn effective_skill_loads(
             let scan = scans
                 .entry(folder)
                 .or_insert_with(|| scan_folder(path, home, &home_canonical));
+            // A name mismatch changes the grouping between OpenCode 1 and 2. Until the
+            // version probe resolves, keep the files visible but make no claims about priority.
+            let unknown_ids = harness == HarnessId::OpenCode
+                && !matches!(opencode_major, Some(1 | 2))
+                && scan.found.iter().any(|entry| entry.name != entry.dir_name);
             infos.push(FolderInfo {
                 folder,
                 path: display_path(path, home),
                 exists: scan.exists,
-                note: scan.note.clone(),
+                note: scan.note.clone().or_else(|| {
+                    unknown_ids
+                        .then(|| "OpenCode version unknown. Skill IDs and names differ.".into())
+                }),
             });
             for found in &scan.found {
                 // OpenCode 2 registers <dir>/SKILL.md by directory ID. Its display name can differ.
@@ -657,19 +685,25 @@ pub fn effective_skill_loads(
             }
         }
 
+        let complete = infos.iter().all(|folder| folder.note.is_none());
         let skills = by_name
             .into_iter()
-            .map(|(name, copies)| SkillLoad {
-                flags: {
-                    let mut flags = flags_for(harness, &copies, opencode_major);
-                    if proof.disabled.contains(&name) {
-                        flags.push(SkillLoadFlag::Disabled);
-                    }
-                    flags
-                },
-                winner: winner_for(harness, &copies, opencode_major),
-                name,
-                copies,
+            .map(|(name, copies)| {
+                let winner = if complete {
+                    winner_for(harness, &copies, opencode_major)
+                } else {
+                    None
+                };
+                let mut flags = flags_for(harness, &copies, opencode_major, winner);
+                if proof.disabled.contains(&name) {
+                    flags.push(SkillLoadFlag::Disabled);
+                }
+                SkillLoad {
+                    name,
+                    copies,
+                    winner,
+                    flags,
+                }
             })
             .collect();
         harnesses.push(HarnessSkillLoads {
@@ -964,6 +998,23 @@ mod tests {
         assert_eq!(alpha.copies[0].folder, ReadFolder::OpenCode);
         assert_eq!(alpha.flags, [SkillLoadFlag::ForeignCopy]);
         assert_eq!(of(&fixture.opencode(Some(1)), O).skills.len(), 2);
+        let unresolved = fixture.opencode(None);
+        let aliases = of(&unresolved, O);
+        assert!(aliases.folders.iter().any(|folder| folder.note.is_some()));
+        assert!(aliases.skills.iter().all(|skill| skill.winner.is_none()));
+    }
+
+    #[test]
+    fn inaccessible_priority_folder_is_not_an_empty_folder() {
+        let fixture = Fixture::new("no-folder");
+        fixture.skill(".agents/skills", "alpha", &fixture.current("alpha"));
+        let native = fixture.home.join(".config/opencode/skills");
+        fs::create_dir_all(native.parent().unwrap()).unwrap();
+        fs::write(&native, "a file blocks the folder").unwrap();
+        let loads = fixture.opencode(Some(2));
+        let opencode = of(&loads, O);
+        assert!(opencode.folders[0].note.is_some());
+        assert_eq!(skill(opencode, "alpha").winner, None);
     }
 
     #[test]

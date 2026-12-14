@@ -443,6 +443,8 @@ export interface SkillCopy {
   current: boolean;
   /** The copy is the user's own and they chose to keep it. */
   kept?: boolean;
+  /** Source of an import, kept outside the app's ownership. */
+  original?: boolean;
 }
 
 export interface SkillLoad {
