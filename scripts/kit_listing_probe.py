@@ -386,9 +386,15 @@ def probe_codex(binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill]
             report.failures.append(f"codex: {name}: missing by default")
     for name in sorted(explicit & (visible | listing.statuses.keys())):
         report.failures.append(f"codex: {name}: explicit-only but listed")
-    short = prompt(kit_box, *config, "skills.max_context_tokens=1000")
+    budget = 1000
+    short = prompt(kit_box, *config, f"skills.max_context_tokens={budget}")
+    # Base can fit in the original control window. Still require observable
+    # shortening, and never let this control replace the default listing.
+    if short.statuses and all(status == FULL for status in short.statuses.values()):
+        budget = 100
+        short = prompt(kit_box, *config, f"skills.max_context_tokens={budget}")
     require_shortened(short, "codex")
-    report.record("small budget control", short)
+    report.record(f"small budget control ({budget} tokens)", short)
     report.failures += [f"codex: {problem}" for problem in not_listed_in_full(expected, listing.statuses, honors_user_only=False)]
 
 
@@ -537,9 +543,32 @@ def run_probe(names: tuple[str, ...], skills_dir: Path, report: Report) -> None:
                 probe_discovery(name, binary, base, skills_dir, kit, report)
 
 
+def preset_names(preset: str) -> set[str]:
+    """Resolve the same bundled selection the desktop uses, without personal overrides."""
+    catalog = json.loads((ROOT / "src/lib/skillPackages.json").read_text(encoding="utf-8"))
+    names = set()
+    seen = set()
+    for pack in catalog:
+        for group in pack["groups"]:
+            for name in group["skills"]:
+                if name in seen:
+                    raise ProbeError(f"duplicate skill in package catalog: {name}")
+                seen.add(name)
+                if preset == "base" and pack["id"] != "base":
+                    continue
+                if preset == "standard" and group.get("optional"):
+                    continue
+                names.add(name)
+    if seen != set(read_kit(KIT_SKILLS)) or not names:
+        raise ProbeError("preset and bundled skill inventory disagree")
+    return names
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--harness", default=",".join(HARNESSES), help="comma-separated, default all four")
+    parser.add_argument("--preset", choices=("all", "standard", "base"), default="all",
+                        help="bundled skills to include, with the same rules in each run")
     args = parser.parse_args(argv)
     names = tuple(name for name in args.harness.split(",") if name)
     unknown = sorted(set(names) - set(HARNESSES))
@@ -548,7 +577,17 @@ def main(argv: list[str] | None = None) -> int:
 
     report = Report()
     try:
-        run_probe(names, KIT_SKILLS, report)
+        if args.preset == "all":
+            run_probe(names, KIT_SKILLS, report)
+        else:
+            selected = preset_names(args.preset)
+            report.lines.append(f"{args.preset}: {len(selected)} bundled skills")
+            with tempfile.TemporaryDirectory(prefix="riggverk-preset-") as folder:
+                root = Path(folder).resolve()
+                refuse_unsafe_base(root, Path.home().resolve())
+                for name in sorted(selected):
+                    shutil.copytree(KIT_SKILLS / name, root / name)
+                run_probe(names, root, report)
     except Exception as error:  # Any crash says nothing about the kit, so it must not exit 1.
         print("\n".join(report.lines))
         print(f"INVALID: {error}", file=sys.stderr)

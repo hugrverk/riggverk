@@ -36,6 +36,28 @@ def claude_output(overview: str = "", rows: str = "", window: str = "1m", cost: 
     return json.dumps({"is_error": False, "total_cost_usd": cost, "num_turns": turns, "result": result})
 
 
+class PresetTest(unittest.TestCase):
+    def test_presets_match_the_shipped_catalog(self) -> None:
+        base = probe.preset_names("base")
+        standard = probe.preset_names("standard")
+        all_names = probe.preset_names("all")
+        self.assertEqual((len(base), len(standard), len(all_names)), (9, 25, 32))
+        self.assertTrue(base < standard < all_names)
+        self.assertIn("grill-me", base)
+        self.assertNotIn("delegate", standard)
+
+    def test_subset_contains_policy_files_and_is_removed_after_probe(self) -> None:
+        folders = []
+        def capture(_names, folder, _report):
+            folders.append(folder)
+            self.assertEqual(set(probe.read_kit(folder)), probe.preset_names("base"))
+            self.assertTrue((folder / "grill-me/agents/openai.yaml").is_file())
+        with mock.patch.object(probe, "run_probe", side_effect=capture), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(probe.main(["--harness", "codex", "--preset", "base"]), 0)
+        self.assertEqual(len(folders), 1)
+        self.assertFalse(folders[0].exists())
+
+
 class ParserTest(unittest.TestCase):
     def test_priority_check_rejects_duplicate_ids_and_missing_controls(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

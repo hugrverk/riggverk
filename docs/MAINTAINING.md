@@ -68,6 +68,8 @@ Each recipe lists the files to touch, the command, and what fails if you forget.
 
 ### Change a skill
 
+Keep the on-request and explicit Codex names in `src/lib/skillInvocation.json` aligned with the skill descriptions and Codex policy files. Library and the routing checker share this list. The frontend test compares it with the wording used by the site catalog.
+
 Keep the built-in membership in `src/lib/skillPackages.json`. Set `optional` on a group to exclude it from Standard. The Rust catalog test checks that each shipped skill has exactly one group. Test any preset change against upgrades and personal replacements.
 
 - Edit `resources/default-workspace/skills/<name>/SKILL.md` (and its supporting files). The description is one plain line of at most 180 characters that contains "Use when"; the body has a one-line `Done when: ...` exit criterion, and a `## Harness notes` section, if present, is the last `##` section.
@@ -98,6 +100,10 @@ Keep the built-in membership in `src/lib/skillPackages.json`. Set `optional` on 
 The harness list lives in several places no compiler connects: `HarnessId` and the target registry in Rust (`src-tauri/src/agent_targets.rs`, `skill_roots.rs`, `skill_loads.rs`, `setup_lifecycle.rs`), `metadata/light-harnesses.json` and `metadata/rules-adapters.json` in the bundle, the rules and MCP templates, and the TypeScript tables (`src/types.ts`, `src/lib/harnessInstallation.ts`, `src/lib/rulesView.ts`, `src/shell/views.ts`, `src/App.tsx`), plus the skill target ids (`VALID_SKILL_AGENTS` in `agent_skill_targets.rs`, `ALL_HARNESSES` in `scripts/check-skill-routing.py` and `metadata.targets` of every bundled skill). `python3 scripts/check-harness-mirror.py` names the first mismatch of each kind; `check-managed-installation-contract.py` requires each harness view to render exactly one `HarnessPage`.
 
 ### Check what the harnesses list
+
+Use `python3 scripts/kit_listing_probe.py --preset base`, then repeat with `standard` and `all` (the default).
+Each run compares against an empty home and includes the same global rule template. Only the skill folders change.
+For a small preset that fits Codex's 1,000-token control, the probe retries at 100 tokens. It still requires a shortened or name-only entry.
 
 After a client upgrade, record the installed version, the relevant official documentation and a local result separately. Use these checks before changing a default.
 
