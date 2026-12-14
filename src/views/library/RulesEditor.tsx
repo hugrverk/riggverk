@@ -43,7 +43,7 @@ function size({ lines, bytes }: { lines: number; bytes: number }) {
 function RulesHealth({ before, draft, editor }: RulesHealthProps) {
   const health = useMemo(() => rulesHealth(before, draft), [before, draft]);
 
-  function selectLine(line: number) {
+  function selectLine(line: number, trigger: HTMLButtonElement) {
     const field = editor.current;
     if (!field) return;
     // The textarea normalises CRLF to LF, so use its own offsets.
@@ -51,8 +51,10 @@ function RulesHealth({ before, draft, editor }: RulesHealthProps) {
     let start = 0;
     for (let i = 1; i < line; i++) start = text.indexOf("\n", start) + 1;
     const end = text.indexOf("\n", start);
-    field.focus();
+    // WebKit reveals a selection on focus. A mouse click can leave the textarea focused.
+    if (document.activeElement === field) trigger.focus({ preventScroll: true });
     field.setSelectionRange(start, end < 0 ? text.length : end);
+    field.focus();
   }
 
   return (
@@ -72,7 +74,7 @@ function RulesHealth({ before, draft, editor }: RulesHealthProps) {
               <ul>
                 {health.findings.map(({ line, earlier, kind }) => (
                   <li key={line}>
-                    <button type="button" onClick={() => selectLine(line)}>Draft line {line}</button>
+                    <button type="button" onClick={event => selectLine(line, event.currentTarget)}>Draft line {line}</button>
                     {" · "}{kind === "duplicate" ? "Duplicate instruction" : "Possible contradiction"}
                     {" · "}{earlier.source === "draft" ? "draft" : "file"} line {earlier.line}
                   </li>
