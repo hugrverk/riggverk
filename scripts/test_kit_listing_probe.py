@@ -314,12 +314,12 @@ class FakeHarnessTest(unittest.TestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
 
-    def main(self, harness: str) -> tuple[int, str, str]:
+    def main(self, harness: str, preset: str = "all") -> tuple[int, str, str]:
         environ = {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "SECRET_FROM_CALLER": "canary", "HOME": str(self.root / "real-home")}
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, environ, clear=True), mock.patch.object(probe, "KIT_SKILLS", self.skills):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = probe.main(["--harness", harness])
+                code = probe.main(["--harness", harness, "--preset", preset])
         return code, out.getvalue(), err.getvalue()
 
     def calls(self) -> list[dict]:
@@ -392,6 +392,46 @@ class FakeHarnessTest(unittest.TestCase):
             code, _, err = self.main("claude")
         self.assertEqual(code, 2)
         self.assertIn("update the models", err)
+
+    @mock.patch.object(probe, "preset_names", return_value={"alpha"})
+    def test_preset_rejects_excluded_skills_in_populated_listings(self, _preset) -> None:
+        self.install_claude(kit_rows="| alpha | User | ~80 |\n| retro | User | ~40 |\n")
+        self.install_discovery("opencode")
+        self.install_discovery("kilo")
+        self.install_codex(default_rows=["- alpha: (file: r0/alpha/SKILL.md)"])
+        for harness in probe.HARNESSES:
+            with self.subTest(harness=harness):
+                code, _, err = self.main(harness, "base")
+                self.assertEqual(code, 1)
+                self.assertIn(f"{harness}: retro listed outside the preset", err)
+
+        self.install_codex(
+            default_rows=["- alpha: (file: r0/alpha/SKILL.md)", "- retro: (file: r0/retro/SKILL.md)"],
+            kit_lines=[f"- alpha: {self.SMALL_KIT['alpha']} (file: r0/alpha/SKILL.md)"],
+        )
+        code, _, err = self.main("codex", "standard")
+        self.assertEqual(code, 1)
+        self.assertIn("codex: retro listed outside the preset", err)
+
+    @mock.patch.object(probe, "preset_names", return_value={"alpha"})
+    def test_preset_controls_detect_excluded_skills(self, _preset) -> None:
+        self.install("codex", CODEX_BODY.format(kit_lines=[], default_rows=None, short_lines=[]).replace(
+            "if kit_skills else []", "if kit_skills else ['- retro: (file: r0/retro/SKILL.md)']"
+        ))
+        self.install("kilo", DISCOVERY_BODY.format(entries=self.discovered[:1], version="1.0").replace(
+            "print(json.dumps(entries))", f"print(json.dumps(entries if kit_skills else {self.discovered[1:]!r}))"
+        ))
+        for harness in ("codex", "kilo"):
+            with self.subTest(harness=harness):
+                code, _, err = self.main(harness, "base")
+                self.assertEqual(code, 2)
+                self.assertIn("no kit lists ['retro']", err)
+
+        self.install_codex(kit_lines=[f"- alpha: {self.SMALL_KIT['alpha']} (file: r0/alpha/SKILL.md)"],
+                           short_lines=["- retro: (file: r0/retro/SKILL.md)"])
+        code, _, err = self.main("codex", "base")
+        self.assertEqual(code, 2)
+        self.assertIn("control failed, retro listed outside the preset", err)
 
     def test_codex_passes_and_reports_prompt_growth(self) -> None:
         self.install_codex()
