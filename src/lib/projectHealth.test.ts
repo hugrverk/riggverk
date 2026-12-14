@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import { projectFlow, projectProfiles, type ProjectScan } from "./projectHealth";
+import { PRIMARY_AGENTS, type EffectiveSkillLoads } from "../types";
+
+const rule = (path: string) => ({ path, bytes: 42, characters: 41, lines: 4, imports_agents: false });
+const scan: ProjectScan = {
+  rules: ["AGENTS.override.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".claude/rules/a.md"].map(rule),
+  skills: [
+    { path: ".agents/skills/alpha/SKILL.md", name: "diagnose", characters: 36 },
+    { path: ".opencode/skills/alpha/SKILL.md", name: "other", characters: 48 },
+    { path: ".claude/skills/demo/SKILL.md", name: "demo", characters: 60 },
+  ],
+  matches: [], more_matches: false, skipped: [],
+};
+const loads: EffectiveSkillLoads = {
+  harnesses: [{
+    harness: "codex", folders: [{ folder: "agents", path: "~/.agents/skills", exists: true }],
+    skills: [{ name: "diagnose", flags: [], winner: 0, copies: [
+      { path: "~/.agents/skills/diagnose", owner: "aw", folder: "agents", hash: "a", current: true },
+    ] }],
+  }],
+  foreign_duplicates: [],
+};
+
+describe("project sources", () => {
+  it("uses separate rule and skill candidates per client, with no global write targets", () => {
+    const profiles = projectProfiles(scan, [...PRIMARY_AGENTS, "cursor"], null, loads);
+    expect(profiles.map(p => [p.id, p.rules.map(f => f.path), p.skills.map(s => s.name)])).toEqual([
+      ["codex", ["AGENTS.override.md"], ["diagnose"]],
+      ["opencode", ["AGENTS.md"], ["alpha", "alpha", "demo"]],
+      ["antigravity", ["AGENTS.md", "GEMINI.md"], ["diagnose"]],
+      ["claude", ["CLAUDE.md", ".claude/rules/a.md"], ["demo"]],
+    ]);
+    expect(profiles[0].overlaps[0].copies).toEqual(["~/.agents/skills/diagnose"]);
+    expect(profiles[1].duplicates.has("alpha")).toBe(true);
+    expect(profiles[2].complete).toBe(false);
+    expect(profiles[3].ruleCharacters).toBe(82);
+    const model = projectFlow(scan, profiles);
+    expect(model.edges.filter(e => e.source === "global").map(e => e.agent)).toEqual(["codex"]);
+    expect(model.edges.every(e => e.total > 0)).toBe(true);
+  });
+
+  it("only adds the root AGENTS fallback or an explicit import for Claude", () => {
+    const profile = (...rules: ProjectScan["rules"]) =>
+      projectProfiles({ ...scan, rules }, ["claude"], null, null)[0].rules.map(r => r.path);
+    expect(profile(rule("AGENTS.md"))).toEqual(["AGENTS.md"]);
+    expect(profile(rule("AGENTS.md"), rule("CLAUDE.md"))).toEqual(["CLAUDE.md"]);
+    expect(profile(rule("AGENTS.md"), { ...rule("CLAUDE.md"), imports_agents: true })).toEqual(["AGENTS.md", "CLAUDE.md"]);
+    expect(profile(rule("AGENTS.md"), rule("CLAUDE.local.md"))).toEqual(["CLAUDE.local.md"]);
+  });
+});

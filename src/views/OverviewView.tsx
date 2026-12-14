@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { ProjectHealth } from "../components/overview/ProjectHealth";
+import { useMemo, useRef, useState } from "react";
 import { FlowInspector } from "../components/overview/FlowInspector";
 import { FlowMap } from "../components/overview/FlowMap";
 import { MoreAgentsRow } from "../components/overview/MoreAgentsRow";
@@ -179,6 +180,12 @@ export function OverviewView({
   }, [agentTargets]);
   const waiting = useMemo(() => summary.cards.filter(card => card.badge?.state === "ready").map(card => card.harness), [summary.cards]);
   const { trace, startAgents } = useRunTrace(wsRunning, wsProgress, homes, waiting);
+  const [project, setProject] = useState(false);
+  const projectButton = useRef<HTMLButtonElement>(null);
+  const closeProject = () => {
+    setProject(false);
+    requestAnimationFrame(() => projectButton.current?.focus());
+  };
   const [selected, setSelected] = useState<FlowRef | null>(null);
   // While a task runs the inspector follows it; a click then changes nothing.
   const select = (ref: FlowRef) => {
@@ -199,8 +206,8 @@ export function OverviewView({
       scope: "pane",
       paneId: "page",
       // Inactive with nothing selected, so Escape falls through to the global one (dismiss the error line).
-      when: () => selected !== null,
-      run: () => setSelected(null),
+      when: () => project || selected !== null,
+      run: () => project ? closeProject() : setSelected(null),
     },
     {
       id: "start.page.open-folder",
@@ -262,6 +269,16 @@ export function OverviewView({
     );
   }
 
+  if (project) {
+    const current = !busy && !pending && !overview.loading && !skillLoads?.loading && !skillLoads?.error;
+    return <div className="ov">
+      <Page label="Overview" className="ov-page" ref={pageRef}>
+        <ProjectHealth agents={enabledHarnessIds} globalRules={current ? flowSources.rulesFiles : null}
+          loads={current ? skillLoads?.loads ?? null : null} onClose={closeProject} />
+      </Page>
+    </div>;
+  }
+
   const openAgent = (harness: InstallAgent) => onNavigate(harness);
   const off = disabledHarnesses(enabledHarnessIds);
   const codexRuntime = runtimeHealth?.codex;
@@ -270,7 +287,8 @@ export function OverviewView({
   return (
     <div className="ov">
       <Page label="Overview" className="ov-page" ref={pageRef}>
-        <OverviewHeader summary={summary} checkedAt={checkedAt} />
+        <OverviewHeader summary={summary} checkedAt={checkedAt}
+          projectButton={projectButton} onProject={() => setProject(true)} />
         <div className="ov-flow" ref={flowRef}>
           <FlowMap
             model={flow}

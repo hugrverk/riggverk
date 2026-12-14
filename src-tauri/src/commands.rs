@@ -10,6 +10,8 @@ pub(crate) mod light_runtime;
 mod opencode_cli;
 mod opencode_runtime;
 mod process;
+mod project_health;
+pub use project_health::inspect_project;
 pub(crate) mod retired_workspace_files;
 mod security_posture;
 pub(crate) mod setup;

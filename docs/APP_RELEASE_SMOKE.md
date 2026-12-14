@@ -15,6 +15,12 @@ npm run tauri dev        # or open the built bundle from this shell
 
 The digit keys below are fixed: `1` Overview, `2`-`5` the primary agents Codex, OpenCode, Antigravity, Claude, `6` History, `7` Library, `8` Settings. Copilot, Pi, Kilo, Antigravity and Grok are off by default (`4` does nothing until Antigravity is on). The best-effort agents Cursor, Copilot, Pi, Kilo and Grok sit under a **Best effort** label after the primary ones and have no digit (they open from the sidebar or with `:cursor`, `:copilot`, `:pi`, `:kilo`, `:grok`); each of their pages shows a **Best effort** line under its name, and Settings tags their switches. The page names (Overview, agent pages, History, Library, Settings) are the sidebar's.
 
+## Project health in a disposable profile
+
+- [ ] Create a test folder outside the app data folder. Write `Use tabs.` to AGENTS.md and `Never use tabs.` to CLAUDE.md. Add a copy of one installed skill in .agents/skills. Drop the folder onto Project health. The path fills without starting a scan.
+- [ ] Inspect the folder. Check both file references, the overlapping name, global paths and the focused agent. Verify keyboard activation at minimum size. Clear and inspect an empty folder. No prior results should remain.
+- [ ] Inspect a linked folder and an oversized rule file. Expect a refusal or a partial check. Leave the view and return. Confirm the path is empty and no project file changed.
+
 ## Pack selection on a fresh and an existing profile
 
 - [ ] Start with a new isolated home and no workspace override. Compare names and counts with `src/lib/skillPackages.json`. Standard selects all groups without the optional flag. Opening the app leaves the data folder absent.

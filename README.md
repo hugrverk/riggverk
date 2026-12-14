@@ -102,6 +102,10 @@ Releases are cut locally: `./scripts/release.sh prepare` (CalVer version, notes 
 
 Every harness file is installed from the packaged bundle, and the Library and health checks read it too. The app keeps no copy of the bundle in the data folder: the Workspace folder cell on the Overview reads **Up to date**, or `N old copies to remove` while copies from earlier releases remain. Those are removed only through the reviewed update of the workspace folder (Update all or `:update workspace`, then `y`; one transaction with backups; `z` restores them), and only when their bytes prove they are the app's. An edited copy, or any file not provably the app's, is left in place and listed as a manual step, never a conflict. Your notes, `.riggverk/` and `docs/context/` are never touched. See `docs/WORKSPACE_CONTRACT.md` for the contract.
 
+## Project health
+
+Choose **Overview → Project health** to compare one folder with the last global check. The map shows candidate rules, overlapping skill names and source character counts for enabled primary agents. Use the line references to review repeated or opposing instructions in `AGENTS.md` and `CLAUDE.md`. [Scope and limits](docs/PROJECT_HEALTH.md).
+
 ## Skills
 
 Open **Library → Packs** to choose individual workflows or switch presets. **Base only** selects everyday workflows. **Standard** adds Frontend, Delivery and selected Specialist groups. **All bundled** selects every bundled workflow. Upgrades keep your choices. The Library shows current counts and accounts for personal skills that replace bundled names.
