@@ -109,6 +109,9 @@ run_cargo_smoke() {
 
 (
   cd src-tauri
+  # The smoke checks MCP configuration, not package installation. A nested npx
+  # download can outlive the client and recreate the disposable home's cache.
+  export npm_config_offline=true
   export RUSTUP_HOME
   export CARGO_HOME
   export PATH="$CARGO_HOME/bin:$PATH"

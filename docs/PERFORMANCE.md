@@ -41,3 +41,7 @@ Deferring the view saves 11,725 initial bytes relative to the eager build. The r
 ## Reliability
 
 The two rules tests waiting for a setup guard now fail after ten seconds instead of retrying indefinitely. This limit applies to tests only. Use the repository gate for serial Rust contract tests. These fixtures can mutate the process environment.
+
+The Tauri smoke left a temporary npm cache once after a successful run. Its command-handler subprocess now sets `npm_config_offline=true`. The smoke checks MCP configuration and does not need to fetch npm packages. This applies only to npm in the test process and its descendants. It does not impose a network sandbox.
+
+On this Mac the Rust smoke took 5.81, 6.11 and 5.24 seconds under normal conditions, versus 3.37, 3.24 and 2.62 seconds with the npm offline setting. All six repetitions passed and left no test profile after five seconds. The original cleanup race was intermittent, so these runs cannot establish that it is gone.
