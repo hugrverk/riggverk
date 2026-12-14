@@ -114,6 +114,8 @@ Open **Library → Packs** to choose individual workflows or switch presets. **B
 | Specialist | Research, design, data, security, context and handoff. **All bundled** also includes `delegate`, `orchestrate`, `retro`, `tdd` and the adversarial group. |
 | Personal packs | Presets preserve your choices |
 
+Select an agent on the pack map and expand **Context health** to compare presets, see the largest entries and check a draft against your saved selection. The estimate counts characters in selected names and descriptions before client limits. A test budget applies only to that comparison. It stays in the Packs view and never changes an agent setting. Check the client for actual session usage.
+
 **Review selection** shows the draft. **Save and preview** saves the choices and opens the file review. Cancelling there leaves the new choices in place. Use **Discard selection** before saving to drop a draft.
 
 The bundled catalog is listed in [SKILLS.md](resources/default-workspace/docs/SKILLS.md). `retro`, `grill-me`, `orchestrate` and the adversarial skills run only when you ask for them, by slash command or in plain words (they are not in the routing rules).
@@ -134,6 +136,8 @@ All skills support the central harnesses and the light tier. The skills surface 
 ## Rules
 
 Rules files are merge-managed. Install writes the shared base (`templates/global-agent-rules.md` plus a harness appendix, composed under `templates/sync/`) between `BEGIN RIGGVERK BASE` and `END RIGGVERK BASE` markers; everything outside the markers is yours and is kept byte-for-byte. Add refinements below the block; they override the base.
+
+In **Library → Rules**, edit refinements and expand **Rules health**. Select a match to jump to the draft line. The local check compares simple English instructions with earlier lines and flags exact repeats and possible direct contradictions. It shows up to eight matches and skips large files. Intentional overrides can be valid. The check never sends text to a model or changes your draft.
 
 Targets: Codex `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`), OpenCode `$XDG_CONFIG_HOME/opencode/AGENTS.md` (default `~/.config/opencode/AGENTS.md`), Claude Code `~/.claude/CLAUDE.md`, and for the light tier GitHub Copilot `~/.copilot/copilot-instructions.md`, Pi `~/.pi/agent/AGENTS.md`, Kilo Code `$XDG_CONFIG_HOME/kilo/AGENTS.md` (default `~/.config/kilo/AGENTS.md`) and Google Antigravity `~/.gemini/AGENTS.md` (at most 24,000 bytes, which the app never passes; `~/.gemini/GEMINI.md` is not touched). Grok Build has no rules file of its own: it reads Claude Code's `~/.claude/CLAUDE.md`, so its page shows the rules as `shared` while Claude Code's rules are installed and `none` otherwise. Cursor User Rules stay a manual copy of `templates/cursor/user-rules.md`.
 
