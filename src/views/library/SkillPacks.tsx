@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { FlowMap } from "../../components/overview/FlowMap";
 import type { FlowRef } from "../../lib/flowModel";
-import { editSelection, packFileStatus, packFlow, packSelection, SPECIALIST, type PackDraft } from "../../lib/skillPacks";
+import { editSelection, packFileStatus, packFlow, packSelection, SPECIALIST, withSavedChoices, type PackDraft } from "../../lib/skillPacks";
 import type { InstallationOverview } from "../../hooks/useInstallationOverview";
 import type { EffectiveSkillLoadsState } from "../../hooks/useEffectiveSkillLoads";
 import { ContextHealth } from "./ContextHealth";
@@ -39,7 +39,7 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
   const { selected, saved, builtIns, presets, personal, references } = selection;
   const destinations = choices.destinations ?? {};
   const pending = !!editor.skillLoads?.loading;
-  const loads = pending || editor.skillLoads?.error ? null : editor.skillLoads?.loads ?? null;
+  const loads = pending || editor.skillLoads?.error ? null : withSavedChoices(editor.skillLoads?.loads ?? null, selection.disabled);
   const model = packFlow(selection, packs, destinations, loads);
   const catalog = editor.skills?.filter(s => s.packState ? s.packState === "active" : selection.all.includes(s.name)) ?? [];
   const agent = focus.type === "agent" && model.agents.find(a => a.id === focus.id);

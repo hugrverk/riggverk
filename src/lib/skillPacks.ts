@@ -44,7 +44,7 @@ export function editSelection(selected: Set<string>, saved: Set<string>, names: 
 
 export function packSelection(bundled: string[], choices: SkillChoices, packs: PackLibrary, draft: PackDraft | null) {
   const disabled = new Set(choices.disabled.map(entry => entry.name));
-  const held = packs.choices?.find(choice => choice.in_use && !packs.skills.some(skill =>
+  const held = packs.choices?.find(choice => choice.in_use && !disabled.has(choice.name) && !packs.skills.some(skill =>
     skill.name === choice.name && skill.pack === choice.pack && skill.state === "active",
   ));
   const toggle = bundledToggle(bundled, [...disabled], packs);
@@ -60,7 +60,20 @@ export function packSelection(bundled: string[], choices: SkillChoices, packs: P
     const active = by.filter(other => effective.has(other));
     return active.length ? [active.join(", ") + " → " + name] : [];
   });
-  return { saved, held, selected, ...presets, all: toggle.names, personal, effective, references };
+  return { saved, held, disabled, selected, ...presets, all: toggle.names, personal, effective, references };
+}
+
+/** A cached scan describes files. The saved choices, independent of any draft, decide which are disabled. */
+export function withSavedChoices(loads: EffectiveSkillLoads | null, disabled: ReadonlySet<string>): EffectiveSkillLoads | null {
+  if (!loads) return null;
+  return { ...loads, harnesses: loads.harnesses.map(harness => ({
+    ...harness,
+    skills: harness.skills.map(skill => {
+      const off = disabled.has(skill.name);
+      if (off === skill.flags.includes("disabled")) return skill;
+      return { ...skill, flags: off ? [...skill.flags, "disabled"] : skill.flags.filter(flag => flag !== "disabled") };
+    }),
+  })) };
 }
 
 /** A selection is intent, not the result of a runtime health check. */

@@ -291,6 +291,15 @@ describe("Setup health", () => {
     expect(health().queryByText(/outside selection|All selected/)).toBeNull();
   });
 
+  it("keeps a disabled replacement visible when its pack disappears before the scan refreshes", async () => {
+    sources!.packs!.choices!.push({ name: "s1", pack: "away", in_use: true });
+    const skillLoads = scan();
+    skillLoads.loads!.harnesses[0].skills.find(skill => skill.name === "s1")!.flags = [];
+    renderOverview({ ...initial(), skillLoads });
+    fireEvent.click(await health().findByRole("button", { name: /1 agent to review/ }));
+    expect(health().getByRole("button", { name: /Codex/ })).toHaveTextContent("2/2 found · 1 disabled on disk (s1)");
+  });
+
   it("counts the same extra name only once across agents and explains which file to inspect", async () => {
     const skillLoads = scan();
     const codex = skillLoads.loads!.harnesses[0];

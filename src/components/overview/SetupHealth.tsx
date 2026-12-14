@@ -5,7 +5,7 @@ import { HARNESS_LABELS } from "../../lib/harnessInstallation";
 import { plural } from "../../lib/plural";
 import type { SettingsSaveStatus } from "../../lib/settingsDraft";
 import { skillInventory } from "../../lib/skillHealth";
-import { packSelection } from "../../lib/skillPacks";
+import { packSelection, withSavedChoices } from "../../lib/skillPacks";
 import type { InstallAgent, SkillChoices } from "../../types";
 import { AgentIcon } from "../../ui/agentIcons";
 import { StateMark, type StatePillKind } from "../../ui/StatePill";
@@ -42,7 +42,7 @@ function report({ agents, sources, choices, loads, pending, saveStatus, savedAge
     return { message: "Saved selection unavailable. Check your settings and data folder." };
   }
 
-  const { effective, selected, personal, label, held } = packSelection(bundledNames, choices, packs, null);
+  const { effective, selected, personal, label, held, disabled } = packSelection(bundledNames, choices, packs, null);
   if (held) return { message: "Replacement unavailable · " + held.name + " · Check " + held.pack + " in Library → Packs." };
   const count = selected.size + " bundled" + (personal.length ? " + " + personal.length + " personal" : "");
   const preset = label === "All bundled" ? count : label + " · " + count;
@@ -54,8 +54,9 @@ function report({ agents, sources, choices, loads, pending, saveStatus, savedAge
     const sample = names.slice(0, 2).join(", ");
     return names.length + " " + title + " (" + sample + (names.length > 2 ? ", …" : "") + ")";
   };
+  const scans = withSavedChoices(loads.loads, disabled);
   const rows = agents.map((id): AgentCheck => {
-    const scan = loads.loads?.harnesses.find(h => h.harness === id);
+    const scan = scans?.harnesses.find(h => h.harness === id);
     const check = skillInventory(scan, effective);
     const folders = destinations[id];
     if (!folders || !check.complete) return { id, detail: "Not verified", state: "off", canInspect: !!folders };

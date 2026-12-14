@@ -83,19 +83,22 @@ describe("Library pack selection", () => {
     expect(packFileStatus(overviewOf({})).review).toBe(false);
   });
 
-  it("keeps disabled skills that are still on disk visible until the files change", () => {
+  it.each([true, false])("shows a disabled replacement still on disk with scan flag %s", flagged => {
     const skillLoads = skillLoadsOf({
       harnesses: [{
         harness: "codex", folders: [{ folder: "agents", path: "~/.agents/skills", exists: true }],
-        skills: [{ name: "retro", flags: ["disabled"], winner: 0, copies: [
+        skills: [{ name: "retro", flags: flagged ? ["disabled"] : [], winner: 0, copies: [
           { folder: "agents", path: "~/.agents/skills/retro", hash: "a", current: true, owner: "aw" },
         ] }],
       }], foreign_duplicates: [],
     });
-    const editor = { bundled, skillLoads, draft: null, onDraft: vi.fn(), onReview: vi.fn(), busy: false };
-    render(<SkillPacks editor={editor} choices={choices} packs={empty} />);
+    const skills = bundled.map(name => ({ name, id: name, description: name, path: "", group: "", category: "", risk: "", targets: [], related: [] }));
+    const editor = { bundled, skills, skillLoads, draft: null, onDraft: vi.fn(), onReview: vi.fn(), busy: false };
+    const packs = { ...empty, choices: [{ name: "retro", pack: "away", in_use: true }] };
+    render(<SkillPacks editor={editor} choices={choices} packs={packs} />);
     fireEvent.click(screen.getByRole("button", { name: "Codex, 1 still on disk" }));
     expect(screen.getByRole("button", { name: "Inspect retro · Still on disk" })).toBeVisible();
+    expect(screen.getByText(/^Context health ·/)).toBeVisible();
     expect(screen.queryByText(/Other names on disk/)).toBeNull();
   });
 
