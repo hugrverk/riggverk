@@ -5,7 +5,7 @@ describe("rules health", () => {
   it("measures the effective file and draft separately, including Unicode and mixed line endings", () => {
     expect(rulesHealth("A\r\nB", "\nÅ\n")).toEqual({
       effective: { lines: 4, bytes: 8 },
-      refinements: { lines: 2, bytes: 4 },
+      refinements: { lines: 2, bytes: 4, nonblank: 1 },
       findings: [],
       limited: false,
     });

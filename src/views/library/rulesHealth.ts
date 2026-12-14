@@ -58,7 +58,8 @@ function* instructions(text: string) {
 export function rulesHealth(before: string, draft: string) {
   if (before.length + draft.length > MAX_LENGTH) return null;
   const effective = measure(effectiveRulesText({ before }, draft));
-  const refinements = measure(draft.replace(/\r\n/g, "\n"));
+  const nonblank = draft.split(/\r\n?|\n/).filter(line => line.trim()).length;
+  const refinements = { ...measure(draft.replace(/\r\n/g, "\n")), nonblank };
   const findings: Finding[] = [];
   const exact = new Map<string, Reference>();
   const positive = new Map<string, Reference>();

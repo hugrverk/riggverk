@@ -36,8 +36,9 @@ interface RulesHealthProps {
   editor: RefObject<HTMLTextAreaElement | null>;
 }
 
-function size({ lines, bytes }: { lines: number; bytes: number }) {
-  return `${lines} ${lines === 1 ? "line" : "lines"} · ${bytes.toLocaleString()} ${bytes === 1 ? "byte" : "bytes"}`;
+function size({ lines, bytes, nonblank }: { lines: number; bytes: number; nonblank?: number }) {
+  const detail = nonblank !== undefined && nonblank < lines ? ` · ${nonblank} nonblank` : "";
+  return `${lines} ${lines === 1 ? "line" : "lines"}${detail} · ${bytes.toLocaleString()} ${bytes === 1 ? "byte" : "bytes"}`;
 }
 
 function RulesHealth({ before, draft, editor }: RulesHealthProps) {
