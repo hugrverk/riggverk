@@ -41,6 +41,29 @@ function open(onClose?: () => void) {
 }
 
 describe("WhatsNewOverlay", () => {
+  it.each([true, false])("preserves upgrade acknowledgement when both requests resolve (manual first %s)", async manualFirst => {
+    const onClose = vi.fn();
+    let finish!: () => void;
+    const archive = new Promise<void>(resolve => { finish = resolve; });
+    function Overlap() {
+      const { openWhatsNew } = useShellState();
+      return <button onClick={() => {
+        const manual = () => openWhatsNew({ releases: RELEASES });
+        const upgrade = () => openWhatsNew({ releases: RELEASES.slice(0, 1), onClose });
+        void archive.then(manualFirst ? manual : upgrade);
+        void archive.then(manualFirst ? upgrade : manual);
+      }}>Load both</button>;
+    }
+    renderInFrame(<Overlap />);
+    fireEvent.click(screen.getByText("Load both"));
+    await act(async () => { finish(); await archive; });
+    const dialog = screen.getByRole("dialog", { name: "What's new" });
+    expect(within(dialog).getAllByRole("region")).toHaveLength(2);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("lists each release as a section of labelled rows, newest first", () => {
     const { dialog } = open();
 
