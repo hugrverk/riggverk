@@ -106,12 +106,17 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
   return (
     <section className="skill-packs" aria-label="Skill selection">
       <div className="pack-heading pack-presets">
-        <h3 ref={heading} tabIndex={-1}>Bundled skills <span>{selection.label}</span></h3>
-        {presets.map(({ label, skills, active }) => (
-          <TButton keys={[]} key={label} disabled={busy || active} onClick={() => preset(skills)}>
-            {label} · {skills.length}
-          </TButton>
-        ))}
+        <h3 ref={heading} tabIndex={-1}>
+          Bundled skills
+          <span>{selection.label === "Custom" && "Custom · "}{selected.size} bundled · {personal.length} personal</span>
+        </h3>
+        <div className="pack-options" role="group" aria-label="Skill presets">
+          {presets.map(({ label, skills, active }) => (
+            <TButton keys={[]} key={label} pressed={active} disabled={busy || active} onClick={() => preset(skills)}>
+              {active && <span aria-hidden="true">✓ </span>}{label} · {skills.length}
+            </TButton>
+          ))}
+        </div>
       </div>
       <p className="pack-note">Standard includes Base, Frontend, Delivery and selected Specialist groups. Presets keep personal skills, rules and agent roles.</p>
       <div className="pack-layout">

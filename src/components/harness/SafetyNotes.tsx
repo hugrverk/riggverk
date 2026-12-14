@@ -43,7 +43,7 @@ function EnvDenySnippet() {
  */
 export function SafetyNotes({ verdict, notes, envDenySnippet = false }: SafetyNotesProps) {
   return (
-    <section className="hp-cell hp-span3 hp-safety" aria-label="Safety notes">
+    <section className="hp-cell hp-safety" aria-label="Safety notes">
       <div className="hp-safety-head">
         <b>Safety notes</b>
         <StatePill state="tip">Advice only</StatePill>

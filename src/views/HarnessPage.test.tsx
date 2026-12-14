@@ -149,10 +149,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("HarnessPage", () => {
-  it("shows the name with a mono line under it and a grid of cells, and leaves the run panel to the app frame", () => {
+  it("shows the name with a mono line under it and a list of surfaces, and leaves the run panel to the app frame", () => {
     renderCodex({ wsRunning: "update codex" });
     const page = surfaces();
-    expect(within(page).getByRole("heading", { name: "Codex" }).tagName).toBe("H4");
+    expect(within(page).getByRole("heading", { name: "Codex" }).tagName).toBe("H2");
     // Where it lives, how many skills it loads and what the runtime says, in one line.
     expect(page.querySelector(".hp-sub")!.textContent).toBe("~/.codex · approval on-request · sandbox workspace-write");
     expect(page.querySelector(".hp-grid")).not.toBeNull();
@@ -192,7 +192,7 @@ describe("HarnessPage", () => {
   it("says what the backend says in the cell, and why an off surface is off", () => {
     renderCodex();
     expect(cell("codex_rules").querySelector(".hp-ch b")!.textContent).toBe("update_available detail");
-    expect(cell("codex_config").querySelector(".hp-ch b")!.textContent).toBe("config.toml");
+    expect(cell("codex_config").querySelector(".hp-lbl code")!.textContent).toBe(".codex/config.toml");
     expect(cell("codex_config").textContent).toContain("Not managed. Turn on to let Riggverk manage it.");
     expect(cell("codex_agents").textContent).toContain("Checking…");
   });

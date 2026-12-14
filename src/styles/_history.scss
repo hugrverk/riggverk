@@ -2,7 +2,7 @@
    History page (Grafit 1A "Bläck"): every update, newest first.
 
      .hist-page               the page (data-pane-id="page"), scrolls on its own
-     .hist-head               the title and the mono uppercase sub line
+     .hist-head               the title and outcome filters
      .runs > .hist-run        a joined hairline list; each run is a button (.hist-run-h) over a receipt that folds open
                               (.hist-body, grid-template-rows 0fr to 1fr). Under motion subtle and off the fold is
                               instant (the token block turns that transition off); a collapsed receipt is also
@@ -32,11 +32,40 @@
 
 .hist-page:focus-visible { outline: none; }
 
-.hist-head { margin-bottom: 20px; }
+.hist-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.hist-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 0;
+
+  button {
+    background: none;
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    font: inherit;
+    padding: 6px 12px;
+    margin-right: -1px;
+    cursor: pointer;
+    transition: background-color var(--dur-state) var(--ease);
+  }
+
+  button:hover, button[aria-pressed="true"] { background: var(--bg-panel); color: var(--text); }
+  button[aria-pressed="true"] { z-index: 1; border-color: var(--text-muted); font-weight: 600; }
+  button:focus-visible { z-index: 2; }
+  span { font-family: var(--font-mono); color: var(--text-muted); margin-left: 4px; }
+}
 
 .hist-title {
   font-size: calc(var(--fs) * 1.85);
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
   color: var(--text-heading);
@@ -44,10 +73,7 @@
 
 .hist-sub {
   margin: 6px 0 0;
-  font-family: var(--font-mono);
-  font-size: max(10px, calc(var(--fs) * 0.77));
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
 }
 
@@ -58,24 +84,52 @@
   line-height: 1.5;
 }
 
+.hist-empty {
+  padding: 18px 0 18px 36px;
+  border-top: 1px solid var(--border);
+
+  h3 {
+    position: relative;
+    margin-bottom: 6px;
+    font-size: calc(var(--fs) + 2px);
+    font-weight: 600;
+  }
+
+  h3::before {
+    content: "";
+    position: absolute;
+    top: .36em;
+    left: -29px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1.5px dashed var(--text-muted);
+  }
+}
+
 /* ---- the joined list ---- */
 
 .runs {
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--border);
-  background: var(--bg-panel);
 }
 
-.hist-run + .hist-run { border-top: 1px solid var(--border); }
+.hist-run { border-top: 1px solid var(--border); }
+
+.hist-icons {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 35%;
+  gap: 8px;
+}
 
 .hist-run-h {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 11px 14px;
+  padding: 16px 4px 16px 0;
   border: 0;
   background: none;
   color: inherit;
@@ -84,7 +138,7 @@
   cursor: pointer;
 }
 
-.hist-run-h:hover { background: var(--bg-raised); }
+.hist-run-h:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .hist-run-h:focus-visible { outline-offset: -2px; }
 
 .hist-run-t {
@@ -94,10 +148,9 @@
 }
 
 .hist-run-t b {
+  font-size: calc(var(--fs) + 2px);
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .hist-run-t span {
@@ -142,9 +195,10 @@
   justify-items: start;
   min-height: 0;
   overflow: hidden;
-  padding: 0 14px;
+  padding: 0 20px;
+  background: var(--bg-panel);
 }
 
-.hist-run.is-open .hist-inner { padding-bottom: 14px; }
+.hist-run.is-open .hist-inner { padding-block: 16px; margin-bottom: 16px; }
 
 .hist-inner .receipt { justify-self: stretch; }

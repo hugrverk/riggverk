@@ -169,8 +169,8 @@ describe("App", () => {
       await waitFor(() => expect(commandCount(backend, "get_settings")).toBeGreaterThanOrEqual(1));
       fireEvent.click(screen.getByRole("button", { name: "Settings" }));
       const settings = await screen.findByRole("region", { name: "Settings" });
-      // The sidebar has a "Workspace" group too, so look inside the Settings page.
-      return within(await within(settings).findByRole("group", { name: "Workspace" }));
+      const workspace = await within(settings).findByRole("region", { name: "Workspace" });
+      return within(within(workspace).getByRole("group", { name: "Data folder" }));
     }
 
     beforeEach(() => {

@@ -224,7 +224,8 @@ kbd {
 }
 
 .cmdbox {
-  width: min(560px, 100%);
+  width: min(620px, 100%);
+  font-family: var(--font-sans);
   border: 1px solid var(--border-strong);
   background: var(--bg-raised);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
@@ -234,7 +235,7 @@ kbd {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 10px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -264,19 +265,21 @@ kbd {
   gap: 8px;
   align-items: center;
   width: 100%;
-  height: var(--lh);
-  padding: 0 10px;
+  min-height: calc(var(--lh) + 10px);
+  padding: 4px 14px;
   border: 0;
   background: none;
   color: var(--text);
   text-align: left;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
+.cmdbox .sug > :hover { background: var(--bg-panel); }
 .cmdbox .sug [aria-selected="true"] { background: var(--sel); color: var(--text-heading); }
 .cmdbox .sug .d { color: var(--text-muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; }
-.cmdbox .err { height: var(--lh); padding: 0 10px; color: var(--fail); }
+.cmdbox .sug [aria-selected="true"] .d { color: var(--text); }
+.cmdbox .err { min-height: var(--lh); padding: 4px 14px; overflow-wrap: anywhere; color: var(--fail); }
 
 /* ---- help overlay ---- */
 
@@ -299,24 +302,20 @@ kbd {
   border: 1px solid var(--border-strong);
   background: var(--bg-raised);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
-  padding: 12px 0 8px;
+  padding: 18px 8px 14px;
 }
 
-/* Section labels in the shell's label style: mono, small caps-ish, muted. */
 .help-overlay h2 {
-  padding: 0 14px 8px;
-  margin: 0 0 8px;
+  padding: 0 14px 12px;
+  margin-bottom: 12px;
   border-bottom: 1px solid var(--border);
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  color: var(--text-heading);
+  font: 600 calc(var(--fs) + 4px) var(--font-sans);
 }
 
 .help-cols {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 6px 20px;
 }
 

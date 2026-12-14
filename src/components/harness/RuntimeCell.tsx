@@ -29,7 +29,7 @@ export interface RuntimeCellProps {
  */
 export function RuntimeCell({ verdict, rows, children }: RuntimeCellProps) {
   return (
-    <section className="hp-cell hp-span3 hp-runtime" aria-label="Runtime">
+    <section className="hp-cell hp-runtime" aria-label="Runtime">
       <span className="hp-lbl">Runtime</span>
       <div className="hp-ch">
         <b className={toneClass(verdict.tone) || undefined}>{verdict.text}</b>

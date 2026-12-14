@@ -110,7 +110,9 @@ describe("Library pack selection", () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: /^Base only/ }));
     expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+    expect(screen.getByRole("button", { name: /^Base only/, pressed: true })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Standard/ }));
+    expect(screen.getByRole("button", { name: /^Standard/, pressed: true })).toBeTruthy();
     expect(screen.getByRole("status")).toHaveTextContent("Skill files not verified");
     fireEvent.click(screen.getByRole("button", { name: "Enable Specialist" }));
     expect(screen.getByRole("status")).toHaveTextContent("10 selected");

@@ -2,6 +2,7 @@ import { SkillPacks, type PackEditor } from "./library/SkillPacks";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ActionResult } from "../components/TerminalOutput";
 import { redactTerminalOutput } from "../lib/redactTerminalOutput";
+import { TButton } from "../ui/TButton";
 import { useShellState } from "../shell/ShellState";
 import type {
   AgentMetadataResponse,
@@ -224,19 +225,25 @@ export function LibraryView(props: LibraryViewProps) {
   const [rulesMode, setRulesMode] = useState<RulesMode>("refinements");
   /** The row (or group button) that opened the sheet, for focus to return to. */
   const returnKeyRef = useRef<string | null>(null);
-  const newDocOpenerRef = useRef<Element | null>(null);
-  const copyOpenerRef = useRef<Element | null>(null);
   /** The "Edit as my copy" dialog: the bundled skill, the name typed, the backend's refusal, and a copy under way. */
   const [copy, setCopy] = useState<{ source: string; name: string; error: string | null; busy: boolean } | null>(null);
   /** The "Import skill…" dialog, with the paths a drop opened it with. */
   const [importing, setImporting] = useState<{ dropped: DroppedPaths | null } | null>(null);
   /** The imported skill whose "Routing…" dialog is open. */
   const [routingName, setRoutingName] = useState<string | null>(null);
-  const routingOpenerRef = useRef<Element | null>(null);
   const [dragging, setDragging] = useState(false);
-  const importOpenerRef = useRef<Element | null>(null);
   const dropSeq = useRef(0);
   const searching = query.trim() !== "";
+
+  // A native modal makes its opener inert until React has removed the dialog.
+  const dialogOpenerRef = useRef<Element | null>(null);
+  const dialogOpen = props.showCreateDoc || !!copy || !!importing || !!routingName;
+  useLayoutEffect(() => {
+    if (dialogOpen) return;
+    const opener = dialogOpenerRef.current;
+    dialogOpenerRef.current = null;
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+  }, [dialogOpen]);
 
   const confirmLeave = async (): Promise<boolean> => (onConfirmLeave ? onConfirmLeave() : true);
 
@@ -404,9 +411,11 @@ export function LibraryView(props: LibraryViewProps) {
     void chooseTopic(topics[(index + delta + topics.length) % topics.length]!.id);
   };
 
-  const openNewDoc = async () => {
+  // WebKit can leave focus on the pane after a pointer click. Keyboard commands
+  // use the element that had focus before the asynchronous leave check.
+  const openNewDoc = async (opener = document.activeElement) => {
     if (!(await confirmLeave())) return;
-    newDocOpenerRef.current = document.activeElement;
+    dialogOpenerRef.current = opener;
     props.onSetCreateDocTitle("");
     props.onSetCreateDocSlug("");
     props.onSetShowCreateDoc(true);
@@ -414,15 +423,12 @@ export function LibraryView(props: LibraryViewProps) {
 
   const closeNewDoc = () => {
     props.onSetShowCreateDoc(false);
-    const opener = newDocOpenerRef.current;
-    newDocOpenerRef.current = null;
-    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
   };
 
   const createDoc = async () => {
     const id = await props.onCreateDoc();
     if (typeof id !== "string") return;
-    newDocOpenerRef.current = null;
+    dialogOpenerRef.current = null;
     returnKeyRef.current = `docs/doc:${id}`;
     setRulesMode("refinements");
     setSheet({ target: { kind: "doc", id }, title: props.createDocTitle.trim() || "New doc", topic: sourceType });
@@ -430,32 +436,26 @@ export function LibraryView(props: LibraryViewProps) {
 
   /** `source` is a bundled skill's name or an imported skill's id (`pack:imported/<name>`). */
   const openCopy = (source: string) => {
-    copyOpenerRef.current = document.activeElement;
+    dialogOpenerRef.current = document.activeElement;
     setCopy({ source, name: suggestedCopyName(source.replace(IMPORTED_SKILL_PREFIX, "")), error: null, busy: false });
   };
 
-  const openImport = (dropped: DroppedPaths | null = null) => {
-    importOpenerRef.current = document.activeElement;
+  const openImport = (dropped: DroppedPaths | null = null, opener = document.activeElement) => {
+    dialogOpenerRef.current = opener;
     setImporting({ dropped });
   };
 
   const openRouting = (name: string) => {
-    routingOpenerRef.current = document.activeElement;
+    dialogOpenerRef.current = document.activeElement;
     setRoutingName(name);
   };
 
   const closeRouting = () => {
     setRoutingName(null);
-    const opener = routingOpenerRef.current;
-    routingOpenerRef.current = null;
-    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
   };
 
   const closeImport = () => {
     setImporting(null);
-    const opener = importOpenerRef.current;
-    importOpenerRef.current = null;
-    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
   };
 
   // Paths dropped onto the window while the Packs topic (or the import dialog) is on show are previewed for import.
@@ -481,9 +481,6 @@ export function LibraryView(props: LibraryViewProps) {
   const closeCopy = () => {
     if (copy?.busy) return;
     setCopy(null);
-    const opener = copyOpenerRef.current;
-    copyOpenerRef.current = null;
-    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
   };
 
   const createCopy = async () => {
@@ -492,7 +489,7 @@ export function LibraryView(props: LibraryViewProps) {
     setCopy({ ...copy, busy: true, error: null });
     try {
       const made = await props.onCopySkill(source, name);
-      copyOpenerRef.current = null;
+      dialogOpenerRef.current = null;
       setCopy(null);
       // The new skill opens for editing; the bundled sheet it was made from is replaced.
       setSheet(null);
@@ -642,6 +639,30 @@ export function LibraryView(props: LibraryViewProps) {
     >
       <div className="lib-main" inert={sheet !== null}>
         <div className="lib-top">
+          <div className="lib-topics" role="tablist" aria-label="Library topics" onKeyDown={onTabKeyDown}>
+            {topics.map(topic => {
+              const attention = (topic.id === "rules" && rulesAttention) || (topic.id === "packs" && packsAttention);
+              const noteId = `${ids}-note-${topic.id}`;
+              return (
+                <button
+                  key={topic.id}
+                  type="button"
+                  role="tab"
+                  id={`${ids}-tab-${topic.id}`}
+                  className="lib-tab"
+                  aria-selected={selectedTab === topic.id}
+                  aria-controls={`${ids}-panel`}
+                  aria-describedby={attention ? noteId : undefined}
+                  tabIndex={focusTab === topic.id ? 0 : -1}
+                  data-pane-primary={focusTab === topic.id ? "" : undefined}
+                  onClick={() => void chooseTopic(topic.id)}
+                >
+                  {topic.label}
+                  {attention && <i className={topic.id === "rules" ? "lib-sq" : "lib-ring"} aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
           <input
             ref={searchRef}
             className="lib-search"
@@ -654,30 +675,6 @@ export function LibraryView(props: LibraryViewProps) {
             onChange={event => setQuery(event.target.value)}
             onKeyDown={onSearchKeyDown}
           />
-        </div>
-        <div className="lib-topics" role="tablist" aria-label="Library topics" onKeyDown={onTabKeyDown}>
-          {topics.map(topic => {
-            const attention = (topic.id === "rules" && rulesAttention) || (topic.id === "packs" && packsAttention);
-            const noteId = `${ids}-note-${topic.id}`;
-            return (
-              <button
-                key={topic.id}
-                type="button"
-                role="tab"
-                id={`${ids}-tab-${topic.id}`}
-                className="lib-tab"
-                aria-selected={selectedTab === topic.id}
-                aria-controls={`${ids}-panel`}
-                aria-describedby={attention ? noteId : undefined}
-                tabIndex={focusTab === topic.id ? 0 : -1}
-                data-pane-primary={focusTab === topic.id ? "" : undefined}
-                onClick={() => void chooseTopic(topic.id)}
-              >
-                {topic.label}
-                {attention && <i className={topic.id === "rules" ? "lib-sq" : "lib-ring"} aria-hidden="true" />}
-              </button>
-            );
-          })}
         </div>
         {/* What the marks on the tabs mean, for the tabs' accessible descriptions. */}
         {rulesAttention && <span id={`${ids}-note-rules`} className="visually-hidden">Needs your decision</span>}
@@ -705,7 +702,13 @@ export function LibraryView(props: LibraryViewProps) {
           )}
           {searching ? (
             results.length === 0 ? (
-              <p className="lib-empty" role="status">Nothing matches “{query.trim()}”.</p>
+              <div className="lib-empty">
+                <p role="status">Nothing matches “{query.trim()}”.</p>
+                <TButton keys={[]} onClick={() => {
+                  setQuery("");
+                  searchRef.current?.focus();
+                }}>Clear search</TButton>
+              </div>
             ) : (
               results.map(section => (
                 <div key={section.topic} className="lib-section">
@@ -729,10 +732,10 @@ export function LibraryView(props: LibraryViewProps) {
                 group={group}
                 scope={topicId}
                 onVerb={runVerb(topicId)}
-                onGroupAction={id => {
-                  if (id === "import-skill") openImport();
+                onGroupAction={(id, trigger) => {
+                  if (id === "import-skill") openImport(null, trigger);
                   else if (id === "disable-bundled" || id === "enable-bundled") void props.onSetBundledEnabled?.(id === "enable-bundled");
-                  else void openNewDoc();
+                  else void openNewDoc(trigger);
                 }}
               />
             ))

@@ -213,7 +213,10 @@ describe("Overview agents that are off", () => {
   it("lists the agents that are off and leads to Settings", () => {
     const { props: p } = renderOverview({ enabledHarnessIds: ["codex", "claude"] });
     const more = screen.getByRole("region", { name: "Agents that are off" });
-    expect(more.textContent).toContain("OpenCode, Antigravity, Grok Build desktop, Copilot, Pi, Kilo and Grok Build CLI are off.");
+    expect(within(more).getByText("7 off")).toBeTruthy();
+    for (const name of ["OpenCode", "Antigravity", "Grok Build desktop", "Copilot", "Pi", "Kilo", "Grok Build CLI"]) {
+      expect(within(more).getByText(name)).toBeTruthy();
+    }
     fireEvent.click(within(more).getByRole("button", { name: "Add agents…" }));
     expect(p.onNavigate).toHaveBeenCalledWith("settings");
   });

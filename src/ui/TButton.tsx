@@ -15,6 +15,8 @@ export interface TButtonProps {
   className?: string;
   /** The button opens and closes a region (a Compare fold-out): its state. Renders `aria-expanded`. */
   expanded?: boolean;
+  /** Whether this choice is active in a group of toggle buttons. */
+  pressed?: boolean;
   /** The id of the region `expanded` controls. Renders `aria-controls`. */
   controls?: string;
   onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
@@ -29,7 +31,7 @@ export interface TButtonProps {
  * action bar, a dialog footer, a result's rollback. A click leaves focus where it was (the pane that holds the keys keeps them), and a disabled
  * button stays focusable with its reason as the tooltip.
  */
-export function TButton({ keys, children, onClick, disabled = false, shortcut, variant, className, expanded, controls, onKeyDown, ref }: TButtonProps) {
+export function TButton({ keys, children, onClick, disabled = false, shortcut, variant, className, expanded, pressed, controls, onKeyDown, ref }: TButtonProps) {
   const isDisabled = disabled !== false;
   return (
     <button
@@ -39,6 +41,7 @@ export function TButton({ keys, children, onClick, disabled = false, shortcut, v
       aria-disabled={isDisabled || undefined}
       aria-keyshortcuts={shortcut}
       aria-expanded={expanded}
+      aria-pressed={pressed}
       aria-controls={controls}
       title={typeof disabled === "string" ? disabled : undefined}
       onMouseDown={event => event.preventDefault()}

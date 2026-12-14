@@ -94,6 +94,7 @@ export interface RowVerb {
 export type RowTagKind = "yours" | "riggverk" | "pack";
 
 export interface LibraryRow {
+  harness?: InstallAgent | null;
   key: string;
   name: string;
   /** One line of what it is. */
@@ -192,7 +193,7 @@ export function isRulesConflict(file: RulesFileSummary): boolean {
 function rulesRow(file: RulesFileSummary, input: Pick<LibraryModelInput, "canOpenHarness">): LibraryRow {
   const harness = harnessOfRulesSurface(file.surface);
   const target: OpenTarget = { kind: "rules", surface: file.surface };
-  const common = { key: targetKey(target), name: file.label, tag: { kind: "yours" as const, label: "yours" } };
+  const common = { harness, key: targetKey(target), name: file.label, tag: { kind: "yours" as const, label: "yours" } };
   const search = haystack(file.label, file.file, "rules", harness ?? undefined);
   if (isRulesConflict(file)) {
     return {

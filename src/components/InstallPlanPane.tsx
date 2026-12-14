@@ -129,7 +129,7 @@ function SummaryBand({
               <span className={`rv-mark rv-mark-${tile.kind === "unchanged" ? "unavailable" : tile.kind}`} aria-hidden="true" />
               {tile.label}
             </span>
-            <span className="plan-tile-s">{tile.sub}</span>
+            <span className="visually-hidden">{tile.sub}</span>
           </li>
         ))}
       </ul>
@@ -285,8 +285,15 @@ export function InstallPlanPane({
     const pane = document.querySelector(`[data-pane-id="${INSTALL_PLAN_PANE_ID}"]`);
     const free =
       !active || active === document.body || !active.isConnected || pane?.contains(active) === true || active.closest(".shell-chrome") !== null;
-    if (free) focusPaneById(INSTALL_PLAN_PANE_ID);
-  }, [open, status]);
+    if (free) {
+      focusPaneById(INSTALL_PLAN_PANE_ID);
+      // Focusing the table can scroll past the summary or the completed receipt in short windows.
+      const body = pane?.querySelector(".pane-body");
+      if (body) body.scrollTop = 0;
+      const split = pane?.querySelector(".plan-split");
+      if (split) split.scrollTop = 0;
+    }
+  }, [open, status, phase]);
 
   // When the review closes the page's own panes come back; hand them the keyboard instead of leaving it on the body.
   useEffect(

@@ -71,6 +71,28 @@ describe("HistoryView", () => {
     expect(screen.getByText("Every update, newest first")).toBeTruthy();
   });
 
+  it("filters by outcome without moving Undo or losing the expanded receipt", async () => {
+    history = [...history, entry("1792480000", { status: "failed" })];
+    renderHistory();
+    const items = await runs();
+    fireEvent.click(header(items[2]!));
+    const filters = within(screen.getByRole("group", { name: "Filter history" }));
+    for (const name of ["Undone 1", "Failed 1"]) {
+      const button = filters.getByRole("button", { name });
+      fireEvent.click(button);
+      expect(button).toHaveAttribute("aria-pressed", "true");
+      expect(await runs()).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Undo this update…" })).toBeNull();
+    }
+    fireEvent.click(filters.getByRole("button", { name: "Done 2" }));
+    const done = await runs();
+    expect(done).toHaveLength(2);
+    expect(header(done[1]!)).toHaveAttribute("aria-expanded", "true");
+    expect(within(done[0]!).getByRole("button", { name: "Undo this update…" })).toBeTruthy();
+    fireEvent.click(filters.getByRole("button", { name: "All 4" }));
+    expect(await runs()).toHaveLength(4);
+  });
+
   it("opens a run to its receipt and closes it again", async () => {
     renderHistory();
     const items = await runs();

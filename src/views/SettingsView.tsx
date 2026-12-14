@@ -27,6 +27,7 @@ import {
 import type { AppUpdate } from "../hooks/useAppUpdate";
 import type { AppSettings, UpdateCheckChoice } from "../types";
 import type { InstallAgent } from "../types";
+import { AgentIcon } from "../ui/agentIcons";
 import { BindingButton } from "../ui/BindingButton";
 import { Pane } from "../ui/Pane";
 import { Switch } from "../ui/Switch";
@@ -128,7 +129,7 @@ function SettingRow({
   children,
 }: {
   labelId: string;
-  label: string;
+  label: ReactNode;
   /** A quiet tag after the label (an agent's "Best effort"); not part of the label's id text. */
   tag?: string;
   /** Control under the label instead of beside it (a path, a status). */
@@ -155,12 +156,16 @@ function SettingRow({
  * `j`/`k` rows: an element marked `data-setting-row` is one setting and its `data-setting-stop` descendant is the
  * control that takes focus (the roving tab stop of a segmented control, the hex field of a colour row); a row of
  * plain buttons (the workspace reset) lands on its first button.
- * Moves focus to the next/previous row inside the pane that holds focus.
  */
 function focusSettingRow(from: Element | null, step: 1 | -1): boolean {
   const pane = from?.closest<HTMLElement>("[data-pane-id]");
   if (!pane) return false;
-  const rows = Array.from(pane.querySelectorAll<HTMLElement>("[data-setting-row]"));
+  // App, agents and workspace remain one keyboard sequence across their pane boundaries.
+  const root = pane.closest(".settings-screen");
+  if (!root) return false;
+  const rows = pane.dataset.paneId === "settings-appearance"
+    ? Array.from(pane.querySelectorAll<HTMLElement>("[data-setting-row]"))
+    : Array.from(root.querySelectorAll<HTMLElement>('[data-pane-id]:not([data-pane-id="settings-appearance"]) [data-setting-row]'));
   const current = from?.closest<HTMLElement>("[data-setting-row]") ?? null;
   const index = current ? rows.indexOf(current) : -1;
   const next = rows[index === -1 ? (step === 1 ? 0 : rows.length - 1) : index + step];
@@ -324,7 +329,8 @@ function ColorField({
   );
 }
 
-const SETTINGS_PANES = ["settings-appearance", "settings-app"] as const;
+const APP_PANES = ["settings-app", "settings-agents", "settings-workspace"] as const;
+const SETTINGS_PANES = ["settings-appearance", ...APP_PANES] as const;
 
 export function SettingsView({
   appSettings,
@@ -421,8 +427,6 @@ export function SettingsView({
     });
   };
 
-  // `R` works from both panes (the workspace row is in the app pane, but the appearance pane has the initial
-  // focus) and is offered from both.
   const workspaceBindings: Binding[] = SETTINGS_PANES.map(paneId => ({
     id: `settings.workspace.reset.${paneId}`,
     keys: "R",
@@ -446,22 +450,20 @@ export function SettingsView({
       when: () => !!appSettings,
       run: () => void runReset(),
     },
-    {
-      id: "settings.retry",
+    ...APP_PANES.map((paneId): Binding => ({
+      id: `settings.retry.${paneId}`,
       keys: "s",
       title: "Retry saving settings",
       hint: "retry save",
       scope: "pane",
-      paneId: "settings-app",
+      paneId,
       when: () => (showRetry ? (colorsValid ? true : "fix the invalid colors first") : false),
       run: () => {
         if (!showRetry || !colorsValid) return false;
         onRetrySave?.();
       },
-    },
+    })),
   ];
-  // Row movement is active anywhere inside the settings screen, in both panes; the rows are not a listbox, so
-  // a list's generic `j k move` hint does not apply and each pane hints the keys itself.
   const rowBindings: Binding[] = SETTINGS_PANES.flatMap(paneId =>
     (["next", "prev"] as const).map((direction): Binding => ({
       id: `settings.row.${direction}.${paneId}`,
@@ -647,7 +649,6 @@ export function SettingsView({
         </div>
       </Pane>
       <Pane id="settings-app" title="App" label="App" className="pane-flat">
-        <h3 className="sgroup">Startup</h3>
         <SettingRows label="Startup settings">
           <SettingRow labelId={labelId("landing")} label="Landing page">
             <Segmented
@@ -685,7 +686,13 @@ export function SettingsView({
             </p>
           </>
         )}
-        <h3 className="sgroup">Agents</h3>
+      </Pane>
+      <Pane
+        id="settings-agents"
+        title="Agents"
+        className="pane-flat"
+        meta={<span>{appSettings.enabled_harness_ids.length} of {HARNESS_NAV_ORDER.length} enabled</span>}
+      >
         <SettingRows label="Enabled agents">
           {HARNESS_NAV_ORDER.map(harness => {
             const enabled = appSettings.enabled_harness_ids.includes(harness);
@@ -693,7 +700,7 @@ export function SettingsView({
               <SettingRow
                 key={harness}
                 labelId={labelId(`harness-${harness}`)}
-                label={HARNESS_LABELS[harness]}
+                label={<><AgentIcon harness={harness} size={17} decorative />{HARNESS_LABELS[harness]}</>}
                 tag={supportTier(harness) === "best_effort" ? BEST_EFFORT_LABEL : undefined}
               >
                 <div className="setting-switch" data-setting-row="">
@@ -707,9 +714,10 @@ export function SettingsView({
           })}
         </SettingRows>
         <p className="setting-note c-dim">Turning an agent off hides its page and stops new writes. Files stay.</p>
-        <h3 className="sgroup">Workspace</h3>
+      </Pane>
+      <Pane id="settings-workspace" title="Workspace" className="pane-flat">
         <SettingRows label="Workspace and autosave">
-          <SettingRow labelId={labelId("workspace")} label="Workspace" stacked>
+          <SettingRow labelId={labelId("workspace")} label="Data folder" stacked>
             <div role="group" aria-labelledby={labelId("workspace")}>
               <div className="setting-path">{shownWorkspacePath}</div>
               <div className="setting-line" data-setting-row={onResetWorkspace ? "" : undefined}>
@@ -743,7 +751,7 @@ export function SettingsView({
               )}
             </div>
             <div className="tbtn-row setting-actions">
-              <BindingButton binding={bindings.find(binding => binding.id === "settings.retry")!} />
+              <BindingButton binding={bindings.find(binding => binding.id === "settings.retry.settings-workspace")!} />
             </div>
           </SettingRow>
         </SettingRows>
