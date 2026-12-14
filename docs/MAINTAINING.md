@@ -99,6 +99,17 @@ The harness list lives in several places no compiler connects: `HarnessId` and t
 
 ### Check what the harnesses list
 
+After a client upgrade, record the installed version, the relevant official documentation and a local result separately. Use these checks before changing a default.
+
+| Client | Check | Evidence to keep |
+|---|---|---|
+| [Codex](https://developers.openai.com/codex/skills/) | Compare the default list, descriptions enabled, and a small budget. | Visible names, explicit-only exclusions and prompt growth. |
+| [Claude Code](https://code.claude.com/docs/en/skills) | Compare `/context` in isolated homes with different window sizes. | Names with full or shortened descriptions. A listing says nothing about task success. |
+| [OpenCode](https://opencode.ai/docs/skills/) | Run the listing probe below, the optional live agent check in APP_RELEASE_SMOKE.md and `python3 scripts/validate_opencode_permissions.py --opencode2 /path/to/opencode` for 2.x. | Version, discovered IDs, source priority and permission decisions. The shell checks replay recorded scanner output. |
+| [Antigravity](https://antigravity.google/docs/skills/) | Check App, CLI and IDE separately in isolated profiles. Put one unique skill in each global folder and one shared name with distinct descriptions in both. | Which names and descriptions appear in each client. Record any untested client. Keep diagnostics separate from installation and cleanup. |
+
+On OpenCode 2, the listing probe now tests competing directory IDs with distinct display names. It checks each root independently before comparing the winners. No ongoing monitoring or agent turn runs in the app.
+
 Before a release and after upgrading a harness, run `python3 scripts/kit_listing_probe.py`. It runs Claude Code, Codex, OpenCode and Kilo from a throwaway home with a placeholder key and no model call, and reports per skill whether the description is listed in full, plus what the kit adds to the always-loaded prompt. OpenCode 1.x answers `opencode debug skill`; OpenCode 2.x has no such command, so the probe starts `opencode serve` on a free local port with a random password, reads the server's skill list and stops the server. Harnesses can still contact their vendors for catalogs and telemetry. It stays out of `release-check.sh`, because it depends on the installed harnesses.
 
 - Codex shows the prompt itself. Claude Code shows token estimates, so "full" there means about the size of the description. OpenCode and Kilo show what they discovered, not what reaches the prompt.
