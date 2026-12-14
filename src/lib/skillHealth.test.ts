@@ -45,7 +45,10 @@ describe("skill health", () => {
 
   it("counts source characters once, includes personal replacements and finds repeated descriptions", () => {
     const skills = [skill("grill-me"), skill("a", "🎯"), skill("b", " 🎯 "), skill("c", "")];
-    expect(listingEstimate("codex", skills)).toEqual({ characters: 5, explicit: 1, missing: ["c"], repeated: [["a", "b"]] });
+    expect(listingEstimate("codex", skills)).toEqual({
+      characters: 5, explicit: 1, missing: ["c"], repeated: [["a", "b"]],
+      largest: [{ name: "a", size: 2 }, { name: "b", size: 2 }, { name: "c", size: 1 }],
+    });
     expect(listingEstimate("claude", skills).explicit).toBe(0);
     expect(listingEstimate("codex", [{ ...skill("grill-me"), packState: "active" }]).explicit).toBe(0);
   });

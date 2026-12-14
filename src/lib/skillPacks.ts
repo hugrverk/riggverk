@@ -44,6 +44,9 @@ export function editSelection(selected: Set<string>, saved: Set<string>, names: 
 
 export function packSelection(bundled: string[], choices: SkillChoices, packs: PackLibrary, draft: PackDraft | null) {
   const disabled = new Set(choices.disabled.map(entry => entry.name));
+  const held = packs.choices?.find(choice => choice.in_use && !packs.skills.some(skill =>
+    skill.name === choice.name && skill.pack === choice.pack && skill.state === "active",
+  ));
   const toggle = bundledToggle(bundled, [...disabled], packs);
   const saved = new Set(toggle.enabled);
   const selected = new Set(saved);
@@ -57,7 +60,7 @@ export function packSelection(bundled: string[], choices: SkillChoices, packs: P
     const active = by.filter(other => effective.has(other));
     return active.length ? [active.join(", ") + " → " + name] : [];
   });
-  return { saved, selected, ...presets, all: toggle.names, personal, effective, references };
+  return { saved, held, selected, ...presets, all: toggle.names, personal, effective, references };
 }
 
 /** A selection is intent, not the result of a runtime health check. */

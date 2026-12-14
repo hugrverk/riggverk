@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { PackLibrary, SkillChoices } from "../../types";
+import type { PackLibrary, SkillChoices, SkillSummary } from "../../types";
 import { optionalSkills } from "../../lib/builtInPacks";
 import { installationStatus, overviewOf, skillLoadsOf, surfaceStatus } from "../../test/pageFixtures";
 import { packFileStatus, type PackDraft } from "../../lib/skillPacks";
@@ -19,12 +19,62 @@ const choices: SkillChoices = {
   destinations: { codex: ["~/.agents/skills"], opencode: ["~/.agents/skills"], claude: ["~/.claude/skills"] },
 };
 
-function Harness({ current = choices, packs = empty }: { current?: SkillChoices; packs?: PackLibrary }) {
+function Harness({ current = choices, packs = empty, skills }: { current?: SkillChoices; packs?: PackLibrary; skills?: SkillSummary[] }) {
   const [draft, onDraft] = useState<PackDraft | null>(null);
-  return <SkillPacks editor={{ bundled, draft, onDraft, onReview: vi.fn(), busy: false }} choices={current} packs={packs} />;
+  return <SkillPacks editor={{ bundled, skills, draft, onDraft, onReview: vi.fn(), busy: false }} choices={current} packs={packs} />;
 }
 
 describe("Library pack selection", () => {
+  it("compares the same personal replacement across presets and tests a budget without saving", () => {
+    const packs: PackLibrary = {
+      ...empty, packs: [{ name: "mine", state: "ok", reason: "", forgettable: false }],
+      skills: [{ id: "pack:mine/grill-me", name: "grill-me", description: "🎯", pack: "mine", state: "active", reason: "", path: "" }],
+      choices: [{ name: "grill-me", pack: "mine", in_use: true }],
+    };
+    const catalog = bundled.map(name => ({ name, id: name, description: "A", path: "", group: "", category: "", risk: "", targets: [], related: [] }));
+    const skills: SkillSummary[] = [...catalog, { ...catalog[0], id: "pack:mine/grill-me", description: "🎯", packState: "active" }];
+    render(<Harness skills={skills} packs={packs} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Codex,/ }));
+    fireEvent.click(screen.getByText("Context health · 26 characters"));
+    const budget = screen.getByRole("textbox", { name: /Test budget/ });
+    fireEvent.change(budget, { target: { value: "-7" } });
+    expect(budget).toHaveAttribute("aria-invalid", "true");
+    fireEvent.change(budget, { target: { value: "25" } });
+    expect(budget).toHaveAccessibleDescription("1 character over the test budget.");
+    expect(screen.queryByRole("button", { name: "Review selection" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Base only/ }));
+    expect(screen.getByText("Draft · -8 characters vs saved")).toBeVisible();
+    expect(budget).toHaveAccessibleDescription("7 characters under the test budget.");
+    fireEvent.click(screen.getByRole("button", { name: "Discard selection" }));
+    expect(budget).toHaveAccessibleDescription("1 character over the test budget.");
+    fireEvent.click(screen.getByRole("button", { name: /^Claude,/ }));
+    fireEvent.click(screen.getByText("Context health · 26 characters"));
+    expect(screen.getByRole("textbox", { name: /Test budget/ })).toHaveValue("");
+    expect(screen.getByText(/Check \/doctor/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /^Specialist,/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Enable Specialist" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Codex,/ }));
+    fireEvent.click(screen.getByText(/^Context health/));
+    expect(screen.getByRole("textbox", { name: /Test budget/ })).toHaveValue("25");
+  });
+
+  it("does not compute a complete cost for a missing personal replacement", () => {
+    const packs = { ...empty, choices: [{ name: "grill-me", pack: "mine", in_use: true }] };
+    render(<Harness packs={packs} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Codex,/ }));
+    expect(screen.getByText(/Check the replacement for grill-me/)).toBeVisible();
+  });
+
+  it("withholds the estimate when duplicate sources mask a missing selected name", () => {
+    const skills = ["grill-me", "grill-me", "handoff"].map(name => ({
+      name, id: name, description: "A", path: "", group: "", category: "", risk: "", targets: [], related: [],
+    }));
+    render(<Harness skills={skills} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Codex,/ }));
+    expect(screen.getByText(/Context health unavailable/)).toBeVisible();
+    expect(screen.queryByText(/Listing estimate/)).toBeNull();
+  });
+
   it("keeps actionable results when one client failed or another check returned current", () => {
     const codex = installationStatus("current", [surfaceStatus("skills", "current")]);
     const claude = installationStatus("conflict", [surfaceStatus("skills", "conflict")]);

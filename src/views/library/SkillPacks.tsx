@@ -4,11 +4,12 @@ import type { FlowRef } from "../../lib/flowModel";
 import { editSelection, packFileStatus, packFlow, packSelection, SPECIALIST, type PackDraft } from "../../lib/skillPacks";
 import type { InstallationOverview } from "../../hooks/useInstallationOverview";
 import type { EffectiveSkillLoadsState } from "../../hooks/useEffectiveSkillLoads";
+import { ContextHealth } from "./ContextHealth";
 import { AgentSkills, SkillDetail } from "./SkillHealth";
 import { plural } from "../../lib/plural";
 import { Switch } from "../../ui/Switch";
 import { TButton } from "../../ui/TButton";
-import type { PackLibrary, SkillChoices, SkillSummary } from "../../types";
+import type { InstallAgent, PackLibrary, SkillChoices, SkillSummary } from "../../types";
 
 export interface PackEditor {
   bundled: string[];
@@ -25,6 +26,7 @@ export interface PackEditor {
 
 export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; choices: SkillChoices; packs: PackLibrary }) {
   const [focus, setFocus] = useState<FlowRef>(editor.initialFocus ?? { type: "source", id: SPECIALIST });
+  const [budgets, setBudgets] = useState<Partial<Record<InstallAgent, string>>>({});
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [inspected, setInspected] = useState<string | null>(null);
@@ -123,7 +125,7 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
         <div>
           <div className="pack-caption"><span>Sources</span><span>Enabled agents</span></div>
           <FlowMap model={model} selected={focus} onSelect={choose} live={null} liveFiles={0} room={320} />
-          <p className="pack-note">{plural(model.agents.length, "agent")} · {plural(folders, "skill folder")}. Select an agent or skill name to inspect its files.</p>
+          <p className="pack-note">{plural(model.agents.length, "agent")} · {plural(folders, "skill folder")}. Select an agent to compare context costs or a skill to inspect its files.</p>
           <p className="pack-note">Dashes show pending changes or missing files. Dots mark inactive paths.</p>
         </div>
         <div className="pack-inspector" ref={inspector} tabIndex={-1} role="region" aria-label="Pack details">
@@ -132,8 +134,10 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
             <SkillDetail name={inspected} skill={catalog.find(s => s.name === inspected)} selected={selection.effective.has(inspected)}
               agents={model.agents} loads={loads} pending={pending} />
           </> : agent ? <AgentSkills key={agent.id} agent={agent.id} folders={destinations[agent.id] ?? []} selected={selection.effective}
-            skills={catalog.filter(s => selection.effective.has(s.name))} loads={loads} pending={pending} inspect={inspect}
-            query={filter} onQuery={setFilter} /> : <>
+            loads={loads} pending={pending} inspect={inspect} query={filter} onQuery={setFilter}>
+            <ContextHealth agent={agent.id} catalog={catalog} selection={selection} draft={!!draft}
+              budget={budgets[agent.id] ?? ""} onBudget={value => setBudgets(previous => ({ ...previous, [agent.id]: value }))} />
+          </AgentSkills> : <>
             <div className="pack-heading"><h3>{source.label}</h3>
               {builtIn && !filter.trim() && names.length > 0 && <TButton keys={[]} disabled={busy} onClick={() => toggle(names)}>
                 {names.every(n => selected.has(n)) ? "Disable" : "Enable"} {source.label}

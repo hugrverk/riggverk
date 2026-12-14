@@ -1,6 +1,7 @@
+import type { ReactNode } from "react";
 import type { FlowAgent } from "../../lib/flowModel";
 import { HARNESS_LABELS } from "../../lib/harnessInstallation";
-import { copyState, folderCheck, invocation, listingEstimate, needsReview, skillInventory } from "../../lib/skillHealth";
+import { copyState, folderCheck, invocation, needsReview, skillInventory } from "../../lib/skillHealth";
 import { plural } from "../../lib/plural";
 import type { EffectiveSkillLoads, InstallAgent, SkillLoad, SkillSummary } from "../../types";
 
@@ -56,25 +57,11 @@ export function SkillDetail({ name, skill, selected, agents, loads, pending }: H
   </>;
 }
 
-function ContextEstimate({ agent, skills }: { agent: InstallAgent; skills: SkillSummary[] }) {
-  const { characters, missing, repeated, explicit } = listingEstimate(agent, skills);
-  return <details className="skill-context">
-    <summary>Listing estimate · {characters.toLocaleString("en-US")} characters</summary>
-    <p>Selected names and descriptions before client limits. File paths, other sources and skill bodies are excluded.</p>
-    {explicit > 0 && <p>{plural(explicit, "explicit-only skill")} excluded from automatic matching.</p>}
-    {agent === "codex" && <p>Codex may list only names and paths. Its default budget is 2% of the context window, or 8,000 characters if unknown. Check /skills and skills.max_context_tokens.</p>}
-    {agent === "claude" && <p>Claude Code defaults to 1% of the context window. Check /context for actual usage and /skill-doctor for rarely used skills.</p>}
-    {agent === "opencode" && <p>OpenCode 2 can hide a skill from automatic matching with metadata.opencode/autoinvoke set to false.</p>}
-    {!!missing.length && <p>Missing descriptions · {missing.join(", ")}</p>}
-    {repeated.map(group => <p key={group[0]}>Same description · {group.join(", ")}</p>)}
-  </details>;
-}
-
-export function AgentSkills({ agent, folders, selected, skills, loads, pending, inspect, query, onQuery }: HealthProps & {
+export function AgentSkills({ agent, folders, selected, children, loads, pending, inspect, query, onQuery }: HealthProps & {
   agent: InstallAgent;
   folders: string[];
   selected: ReadonlySet<string>;
-  skills: SkillSummary[];
+  children: ReactNode;
   inspect: (name: string) => void;
   query: string;
   onQuery: (value: string) => void;
@@ -107,7 +94,7 @@ export function AgentSkills({ agent, folders, selected, skills, loads, pending, 
     {!!remaining.length && <p>{plural(remaining.length, "disabled skill")} still on disk.</p>}
     {!!extra.length && <p>{plural(extra.length, "other name")} outside your selection. Expand the list below to inspect the files.</p>}
     {harness?.folders.map(folder => folder.note && <p key={folder.folder}>{folder.path} · {folder.note}</p>)}
-    {skills.length === names.length && names.length > 0 && <ContextEstimate agent={agent} skills={skills} />}
+    {children}
     <input type="search" className="lib-input" aria-label="Filter skill health" placeholder="Filter skills" value={query} onChange={event => onQuery(event.target.value)} />
     {!names.some(matches) && !extra.some(matches) && !remaining.some(matches) && <p>No matching skills.</p>}
     {remaining.some(matches) && <>

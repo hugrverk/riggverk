@@ -42,11 +42,8 @@ function report({ agents, sources, choices, loads, pending, saveStatus, savedAge
     return { message: "Saved selection unavailable. Check your settings and data folder." };
   }
 
-  const held = packs.choices?.find(choice => choice.in_use && !packs.skills.some(skill =>
-    skill.name === choice.name && skill.pack === choice.pack && skill.state === "active",
-  ));
+  const { effective, selected, personal, label, held } = packSelection(bundledNames, choices, packs, null);
   if (held) return { message: "Replacement unavailable · " + held.name + " · Check " + held.pack + " in Library → Packs." };
-  const { effective, selected, personal, label } = packSelection(bundledNames, choices, packs, null);
   const count = selected.size + " bundled" + (personal.length ? " + " + personal.length + " personal" : "");
   const preset = label === "All bundled" ? count : label + " · " + count;
   if (loads.error || !loads.loads) return { message: "Skill files not verified. Use Check to try again." };

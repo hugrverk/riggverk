@@ -16,6 +16,7 @@ export function invocation(agent: InstallAgent, name: string, personal: boolean)
 
 /** Counts only source text that the Library already has. A model's actual usage is session-specific. */
 export function listingEstimate(agent: InstallAgent, skills: readonly SkillSummary[]) {
+  const entries: { name: string; size: number }[] = [];
   let characters = 0;
   let explicit = 0;
   const descriptions = new Map<string, string[]>();
@@ -26,7 +27,9 @@ export function listingEstimate(agent: InstallAgent, skills: readonly SkillSumma
       continue;
     }
     const description = skill.description.trim();
-    characters += Array.from(skill.name).length + Array.from(description).length;
+    const size = Array.from(skill.name).length + Array.from(description).length;
+    characters += size;
+    entries.push({ name: skill.name, size });
     if (!description) missing.push(skill.name);
     else {
       const key = description.toLowerCase().replace(/\s+/g, " ");
@@ -35,7 +38,8 @@ export function listingEstimate(agent: InstallAgent, skills: readonly SkillSumma
       descriptions.set(key, names);
     }
   }
-  return { characters, explicit, missing, repeated: [...descriptions.values()].filter(names => names.length > 1) };
+  const largest = entries.sort((a, b) => b.size - a.size).slice(0, 3);
+  return { characters, explicit, missing, largest, repeated: [...descriptions.values()].filter(names => names.length > 1) };
 }
 
 function matchingOriginal(load: SkillLoad, index: number) {
