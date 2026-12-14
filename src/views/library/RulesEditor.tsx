@@ -1,10 +1,11 @@
-import { useId, useMemo } from "react";
+import { useId, useMemo, useRef, type RefObject } from "react";
 import { DiffView } from "../../components/DiffView";
 import { HARNESS_LABELS } from "../../lib/harnessInstallation";
 import { CONFLICT_TEXT } from "../../lib/rulesView";
 import type { InstallAgent } from "../../types";
 import { TButton } from "../../ui/TButton";
 import type { LibraryEntry } from "./entry";
+import { rulesHealth } from "./rulesHealth";
 import { effectiveRulesText, overrideHint, refinementsDiff, refinementsEndingsNote, sharedHeadings } from "./rulesText";
 
 export type RulesMode = "refinements" | "effective" | "diff";
@@ -27,6 +28,65 @@ interface RulesEditorProps {
 
 function harnessName(harness: InstallAgent | null): string {
   return harness ? HARNESS_LABELS[harness] : "harness";
+}
+
+interface RulesHealthProps {
+  before: string;
+  draft: string;
+  editor: RefObject<HTMLTextAreaElement | null>;
+}
+
+function size({ lines, bytes }: { lines: number; bytes: number }) {
+  return `${lines} ${lines === 1 ? "line" : "lines"} · ${bytes.toLocaleString()} ${bytes === 1 ? "byte" : "bytes"}`;
+}
+
+function RulesHealth({ before, draft, editor }: RulesHealthProps) {
+  const health = useMemo(() => rulesHealth(before, draft), [before, draft]);
+
+  function selectLine(line: number) {
+    const field = editor.current;
+    if (!field) return;
+    // The textarea normalises CRLF to LF, so use its own offsets.
+    const text = field.value;
+    let start = 0;
+    for (let i = 1; i < line; i++) start = text.indexOf("\n", start) + 1;
+    const end = text.indexOf("\n", start);
+    field.focus();
+    field.setSelectionRange(start, end < 0 ? text.length : end);
+  }
+
+  return (
+    <details className="rules-health">
+      <summary>
+        Rules health
+        {health && health.findings.length > 0 && <span> · {health.findings.length}{health.limited && "+"} to review</span>}
+      </summary>
+      {!health ? (
+        <p>File too large for local checks.</p>
+      ) : (
+        <>
+          <p>Effective file · {size(health.effective)}<br />Draft · {size(health.refinements)}</p>
+          {health.findings.length ? (
+            <>
+              <p>A refinement can intentionally override an earlier rule.</p>
+              <ul>
+                {health.findings.map(({ line, earlier, kind }) => (
+                  <li key={line}>
+                    <button type="button" onClick={() => selectLine(line)}>Draft line {line}</button>
+                    {" · "}{kind === "duplicate" ? "Duplicate instruction" : "Possible contradiction"}
+                    {" · "}{earlier.source === "draft" ? "draft" : "file"} line {earlier.line}
+                  </li>
+                ))}
+              </ul>
+              {health.limited && <p>Showing the first {health.findings.length} matches.</p>}
+            </>
+          ) : (
+            <p>No exact repeats or direct opposites found in simple English instructions.</p>
+          )}
+        </>
+      )}
+    </details>
+  );
 }
 
 /** The file of a rules conflict is read-only: what is wrong, where it is decided, and the file as it is on disk. */
@@ -75,6 +135,7 @@ function ConflictCard({ entry, onOpenHarness }: { entry: RulesEntry; onOpenHarne
 export function RulesEditor({ entry, mode, onMode, onOpenHarness }: RulesEditorProps) {
   const { file, harness, conflict } = entry.rules;
   const ids = useId();
+  const editor = useRef<HTMLTextAreaElement>(null);
   const effective = useMemo(() => effectiveRulesText(file, entry.draft), [file, entry.draft]);
   const diff = useMemo(() => refinementsDiff(file, entry.draft), [file, entry.draft]);
   const endingsNote = useMemo(() => refinementsEndingsNote(file, entry.draft), [file, entry.draft]);
@@ -120,8 +181,10 @@ export function RulesEditor({ entry, mode, onMode, onOpenHarness }: RulesEditorP
                 <pre className="lib-pre is-dim" tabIndex={0} aria-label="Managed base">{file.before}</pre>
               </details>
             )}
+            <RulesHealth key={`health:${entry.id}`} before={file.before} draft={entry.draft} editor={editor} />
             <label className="lib-label" htmlFor={`${ids}-ta`}>your refinements · below END</label>
             <textarea
+              ref={editor}
               id={`${ids}-ta`}
               key={entry.id}
               className="lib-textarea"
