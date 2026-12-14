@@ -29,6 +29,23 @@ pub fn try_acquire_setup_mutation_guard() -> Result<SetupMutationGuard, String> 
     }
 }
 
+/// Let another test finish, but report a stuck guard instead of hanging the suite.
+#[cfg(test)]
+pub(crate) fn hold_for_test() -> SetupMutationGuard {
+    use std::time::{Duration, Instant};
+    let started = Instant::now();
+    loop {
+        if let Ok(guard) = try_acquire_setup_mutation_guard() {
+            return guard;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "timed out waiting for the setup mutation guard"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
