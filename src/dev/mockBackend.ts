@@ -1970,32 +1970,36 @@ function extraSkillCopies(): NamedCopy[] {
   ];
 }
 
-function skillFlags(harness: InstallAgent, copies: readonly SkillCopy[]): SkillLoadFlag[] {
+function skillFlags(harness: InstallAgent, copies: readonly SkillCopy[], major: number | null): SkillLoadFlag[] {
   if (copies.length < 2) return [];
   if (copies.some(copy => copy.owner === "foreign")) return ["foreign_copy"];
   if (harness === "codex") return ["plain_mention_ambiguous"];
   if (harness === "cursor") return ["possible_duplicate"];
-  if (harness === "opencode") return [copies.every(copy => copy.hash === copies[0].hash) ? "duplicate_identical" : "winner_nondeterministic"];
+  if (harness === "opencode") {
+    if (copies.every(copy => copy.hash === copies[0].hash)) return ["duplicate_identical"];
+    return [major === 2 ? "shadowed_by_folder_order" : major === 1 ? "winner_nondeterministic" : "precedence_unknown"];
+  }
   if (harness === "antigravity" && copies.some(copy => copy.folder === "antigravity_cli") && copies.some(copy => copy.hash !== copies[0].hash)) return ["precedence_unknown"];
   if (isLightAgent(harness)) return [copies.every(copy => copy.hash === copies[0].hash) ? "duplicate_identical" : "shadowed_by_folder_order"];
   return [];
 }
 
 /** The copy that is loaded: the only one, or the first of a harness that ranks its folders (copies are in folder order). */
-function skillWinner(harness: InstallAgent, copies: readonly SkillCopy[]): number | null {
-  if (copies.length === 1) return 0;
+function skillWinner(harness: InstallAgent, copies: readonly SkillCopy[], major: number | null): number | null {
   if (harness === "antigravity" && copies.some(copy => copy.folder === "antigravity_cli")) return null;
-  return isLightAgent(harness) && copies.length > 1 && copies[0].folder !== copies[1].folder ? 0 : null;
+  if (copies.length === 1) return 0;
+  const ranked = isLightAgent(harness) || (harness === "opencode" && major === 2);
+  return ranked && copies.length > 1 && copies[0].folder !== copies[1].folder ? 0 : null;
 }
 
-function effectiveSkillLoads(): EffectiveSkillLoads {
+function effectiveSkillLoads(major: number | null): EffectiveSkillLoads {
   const enabled = settings.enabled_harness_ids;
   const installed = installedNames.length ? installedSkillFolders(enabled) : [];
   const extras = extraSkillCopies();
   const harnesses = enabled.map(harness => {
     const reads: SkillReadFolder[] = harness === "antigravity"
       ? [...SKILL_READ_FOLDERS[harness], "agents"]
-      : SKILL_READ_FOLDERS[harness];
+      : harness === "opencode" && major === 2 ? ["open_code", "agents", "claude"] : SKILL_READ_FOLDERS[harness];
     const byName = new Map<string, SkillCopy[]>();
     // A copy is listed once however many folders lead to it: the literal ~/.codex/skills is Codex's folder too.
     const seen = new Set<string>();
@@ -2015,9 +2019,9 @@ function effectiveSkillLoads(): EffectiveSkillLoads {
     const loaded: SkillLoad[] = [...byName]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, copies]) => {
-        const flags = skillFlags(harness, copies);
+        const flags = skillFlags(harness, copies, major);
         if (disabledSkills.has(name)) flags.push("disabled");
-        return { name, copies, winner: skillWinner(harness, copies), flags };
+        return { name, copies, winner: skillWinner(harness, copies, major), flags };
       });
     return {
       harness,
@@ -2459,7 +2463,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "get_effective_skill_loads":
       await delay(120);
-      return scenario === "error" ? unavailable() : effectiveSkillLoads();
+      return scenario === "error" ? unavailable() : effectiveSkillLoads(arg<number | null>(args, "opencodeMajor"));
     case "read_skill": {
       const id = arg<string>(args, "id");
       const packSkill = packLibrary.skills.find(s => s.id === id);
