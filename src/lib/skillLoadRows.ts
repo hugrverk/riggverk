@@ -134,7 +134,7 @@ function foreignEffect(copies: readonly SkillCopy[]): string {
 function disabledRow(summary: HarnessLoadSummary, skill: SkillLoad): KvItem {
   const where = copyFolders(summary.harness, skill.copies);
   const managed = skill.copies.filter(copy => copy.owner === "aw").length;
-  const effect = managed === 0 ? "disabled; your copy stays, delete it to stop loading it"
+  const effect = managed === 0 ? "disabled · Check the update preview to see which files will be removed"
     : managed === skill.copies.length ? effectOf("disabled")
     : "disabled · Update removes managed copies only, your personal copies stay";
   return { label: "", id: `disabled-${skill.name}`, value: `${skill.name} · ${where} · ${effect}`, tone: "warn", wrap: true };

@@ -81,7 +81,7 @@ describe("skillLoadRows", () => {
     ])]);
     expect(skillLoadRows(view, "antigravity")[1].value).toContain("your personal copies stay");
   });
-  it("flags a disabled skill's installed copy: Riggverk's goes with the next Update, the user's stays", () => {
+  it("directs users to the update preview when the scan alone cannot prove removal", () => {
     const view = loadsOf([
       harnessOf("claude", ["claude"], [
         load("tdd", [copy("claude", "tdd")], ["disabled"]),
@@ -93,7 +93,7 @@ describe("skillLoadRows", () => {
     expect(rows[0]).toEqual({ label: "skill loads", value: "3 skills, 1 copy each", tone: "ok" });
     expect(rows.slice(1).map((row) => row.value)).toEqual([
       "tdd · ~/.claude/skills · disabled; next Update removes it",
-      "mine · ~/.claude/skills · disabled; your copy stays, delete it to stop loading it",
+      "mine · ~/.claude/skills · disabled · Check the update preview to see which files will be removed",
     ]);
     expect(isWarningFlag("disabled")).toBe(false);
     expect(skillLoadProblemCount(summarizeSkillLoads(view.loads, "claude"))).toBe(0);
