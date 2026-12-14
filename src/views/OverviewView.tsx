@@ -1,5 +1,4 @@
-import { ProjectHealth } from "../components/overview/ProjectHealth";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { FlowInspector } from "../components/overview/FlowInspector";
 import { FlowMap } from "../components/overview/FlowMap";
 import { MoreAgentsRow } from "../components/overview/MoreAgentsRow";
@@ -35,6 +34,8 @@ import { Page } from "../ui/Page";
 import type { AgentTargetMeta, AppSettings, InstallAgent, WorkspaceDiagnostics } from "../types";
 import { installBindings } from "./installBindings";
 import type { PageInstallProps, PageOutputProps } from "./pageTypes";
+
+const ProjectHealth = lazy(() => import("../components/overview/ProjectHealth").then(m => ({ default: m.ProjectHealth })));
 
 export interface OverviewViewProps extends PageOutputProps, PageInstallProps {
   workspaceDiagnostics: WorkspaceDiagnostics | null;
@@ -278,9 +279,11 @@ export function OverviewView({
     const current = !busy && !pending && !overview.loading && !skillLoads?.loading && !skillLoads?.error;
     return <div className="ov">
       <Page label="Overview" className="ov-page" ref={pageRef}>
-        <ProjectHealth agents={enabledHarnessIds} globalRules={current ? flowSources.rulesFiles : null}
-          opencodeMajor={opencode?.harness === "opencode" ? opencode.health?.cli?.major : null}
-          loads={current ? skillLoads?.loads ?? null : null} onClose={closeProject} />
+        <Suspense fallback={<div className="view-loading" role="status">Loading project health…</div>}>
+          <ProjectHealth agents={enabledHarnessIds} globalRules={current ? flowSources.rulesFiles : null}
+            opencodeMajor={opencode?.harness === "opencode" ? opencode.health?.cli?.major : null}
+            loads={current ? skillLoads?.loads ?? null : null} onClose={closeProject} />
+        </Suspense>
       </Page>
     </div>;
   }

@@ -939,7 +939,7 @@ describe("Overview workspace folder", () => {
     const handled = vi.fn();
     const view = renderOverview({ onUninstallPreviewHandled: handled });
     fireEvent.click(screen.getByRole("button", { name: "Project health" }));
-    expect(screen.getByRole("textbox", { name: "Project folder" })).toBeVisible();
+    expect(await screen.findByRole("textbox", { name: "Project folder" })).toBeVisible();
     view.rerenderFrame(<OverviewView {...view.props} uninstallPreviewRequested />);
     await waitFor(() => expect(handled).toHaveBeenCalledOnce(), { timeout: 500 });
     expect(screen.queryByRole("textbox", { name: "Project folder" })).toBeNull();
