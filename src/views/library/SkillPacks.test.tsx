@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { PackLibrary, SkillChoices } from "../../types";
 import { optionalSkills } from "../../lib/builtInPacks";
 import { installationStatus, overviewOf, skillLoadsOf, surfaceStatus } from "../../test/pageFixtures";
-import type { PackDraft } from "../../lib/skillPacks";
+import { packFileStatus, type PackDraft } from "../../lib/skillPacks";
 import { SkillPacks } from "./SkillPacks";
 
 afterEach(cleanup);
@@ -25,6 +25,30 @@ function Harness({ current = choices, packs = empty }: { current?: SkillChoices;
 }
 
 describe("Library pack selection", () => {
+  it("keeps actionable results when one client failed or another check returned current", () => {
+    const codex = installationStatus("current", [surfaceStatus("skills", "current")]);
+    const claude = installationStatus("conflict", [surfaceStatus("skills", "conflict")]);
+    expect(packFileStatus(overviewOf({ codex, claude, opencode: null }))).toEqual({ text: "Skill file conflicts", review: true });
+    expect(packFileStatus(overviewOf({ codex, opencode: null })).text).toBe("Skill files not verified");
+    expect(packFileStatus(overviewOf({})).review).toBe(false);
+  });
+
+  it("keeps disabled skills that are still on disk visible until the files change", () => {
+    const skillLoads = skillLoadsOf({
+      harnesses: [{
+        harness: "codex", folders: [{ folder: "agents", path: "~/.agents/skills", exists: true }],
+        skills: [{ name: "retro", flags: ["disabled"], winner: 0, copies: [
+          { folder: "agents", path: "~/.agents/skills/retro", hash: "a", current: true, owner: "aw" },
+        ] }],
+      }], foreign_duplicates: [],
+    });
+    const editor = { bundled, skillLoads, draft: null, onDraft: vi.fn(), onReview: vi.fn(), busy: false };
+    render(<SkillPacks editor={editor} choices={choices} packs={empty} />);
+    fireEvent.click(screen.getByRole("button", { name: "Codex, 1 still on disk" }));
+    expect(screen.getByRole("button", { name: "Inspect retro · Still on disk" })).toBeVisible();
+    expect(screen.queryByText(/Other names on disk/)).toBeNull();
+  });
+
   it("inspects a skill across agents without editing the draft and keeps the filter on return", () => {
     const onDraft = vi.fn();
     const skills = bundled.map(name => ({ name, id: name, description: name, path: "", group: "", category: "", risk: "", targets: [], related: [] }));

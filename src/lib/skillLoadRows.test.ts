@@ -221,6 +221,13 @@ describe("skillLoadRows", () => {
     expect(skillLoadProblemCount(summarizeSkillLoads(view.loads, "cursor"))).toBe(1);
   });
 
+  it("withholds the green summary when the OpenCode version leaves IDs unresolved", () => {
+    const harness = harnessOf("opencode", ["open_code"], [single("alias", "open_code")]);
+    harness.folders[0].note = "OpenCode version unknown. Skill IDs and names differ.";
+    expect(skillLoadRows(loadsOf([harness]), "opencode")[0])
+      .toMatchObject({ value: "Partial check · 1 name found", tone: "dim" });
+  });
+
   it("names the folders a harness reads, the missing ones and the ones read only in part", () => {
     const harness = harnessOf("codex", CODEX_FOLDERS, [], ["codex_home"]);
     harness.folders[0] = { ...harness.folders[0]!, note: "1 not read (a link outside your home folder)" };

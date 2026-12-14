@@ -950,6 +950,7 @@ dialog.app-modal.lib-import { width: min(760px, calc(100vw - 32px)); }
     cursor: pointer;
     &:hover { background: var(--active-bg); }
   }
+  button.pack-choice { border-top: 1px solid var(--border); text-align: left; }
   .pack-heading .tbtn { flex: none; }
   .pack-members .pack-choice { min-height: 34px; }
   .pack-actions .tbtn { flex: none; }

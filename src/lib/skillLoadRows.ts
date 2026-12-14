@@ -97,8 +97,10 @@ function flaggedSummary(flagged: readonly SkillLoad[]): string {
 function summaryRow(summary: HarnessLoadSummary): KvItem {
   const { names, flagged, foreign, identical } = summary;
   const label = "skill loads";
+  const partial = summary.harness.folders.some(folder => folder.note);
   if (flagged.length > 0 || foreign.length > 0) {
     const parts = [
+      ...(partial ? ["Partial check"] : []),
       ...(flagged.length > 0 ? [flaggedSummary(flagged)] : []),
       // What Cursor does with a duplicate is documented nowhere; say so once, not on every row.
       ...(flagged.some((skill) => skill.flags.includes("possible_duplicate")) ? ["not verified for your Grok Build desktop version"] : []),
@@ -106,6 +108,7 @@ function summaryRow(summary: HarnessLoadSummary): KvItem {
     ];
     return { label, value: parts.join(" · "), tone: "warn", wrap: true };
   }
+  if (partial) return { label, value: `Partial check · ${plural(names, "name")} found`, tone: "dim", wrap: true };
   if (names === 0) return { label, value: "no skills found", tone: "dim" };
   if (identical.length > 0) {
     return { label, value: `${plural(names, "skill")} · ${identical.length} with identical copies`, tone: "dim", wrap: true };

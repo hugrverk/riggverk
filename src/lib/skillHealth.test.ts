@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HarnessSkillLoads, SkillCopy, SkillLoad, SkillSummary } from "../types";
-import { copyState, folderCheck, healthSummary, invocation, listingEstimate } from "./skillHealth";
+import { copyState, folderCheck, healthSummary, invocation, listingEstimate, needsReview } from "./skillHealth";
 import { packFlow, packSelection } from "./skillPacks";
 import packages from "./skillPackages.json";
 
@@ -42,6 +42,9 @@ describe("skill health", () => {
     expect(copyState({ ...copy, copies: [first, second], flags: ["shadowed_by_folder_order"] }, false)).toBe("Partial check");
     expect(copyState({ ...copy, flags: ["disabled"] }, true)).toBe("Still on disk");
     expect(copyState({ ...copy, copies: [{ ...first, kept: true }] }, true)).toBe("Kept");
+    const own: SkillLoad = { ...copy, copies: [{ ...first, owner: "foreign", current: false }] };
+    expect(copyState(own, true)).toBe("Personal file");
+    expect(needsReview(own)).toBe(false);
   });
 
   it("distinguishes a matching original from a changed personal file and labels the Antigravity fallback", () => {

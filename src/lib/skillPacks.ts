@@ -19,15 +19,14 @@ export function packFileStatus(overview: InstallationOverview | undefined) {
   const rows = Object.values(overview?.entries ?? {})
     .filter(entry => entry.id !== "workspace")
     .map(entry => entry.status?.surfaces.find(row => row.surface === "skills"));
-  const first = rows[0];
-  if (!first || rows.some(row => row?.state !== first.state) || first.state === "unavailable") {
+  if (rows.some(row => row?.state === "conflict" || row?.files?.conflicts)) return { text: "Skill file conflicts", review: true };
+  if (rows.some(row => row?.state === "update_available")) return { text: "Skill file changes pending", review: true };
+  if (rows.some(row => row?.state === "not_installed")) return { text: "Skills not installed", review: true };
+  if (!rows.length || rows.some(row => !row || row.state === "unavailable")) {
     return { text: "Skill files not verified", review: false };
   }
-  if (first.state === "conflict" || first.files?.conflicts) return { text: "Skill file conflicts", review: true };
-  if (first.state === "not_installed") return { text: "Skills not installed", review: true };
-  if (first.state === "update_available") return { text: "Skill file changes pending", review: true };
-  if (first.files?.kept) return { text: "Personal edits kept", review: false };
-  return { text: first.empty ? "No skill files needed" : "Managed skill files up to date", review: false };
+  if (rows.some(row => row?.files?.kept)) return { text: "Personal edits kept", review: false };
+  return { text: rows.every(row => row?.empty) ? "No skill files needed" : "Managed skill files up to date", review: false };
 }
 
 /** Deltas only. A change to a shipped group never resets choices outside that group. */
@@ -88,9 +87,10 @@ export function packFlow(selection: ReturnType<typeof packSelection>, packs: Pac
     const served = !!destinations[id]?.length;
     const check = checks.get(id);
     const result = check && healthSummary(check, wanted);
+    const remaining = check?.disabled.filter(name => !selection.effective.has(name)).length;
     const sub = !served ? "No destination" : !check?.complete || !result ? wanted.length + " selected"
-      : result.attention ? result.attention + " to check" : result.found + "/" + wanted.length + " found";
-    const state = !served || !check?.complete ? null : result?.attention ? "fix" : result?.missing ? "ready" : "ok";
+      : result.attention ? result.attention + " to check" : remaining ? remaining + " still on disk" : result.found + "/" + wanted.length + " found";
+    const state = !served || !check?.complete ? null : result?.attention ? "fix" : remaining || result?.missing ? "ready" : "ok";
     return { id, label: HARNESS_LABELS[id], status: served ? "active" : "missing", state,
       decision: false, sub, pillText: sub, card: null };
   });
@@ -103,9 +103,10 @@ export function packFlow(selection: ReturnType<typeof packSelection>, packs: Pac
     for (const agent of agents) {
       const check = checks.get(agent.id);
       const result = check && healthSummary(check, members);
+      const remaining = check?.disabled.some(n => names.includes(n) && !selected.has(n));
       const status = agent.status !== "active" || (source.state === "fix" && !source.total) ? "ghost"
         : source.state === "fix" || result?.attention ? "fix"
-        : changed || result?.missing ? "ready" : source.total ? "ok" : "ghost";
+        : changed || remaining || result?.missing ? "ready" : source.total ? "ok" : "ghost";
       edges.push({ id: edgeId(source.id, agent.id), source: source.id, agent: agent.id, total: source.total, items: [], status, glow: false });
     }
   }

@@ -86,7 +86,8 @@ export function AgentSkills({ agent, folders, selected, skills, loads, pending, 
   };
   const names = [...selected].sort((a, b) => priority(a) - priority(b));
   const { found, attention } = healthSummary(check, names);
-  const extra = [...check.byName.keys()].filter(name => !selected.has(name));
+  const remaining = check.disabled.filter(name => !selected.has(name));
+  const extra = [...check.byName.keys()].filter(name => !selected.has(name) && !check.byName.get(name)?.flags.includes("disabled"));
   const filter = query.toLowerCase().trim();
   const matches = (name: string) => name.toLowerCase().includes(filter);
   const rows = (items: string[]) => items.filter(matches).map(name => {
@@ -106,7 +107,12 @@ export function AgentSkills({ agent, folders, selected, skills, loads, pending, 
     {harness?.folders.map(folder => folder.note && <p key={folder.folder}>{folder.path} · {folder.note}</p>)}
     {skills.length === names.length && names.length > 0 && <ContextEstimate agent={agent} skills={skills} />}
     <input type="search" className="lib-input" aria-label="Filter skill health" placeholder="Filter skills" value={query} onChange={event => onQuery(event.target.value)} />
-    {!names.some(matches) && !extra.some(matches) && <p>No matching skills.</p>}
+    {!names.some(matches) && !extra.some(matches) && !remaining.some(matches) && <p>No matching skills.</p>}
+    {remaining.some(matches) && <>
+      <div className="pack-caption">Disabled · still on disk</div>
+      {rows(remaining)}
+      <div className="pack-caption">Selected</div>
+    </>}
     {rows(names)}
     {extra.some(matches) && <details className="skill-context" open={!!filter}>
       <summary>Other names on disk · {extra.filter(matches).length}</summary>

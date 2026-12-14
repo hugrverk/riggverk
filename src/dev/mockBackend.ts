@@ -2014,7 +2014,11 @@ function effectiveSkillLoads(): EffectiveSkillLoads {
     }
     const loaded: SkillLoad[] = [...byName]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, copies]) => ({ name, copies, winner: skillWinner(harness, copies), flags: skillFlags(harness, copies) }));
+      .map(([name, copies]) => {
+        const flags = skillFlags(harness, copies);
+        if (disabledSkills.has(name)) flags.push("disabled");
+        return { name, copies, winner: skillWinner(harness, copies), flags };
+      });
     return {
       harness,
       folders: reads.map(folder => ({ folder, path: SKILL_FOLDER_PATHS[folder], exists: installed.includes(folder) || extras.some(copy => copy.folder === folder) })),

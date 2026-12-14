@@ -51,8 +51,8 @@ export function copyState(load: SkillLoad | undefined, complete: boolean, agent?
   if (load.flags.includes("disabled")) return "Still on disk";
   if (!complete) return "Partial check";
   if (partialAntigravity(load, agent)) return load.copies.some(c => c.folder === "agents") ? "App and CLI only" : "CLI only";
-  if (load.flags.includes("possible_duplicate") && load.copies.every(c => c.hash === load.copies[0].hash)) return "Possible duplicate";
-  if (load.flags.some(isWarningFlag)) return load.winner == null || !complete ? "Multiple copies" : "Shadowed copy";
+  if (load.flags.some(isWarningFlag) && needsReview(load, agent)) return load.winner == null ? "Multiple copies" : "Shadowed copy";
+  if (load.flags.includes("possible_duplicate")) return "Possible duplicate";
   if (load.copies.some(copy => copy.kept)) return "Kept";
   if (load.copies.some((copy, i) => copy.owner === "foreign" && !matchingOriginal(load, i))) return "Personal file";
   if (load.copies.some((copy, i) => !copy.current && !matchingOriginal(load, i))) return "Different version";
@@ -62,6 +62,7 @@ export function copyState(load: SkillLoad | undefined, complete: boolean, agent?
 
 export function needsReview(load: SkillLoad, agent?: InstallAgent): boolean {
   if (partialAntigravity(load, agent)) return true;
+  if (load.copies.length === 1 && load.copies[0].owner === "foreign") return false;
   if (load.copies.some((copy, i) => !copy.current && !copy.kept && !matchingOriginal(load, i))) return true;
   return load.flags.some(flag => flag === "possible_duplicate"
     ? load.copies.some(c => c.hash !== load.copies[0].hash)
@@ -71,7 +72,8 @@ export function needsReview(load: SkillLoad, agent?: InstallAgent): boolean {
 export function folderCheck(harness: HarnessSkillLoads | undefined) {
   const complete = !!harness?.folders.length && harness.folders.every(folder => !folder.note);
   const byName = new Map(harness?.skills.map(load => [load.name, load]));
-  return { complete, byName, agent: harness?.harness };
+  const disabled = harness?.skills.filter(load => load.flags.includes("disabled")).map(load => load.name) ?? [];
+  return { complete, byName, disabled, agent: harness?.harness };
 }
 
 export function healthSummary(check: ReturnType<typeof folderCheck>, names: readonly string[]) {
