@@ -34,7 +34,7 @@ Keys fire only when no text field has focus; Escape leaves a field. `Mod` is Cmd
 | Rules card | `d` `v` `m` | Compare, Merge in updates, Keep mine or Hand back |
 | Files card | `c` `d` `b` `m` | Next file, Compare, Use Riggverk's version, Keep mine or Hand back |
 | Codex config card | `m` `b` | Keep mine or Hand back, Use Riggverk defaults |
-| A switch | Space, Enter | Turn "Let Riggverk manage this" on or off (autosaves) |
+| A switch | Space, Enter | Turn "Manage with Riggverk" on or off (autosaves) |
 | OpenCode model | `e` `s` `x` `R` | Edit the model override, save it, clear it, reload models |
 | Reviews | `y` | Apply the reviewed plan |
 | | `n`, Escape | Cancel |
@@ -54,6 +54,10 @@ Keys fire only when no text field has focus; Escape leaves a field. `Mod` is Cmd
 | | `R` | Reset the workspace folder to the default (asks first) |
 
 Enter never applies a plan, not even on the focused Apply button: `y`, a click or Space does.
+
+## Setup health
+
+On Overview, expand **Setup health** to compare the saved skill selection with global files for each enabled agent. Select an agent to inspect its copies in Library. Other names outside the selection can be your own skills. A disabled skill can still have a copy on disk. A partial check cannot prove a file is missing. Finding a file does not establish that a session lists or invokes it.
 
 ## Commands
 
@@ -98,7 +102,7 @@ Old copies: earlier releases copied the bundle into the data folder, and the app
 
 Every agent has a page: the name (a best-effort agent adds a **Best effort** line saying Riggverk supports it but checks its new versions later than those of the primary agents), one line under it (where the agent lives, how many skills and agents it loads, the CLI), **Preview** (`p`) and an update button labelled by what it will do (`u`: `install`, `update`, `update safe files` while some files are conflicts, or `review conflicts`). The update button is disabled with a reason while a task runs, while target changes save, or when everything is already current (`p` still previews).
 
-The page is a grid of cells, one per surface (rules, agents, skills, settings or MCP), each with a state pill and, where the surface is a target, the switch **Let Riggverk manage this** (it autosaves; a target that is off is left out of the plan and reads **Not managed**). Cells that need your decision come first and span the full width. Skills are not a target: one `skills` surface installs into the folders the enabled agents read, so an update on any agent page can also touch a folder another agent reads. Codex rules, agents and config are separate targets; `codex_config` starts off, and so does `claude_config` (Claude's attribution setting in `~/.claude/settings.json`: your other keys stay, and attribution you set yourself is left as it is).
+The page has one row per surface (rules, agents, skills, settings or MCP), each with a state pill and, where the surface is a target, the switch **Manage with Riggverk** (it autosaves; a target that is off is left out of the plan and reads **Not managed**). Cells that need your decision come first and span the full width. Skills are not a target: one `skills` surface installs into the folders the enabled agents read, so an update on any agent page can also touch a folder another agent reads. Codex rules, agents and config are separate targets; `codex_config` starts off, and so does `claude_config` (Claude's attribution setting in `~/.claude/settings.json`: your other keys stay, and attribution you set yourself is left as it is).
 
 A decision cell says what happened in a sentence and offers the ways out as buttons, each with its key:
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { HARNESS_NAV_ORDER } from "../lib/harnessInstallation";
 import type { EffectiveSkillLoads, InstallAgent } from "../types";
@@ -66,14 +66,12 @@ export function useEffectiveSkillLoads({
     setLoading(false);
   }, [dataFolderOk, harnessKey, major]);
 
-  useEffect(() => {
+  // Invalidate the previous scan before paint on a scope change or write. The
+  // previous data can still back the map, but must not be presented as current.
+  useLayoutEffect(() => {
     if (!busy) void refresh();
+    return () => { generationRef.current += 1; };
   }, [busy, refresh, refreshKey]);
 
-  // Unmounting drops a fetch still in flight, as a newer fetch does: no state update lands after the unmount.
-  useEffect(() => () => {
-    generationRef.current += 1;
-  }, []);
-
-  return useMemo(() => ({ loads, loading, error, refresh }), [loads, loading, error, refresh]);
+  return useMemo(() => ({ loads, loading: busy || loading, error, refresh }), [loads, loading, busy, error, refresh]);
 }

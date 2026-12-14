@@ -26,6 +26,9 @@ def build_tree(dest: Path) -> None:
     shutil.copytree(ROOT / WS, dest / WS)
     shutil.copytree(ROOT / "docs", dest / "docs")
     shutil.copy2(ROOT / "README.md", dest / "README.md")
+    policy = Path("src/lib/skillInvocation.json")
+    (dest / policy).parent.mkdir(parents=True)
+    shutil.copy2(ROOT / policy, dest / policy)
     bootstrap = Path("src-tauri/src/managed_bootstrap.rs")
     (dest / bootstrap).parent.mkdir(parents=True)
     shutil.copy2(ROOT / bootstrap, dest / bootstrap)
@@ -401,6 +404,10 @@ class CheckSkillRoutingTests(unittest.TestCase):
     def test_on_request_skill_in_routing_bullet_fails(self) -> None:
         self.edit(self.tree / WS / "templates/rules/claude.md", "## Claude harness\n", "## Claude harness\n\n- Retrospectives: `retro`.\n")
         self.assert_fails("names on-request skill `retro`")
+
+    def test_security_audit_requires_an_explicit_request(self) -> None:
+        self.edit(self.tree / WS / "templates/rules/claude.md", "## Claude harness\n", "## Claude harness\n\n- Reviews: `security-audit`.\n")
+        self.assert_fails("names on-request skill `security-audit`")
 
     def test_user_invoked_flag_on_routed_skill_fails(self) -> None:
         # zoom-out is routed by the global rules; hiding it from the model would be a contradiction.

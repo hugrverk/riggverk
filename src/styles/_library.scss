@@ -22,7 +22,8 @@
   flex-direction: column;
   gap: 0;
   padding: 0;
-  overflow: hidden;
+  // Keep focus scrolling inside the list or sheet body. The sheet header must stay in view.
+  overflow: clip;
   background: var(--bg-panel);
   font-family: var(--font-sans);
 }
@@ -1018,4 +1019,51 @@ dialog.app-modal.lib-import { width: min(760px, calc(100vw - 32px)); }
 }
 @container (min-width: 821px) {
   .skill-packs .pack-layout > :first-child { position: sticky; top: 0; align-self: start; }
+}
+
+.rules-health {
+  color: var(--text-muted);
+  font-size: max(12px, calc(var(--fs) - 1px));
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+
+  summary { color: var(--text-heading); cursor: pointer; padding: var(--sp-1) 0; }
+  p, ul { margin: var(--sp-2) 0 0; }
+  ul { padding: 0; list-style: none; }
+  button {
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    padding: var(--sp-1) 0;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  :is(summary, button):hover { color: var(--text-heading); text-decoration: underline; }
+  :is(summary, button):focus-visible { outline: 2px solid var(--focus-ring); }
+}
+
+.skill-packs .context-budget {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  .lib-input { width: 9em; margin: 0; font-variant-numeric: tabular-nums; }
+}
+
+.skill-packs .context-costs {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 14px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; }
+  [aria-current] { color: var(--text-heading); font-weight: 600; }
+  li:has(.context-track) > span:first-child { width: 7em; }
+  li:has(.context-track) > span:last-child { min-width: 4em; text-align: right; }
+  .context-track { flex: 1; background: var(--border); }
+  .context-track span { display: block; height: 3px; background: currentColor; }
 }

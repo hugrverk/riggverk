@@ -488,6 +488,7 @@ export function HarnessPage({
               {dataFolderOk && runtime.harness === "claude" && offersSkillListingBudget(runtime.health) && (
                 <details className="hp-listing">
                   <summary>Check the skill listing budget</summary>
+                  <p>This estimate covers local and account-synced skills in <code>~/.claude/skills</code>. It includes <code>when_to_use</code> text. Library counts only your selection, using names and descriptions.</p>
                   <p>Run <code>/context</code> in Claude Code to see actual usage and <code>/skill-doctor</code> to find rarely used skills.</p>
                   <p>Claude Code defaults to 1% of the context window. It may drop descriptions for less used skills first.
                     This optional example sets 2% in <code>~/.claude/settings.json</code>. Riggverk never writes it.</p>

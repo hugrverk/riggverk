@@ -413,9 +413,11 @@ describe("HarnessPage", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     renderInFrame(<ClaudeView {...props()} runtimeHealth={{ ...CLAUDE_HEALTH, skill_listing: { skills: 34, characters: 8870 } }} />);
     const claude = screen.getByRole("region", { name: "Claude" });
-    expect(facts(runtime(claude))["skill listing"]).toBe("34 skills · 8870 characters before limits");
+    expect(facts(runtime(claude))["skill listing"]).toBe("34 skills · 8,870 characters before limits");
     fireEvent.click(within(runtime(claude)).getByText("Check the skill listing budget"));
     expect(runtime(claude).querySelector(".hp-listing pre")!.textContent).toBe('"skillListingBudgetFraction": 0.02');
+    expect(runtime(claude)).toHaveTextContent("local and account-synced skills");
+    expect(runtime(claude)).toHaveTextContent("Library counts only your selection");
     expect(runtime(claude)).toHaveTextContent("/context");
     expect(runtime(claude)).toHaveTextContent("/skill-doctor");
     fireEvent.click(within(runtime(claude)).getByRole("button", { name: "Copy the skill listing setting" }));
@@ -424,7 +426,7 @@ describe("HarnessPage", () => {
 
     renderInFrame(<ClaudeView {...props()} runtimeHealth={{ ...CLAUDE_HEALTH, skill_listing: { skills: 34, characters: 8000 } }} />);
     const under = screen.getByRole("region", { name: "Claude" });
-    expect(facts(runtime(under))["skill listing"]).toBe("34 skills · 8000 characters before limits");
+    expect(facts(runtime(under))["skill listing"]).toBe("34 skills · 8,000 characters before limits");
     expect(runtime(under).querySelector("details.hp-listing")).not.toHaveAttribute("open");
   });
 

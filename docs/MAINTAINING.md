@@ -68,6 +68,8 @@ Each recipe lists the files to touch, the command, and what fails if you forget.
 
 ### Change a skill
 
+Keep the on-request and explicit Codex names in `src/lib/skillInvocation.json` aligned with the skill descriptions and Codex policy files. Library and the routing checker share this list. The frontend test compares it with the wording used by the site catalog.
+
 Keep the built-in membership in `src/lib/skillPackages.json`. Set `optional` on a group to exclude it from Standard. The Rust catalog test checks that each shipped skill has exactly one group. Test any preset change against upgrades and personal replacements.
 
 - Edit `resources/default-workspace/skills/<name>/SKILL.md` (and its supporting files). The description is one plain line of at most 180 characters that contains "Use when"; the body has a one-line `Done when: ...` exit criterion, and a `## Harness notes` section, if present, is the last `##` section.
@@ -99,6 +101,10 @@ The harness list lives in several places no compiler connects: `HarnessId` and t
 
 ### Check what the harnesses list
 
+Use `python3 scripts/kit_listing_probe.py --preset base`, then repeat with `standard` and `all` (the default).
+Each run compares against an empty home and includes the same global rule template. Only the skill folders change.
+For a small preset that fits Codex's 1,000-token control, the probe retries at 100 tokens. It still requires a shortened or name-only entry.
+
 After a client upgrade, record the installed version, the relevant official documentation and a local result separately. Use these checks before changing a default.
 
 | Client | Check | Evidence to keep |
@@ -120,6 +126,8 @@ Codex CLI 0.177.3 enables `omit_skill_descriptions` by default. When every visib
 The routing checker reports the largest skill bodies in UTF-8 bytes, excluding frontmatter. Use this to identify large reads. Measure actual selection and outcomes before splitting a skill.
 
 For selection experiments, use an empty working directory and separate temporary homes for the tool and its data, as in `Sandbox` in `scripts/kit_listing_probe.py`. Check that the empty control sees no bundled skills. Keep fixture runs separate from normal usage and compare correct selections, false activations and task outcomes on the same inputs.
+
+The [maintenance workflow comparison](WORKFLOW_BENCHMARKS.md) records the historical code tasks, controls and scores used to evaluate extra skill and reviewer instructions.
 
 ### Add or change a posture check
 

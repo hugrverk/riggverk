@@ -30,6 +30,8 @@ const PATHS: Record<SkillReadFolder, string> = {
   kilo: "~/.kilo/skills",
   antigravity_app: "~/.gemini/config/skills",
   antigravity_cli: "~/.gemini/antigravity-cli/skills",
+  antigravity_shared_cli: "~/.gemini/skills",
+  antigravity_legacy_ide: "~/.gemini/antigravity/skills",
   grok: "~/.grok/skills",
 };
 
@@ -73,7 +75,13 @@ function codexTwice(count: number, start = 0): SkillLoad[] {
 const CODEX_FOLDERS: SkillReadFolder[] = ["agents", "codex_home"];
 
 describe("skillLoadRows", () => {
-  it("flags a disabled skill's installed copy: Riggverk's goes with the next Update, the user's stays", () => {
+  it("does not promise to remove a personal copy alongside a disabled managed copy", () => {
+    const view = loadsOf([harnessOf("antigravity", ["antigravity_app", "antigravity_shared_cli"], [
+      load("tdd", [copy("antigravity_app", "tdd"), copy("antigravity_shared_cli", "tdd", { owner: "foreign" })], ["disabled"]),
+    ])]);
+    expect(skillLoadRows(view, "antigravity")[1].value).toContain("your personal copies stay");
+  });
+  it("directs users to the update preview when the scan alone cannot prove removal", () => {
     const view = loadsOf([
       harnessOf("claude", ["claude"], [
         load("tdd", [copy("claude", "tdd")], ["disabled"]),
@@ -85,7 +93,7 @@ describe("skillLoadRows", () => {
     expect(rows[0]).toEqual({ label: "skill loads", value: "3 skills, 1 copy each", tone: "ok" });
     expect(rows.slice(1).map((row) => row.value)).toEqual([
       "tdd · ~/.claude/skills · disabled; next Update removes it",
-      "mine · ~/.claude/skills · disabled; your copy stays, delete it to stop loading it",
+      "mine · ~/.claude/skills · disabled · Check the update preview to see which files will be removed",
     ]);
     expect(isWarningFlag("disabled")).toBe(false);
     expect(skillLoadProblemCount(summarizeSkillLoads(view.loads, "claude"))).toBe(0);

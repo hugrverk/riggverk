@@ -131,10 +131,10 @@ describe("runtimeRowsFor", () => {
 
   it("reports source length without inferring an active limit from the character count", () => {
     const listing = (characters: number) => runtimeRowsFor({ harness: "claude", health: { ...CLAUDE, skill_listing: { skills: 34, characters } } });
-    expect(row(listing(8000), "skill listing")).toEqual({ label: "skill listing", value: "34 skills · 8000 characters before limits", tone: "dim", wrap: true });
+    expect(row(listing(8000), "skill listing")).toEqual({ label: "skill listing", value: "34 skills · 8,000 characters before limits", tone: "dim", wrap: true });
     expect(row(listing(8870), "skill listing")).toEqual({
       label: "skill listing",
-      value: "34 skills · 8870 characters before limits",
+      value: "34 skills · 8,870 characters before limits",
       tone: "dim",
       wrap: true,
     });

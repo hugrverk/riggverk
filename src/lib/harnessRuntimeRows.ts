@@ -260,7 +260,7 @@ export function offersSkillListingBudget(health: ClaudeRuntimeHealth | null): bo
 function skillListingRow(health: ClaudeRuntimeHealth): KvItem[] {
   const listing = health.skill_listing;
   if (!listing) return [];
-  const counts = `${listing.skills} ${listing.skills === 1 ? "skill" : "skills"} · ${listing.characters} characters`;
+  const counts = `${listing.skills} ${listing.skills === 1 ? "skill" : "skills"} · ${listing.characters.toLocaleString("en-US")} characters`;
   return [{ label: "skill listing", value: `${counts} before limits`, tone: "dim", wrap: true }];
 }
 

@@ -222,7 +222,7 @@ function rulesRow(file: RulesFileSummary, input: Pick<LibraryModelInput, "canOpe
     ...common,
     path: file.file,
     state: hasRefinements
-      ? { state: "yours", label: `${file.refinement_lines} refinement line${file.refinement_lines === 1 ? "" : "s"}` }
+      ? { state: "yours", label: `${file.refinement_lines} nonblank personal line${file.refinement_lines === 1 ? "" : "s"}` }
       : { state: "off", label: "No refinements" },
     verbs: [{ label: hasRefinements ? "Edit refinements" : "Add refinements", action: { type: "open", target } }],
     haystack: search,

@@ -133,9 +133,10 @@ function foreignEffect(copies: readonly SkillCopy[]): string {
 /** A disabled skill still installed: Riggverk's copies go with the next Update, a copy of the user's stays. */
 function disabledRow(summary: HarnessLoadSummary, skill: SkillLoad): KvItem {
   const where = copyFolders(summary.harness, skill.copies);
-  const effect = skill.copies.some((copy) => copy.owner === "aw")
-    ? effectOf("disabled")
-    : "disabled; your copy stays, delete it to stop loading it";
+  const managed = skill.copies.filter(copy => copy.owner === "aw").length;
+  const effect = managed === 0 ? "disabled · Check the update preview to see which files will be removed"
+    : managed === skill.copies.length ? effectOf("disabled")
+    : "disabled · Update removes managed copies only, your personal copies stay";
   return { label: "", id: `disabled-${skill.name}`, value: `${skill.name} · ${where} · ${effect}`, tone: "warn", wrap: true };
 }
 
@@ -171,8 +172,10 @@ export function skillReadsRows({ loads }: SkillLoadsView, harness: InstallAgent)
   const summary = summarizeSkillLoads(loads, harness);
   if (!summary || summary.harness.folders.length === 0) return [];
   const value = summary.harness.folders
+    .filter(folder => folder.exists || folder.note || !["antigravity_shared_cli", "antigravity_legacy_ide"].includes(folder.folder))
     .map((folder) => {
-      const scope = folder.folder === "antigravity_cli" ? "CLI only"
+      const scope = folder.folder === "antigravity_cli" || folder.folder === "antigravity_shared_cli" ? "CLI only"
+        : folder.folder === "antigravity_legacy_ide" ? "Legacy IDE folder"
         : harness === "antigravity" && folder.folder === "agents" ? "App and CLI fallback" : "";
       const note = [scope, folder.note ?? (folder.exists ? "" : "missing")].filter(Boolean).join(" · ");
       return note ? `${folder.path} (${note})` : folder.path;

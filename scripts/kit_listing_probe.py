@@ -316,13 +316,24 @@ def require_shortened(listing: Listing, harness: str) -> None:
         raise ProbeError(f"{harness}: control failed, a tiny listing budget shortened nothing, so this probe cannot see shortening")
 
 
-def probe_claude(binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill], report: Report) -> None:
+def check_preset(listing: Listing, harness: str, kit: dict[str, Skill], report: Report, *, control: bool = False) -> None:
+    for name in sorted(listing.statuses.keys() - kit.keys()):
+        if control:
+            raise ProbeError(f"{harness}: control failed, {name} listed outside the preset")
+        problem = f"{harness}: {name} listed outside the preset"
+        if problem not in report.failures:
+            report.failures.append(problem)
+
+
+def probe_claude(binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill], catalog: dict[str, Skill], report: Report) -> None:
     rules = {".claude/CLAUDE.md": "claude-rules.md"}
     kit_box = Sandbox(base, "claude-kit", True, skills_dir, rules)
     empty_box = Sandbox(base, "claude-empty", False, skills_dir, rules)
 
     def context(box: Sandbox, model: str, window: str, extra: dict[str, str] | None = None) -> Listing:
-        listing = parse_claude_context(box.run([binary, "-p", "/context", "--output-format", "json", "--model", model], extra), kit)
+        listing = parse_claude_context(box.run([binary, "-p", "/context", "--output-format", "json", "--model", model], extra), catalog)
+        if box is kit_box:
+            check_preset(listing, "claude", kit, report, control=bool(extra))
         if listing.window != window:
             raise ProbeError(f"claude: {model} reports a {listing.window} window, expected {window}; if it was retired or changed, update the models in this script")
         return listing
@@ -345,16 +356,19 @@ def probe_claude(binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill
         report.record(f"{model} (known limit, {window} window)", listing)
 
 
-def probe_codex(binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill], report: Report) -> None:
+def probe_codex(binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill], catalog: dict[str, Skill], report: Report) -> None:
     rules = {".codex/AGENTS.md": "codex-rules.md"}
     kit_box = Sandbox(base, "codex-kit", True, skills_dir, rules)
     empty_box = Sandbox(base, "codex-empty", False, skills_dir, rules)
 
-    def prompt(box: Sandbox, *config: str) -> Listing:
+    def prompt(box: Sandbox, *config: str, control: bool = False) -> Listing:
         argv = [binary, "debug", "prompt-input", "-c", f'model="{CODEX_DEFAULT_MODEL}"']
         for item in config:
             argv += ["-c", item]
-        return parse_codex_prompt(box.run([*argv, "probe"]), kit)
+        listing = parse_codex_prompt(box.run([*argv, "probe"]), catalog)
+        if box is kit_box:
+            check_preset(listing, "codex", kit, report, control=control)
+        return listing
 
     # The canonical policy file has exactly this form (check-skill-routing.py).
     explicit = set()
@@ -386,9 +400,15 @@ def probe_codex(binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill]
             report.failures.append(f"codex: {name}: missing by default")
     for name in sorted(explicit & (visible | listing.statuses.keys())):
         report.failures.append(f"codex: {name}: explicit-only but listed")
-    short = prompt(kit_box, *config, "skills.max_context_tokens=1000")
+    budget = 1000
+    short = prompt(kit_box, *config, f"skills.max_context_tokens={budget}", control=True)
+    # Base can fit in the original control window. Still require observable
+    # shortening, and never let this control replace the default listing.
+    if short.statuses and all(status == FULL for status in short.statuses.values()):
+        budget = 100
+        short = prompt(kit_box, *config, f"skills.max_context_tokens={budget}", control=True)
     require_shortened(short, "codex")
-    report.record("small budget control", short)
+    report.record(f"small budget control ({budget} tokens)", short)
     report.failures += [f"codex: {problem}" for problem in not_listed_in_full(expected, listing.statuses, honors_user_only=False)]
 
 
@@ -490,7 +510,7 @@ def check_opencode_order(binary: str, box: Sandbox, report: Report) -> None:
     report.lines.append("  global folder priority checked with directory IDs and differing display names")
 
 
-def probe_discovery(harness: str, binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill], report: Report) -> None:
+def probe_discovery(harness: str, binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill], catalog: dict[str, Skill], report: Report) -> None:
     kit_box = Sandbox(base, f"{harness}-kit", True, skills_dir, {})
     empty_box = Sandbox(base, f"{harness}-empty", False, skills_dir, {})
     setup = "discovered"
@@ -509,8 +529,9 @@ def probe_discovery(harness: str, binary: str, base: Path, skills_dir: Path, kit
 
         elif major != 1:
             raise ProbeError(f"opencode: version {version} is neither 1.x nor 2.x; this probe knows how to list skills on those only")
-    require_empty(parse_skill_discovery(discover(empty_box), harness, kit), harness)
-    listing = parse_skill_discovery(discover(kit_box), harness, kit)
+    require_empty(parse_skill_discovery(discover(empty_box), harness, catalog), harness)
+    listing = parse_skill_discovery(discover(kit_box), harness, catalog)
+    check_preset(listing, harness, kit, report)
     require_kit_visible(listing, harness)
     report.record(setup, listing)
     report.failures += [f"{harness}: {problem}" for problem in not_listed_in_full(kit, listing.statuses, honors_user_only=False)]
@@ -520,6 +541,7 @@ def probe_discovery(harness: str, binary: str, base: Path, skills_dir: Path, kit
 
 def run_probe(names: tuple[str, ...], skills_dir: Path, report: Report) -> None:
     kit = read_kit(skills_dir)
+    catalog = kit if skills_dir == KIT_SKILLS else {**read_kit(KIT_SKILLS), **kit}
     binaries = {name: shutil.which(name) for name in names}
     missing = [name for name, binary in binaries.items() if not binary]
     if missing:
@@ -530,16 +552,39 @@ def run_probe(names: tuple[str, ...], skills_dir: Path, report: Report) -> None:
         for name, binary in binaries.items():
             report.lines.append(f"{name}:")
             if name == "claude":
-                probe_claude(binary, base, skills_dir, kit, report)
+                probe_claude(binary, base, skills_dir, kit, catalog, report)
             elif name == "codex":
-                probe_codex(binary, base, skills_dir, kit, report)
+                probe_codex(binary, base, skills_dir, kit, catalog, report)
             else:
-                probe_discovery(name, binary, base, skills_dir, kit, report)
+                probe_discovery(name, binary, base, skills_dir, kit, catalog, report)
+
+
+def preset_names(preset: str) -> set[str]:
+    """Resolve the same bundled selection the desktop uses, without personal overrides."""
+    catalog = json.loads((ROOT / "src/lib/skillPackages.json").read_text(encoding="utf-8"))
+    names = set()
+    seen = set()
+    for pack in catalog:
+        for group in pack["groups"]:
+            for name in group["skills"]:
+                if name in seen:
+                    raise ProbeError(f"duplicate skill in package catalog: {name}")
+                seen.add(name)
+                if preset == "base" and pack["id"] != "base":
+                    continue
+                if preset == "standard" and group.get("optional"):
+                    continue
+                names.add(name)
+    if seen != set(read_kit(KIT_SKILLS)) or not names:
+        raise ProbeError("preset and bundled skill inventory disagree")
+    return names
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--harness", default=",".join(HARNESSES), help="comma-separated, default all four")
+    parser.add_argument("--preset", choices=("all", "standard", "base"), default="all",
+                        help="bundled skills to include, with the same rules in each run")
     args = parser.parse_args(argv)
     names = tuple(name for name in args.harness.split(",") if name)
     unknown = sorted(set(names) - set(HARNESSES))
@@ -548,7 +593,17 @@ def main(argv: list[str] | None = None) -> int:
 
     report = Report()
     try:
-        run_probe(names, KIT_SKILLS, report)
+        if args.preset == "all":
+            run_probe(names, KIT_SKILLS, report)
+        else:
+            selected = preset_names(args.preset)
+            report.lines.append(f"{args.preset}: {len(selected)} bundled skills")
+            with tempfile.TemporaryDirectory(prefix="riggverk-preset-") as folder:
+                root = Path(folder).resolve()
+                refuse_unsafe_base(root, Path.home().resolve())
+                for name in sorted(selected):
+                    shutil.copytree(KIT_SKILLS / name, root / name)
+                run_probe(names, root, report)
     except Exception as error:  # Any crash says nothing about the kit, so it must not exit 1.
         print("\n".join(report.lines))
         print(f"INVALID: {error}", file=sys.stderr)

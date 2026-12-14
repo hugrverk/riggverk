@@ -17,7 +17,7 @@ Open its page from the sidebar and press `u`. To hide the others, turn them off 
 
 ## Choose what Install writes
 
-On an agent page, the switch "Let Riggverk manage this" turns a target on or off (rules, agents, config; Cursor is one `cursor_setup` target). Changes autosave. A target that is off is excluded from preview, apply, and status. Skills and the workspace folder are never gated by targets.
+On an agent page, the switch "Manage with Riggverk" turns a target on or off (rules, agents, config; Cursor is one `cursor_setup` target). Changes autosave. A target that is off is excluded from preview, apply, and status. Skills and the workspace folder are never gated by targets.
 
 `codex_config` starts off. Turn it on only if you want the app to keep `approval_policy`, `sandbox_mode`, `approvals_reviewer`, and the app default approval keys aligned with the template.
 

@@ -44,6 +44,10 @@ export function editSelection(selected: Set<string>, saved: Set<string>, names: 
 
 export function packSelection(bundled: string[], choices: SkillChoices, packs: PackLibrary, draft: PackDraft | null) {
   const disabled = new Set(choices.disabled.map(entry => entry.name));
+  // The backend marks installed personal copies as missing when their source cannot be read.
+  const held = packs.choices?.find(choice => choice.in_use && !disabled.has(choice.name) && !packs.skills.some(skill =>
+    skill.name === choice.name && skill.pack === choice.pack && skill.state === "active",
+  )) ?? packs.skills.find(skill => skill.state === "missing" && !disabled.has(skill.name));
   const toggle = bundledToggle(bundled, [...disabled], packs);
   const saved = new Set(toggle.enabled);
   const selected = new Set(saved);
@@ -57,7 +61,20 @@ export function packSelection(bundled: string[], choices: SkillChoices, packs: P
     const active = by.filter(other => effective.has(other));
     return active.length ? [active.join(", ") + " → " + name] : [];
   });
-  return { saved, selected, ...presets, all: toggle.names, personal, effective, references };
+  return { saved, held, disabled, selected, ...presets, all: toggle.names, personal, effective, references };
+}
+
+/** A cached scan describes files. The saved choices, independent of any draft, decide which are disabled. */
+export function withSavedChoices(loads: EffectiveSkillLoads | null, disabled: ReadonlySet<string>): EffectiveSkillLoads | null {
+  if (!loads) return null;
+  return { ...loads, harnesses: loads.harnesses.map(harness => ({
+    ...harness,
+    skills: harness.skills.map(skill => {
+      const off = disabled.has(skill.name);
+      if (off === skill.flags.includes("disabled")) return skill;
+      return { ...skill, flags: off ? [...skill.flags, "disabled"] : skill.flags.filter(flag => flag !== "disabled") };
+    }),
+  })) };
 }
 
 /** A selection is intent, not the result of a runtime health check. */
@@ -96,10 +113,11 @@ export function packFlow(selection: ReturnType<typeof packSelection>, packs: Pac
   });
   const edges: FlowModel["edges"] = [];
   for (const source of sources) {
-    const names = builtIns.find(pack => pack.id === source.id)?.names ?? [];
-    const changed = names.some(n => selected.has(n) !== saved.has(n));
-    const members = names.length ? names.filter(n => selected.has(n))
-      : personal.filter(s => packSourceId(s.pack) === source.id).map(s => s.name);
+    const builtIn = builtIns.find(pack => pack.id === source.id);
+    const names = builtIn?.names ?? packs.skills
+      .filter(s => s.state === "active" && packSourceId(s.pack) === source.id).map(s => s.name);
+    const changed = builtIn && names.some(n => selected.has(n) !== saved.has(n));
+    const members = names.filter(n => selection.effective.has(n));
     for (const agent of agents) {
       const check = checks.get(agent.id);
       const result = check && healthSummary(check, members);

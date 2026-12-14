@@ -356,7 +356,26 @@
   font-size: calc(var(--fs) * 0.85);
 }
 
-/* ---- workspace folder ---- */
+/* ---- skill checks and workspace folder ---- */
+
+.ov-health .ov-fold[aria-disabled="true"],
+.ov-health .ov-row-link:disabled { cursor: default; opacity: 1; }
+
+.ov-health-summary {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ov-health .ov-row-link {
+  grid-template-columns: minmax(10em, 22%) minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 28px;
+  > span:first-child { display: inline-flex; align-items: center; gap: 10px; }
+  &:disabled:hover .ov-val { text-decoration: none; }
+  &:focus-visible { outline-offset: 2px; }
+}
 
 .ov-fold {
   display: flex;

@@ -1,6 +1,35 @@
 {
   "releases": [
     {
+      "version": "2026.12.7",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Open Setup health in Overview to see which selected skills each agent can find. Choose an agent to inspect missing files, extra copies and disabled skills still on disk.",
+            "In Library → Packs, select an agent and expand Context health. Compare the presets, see the largest entries and try a character budget before saving. Your draft shows the difference from your saved selection.",
+            "In Library → Rules, open Rules health while editing refinements. Jump to repeated instructions and possible contradictions in simple English. The check runs locally and leaves your text alone."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "An incomplete folder check no longer looks like a missing skill. A disabled replacement from an unavailable pack no longer hides the rest of the selection.",
+            "Antigravity diagnostics distinguish app, CLI and legacy IDE copies. Riggverk leaves the additional folders untouched.",
+            "Switching Library tabs starts the new list at the top. The editor keeps its title and Close button in view when you jump to a match.",
+            "The rules preview includes the line break after the managed block. The editor shows how many draft lines contain text and scrolls to the selected line on macOS.",
+            "The Claude page explains why its local and account-synced list can be larger than your selection in Library."
+          ]
+        },
+        {
+          "title": "Other",
+          "items": [
+            "Your presets, personal skills and installation locations stay the same. Context estimates count source characters before client limits. Check the client for actual session usage."
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.12.6",
       "sections": [
         {

@@ -1,9 +1,10 @@
 import type { HarnessSkillLoads, InstallAgent, SkillLoad, SkillSummary } from "../types";
 import { isWarningFlag } from "./skillLoadRows";
+import policy from "./skillInvocation.json";
 
 // These are policies of the shipped sources. A personal replacement can have a different policy.
-const codexExplicit = new Set(["grill-me", "retro"]);
-const onRequest = new Set([...codexExplicit, "tdd", "orchestrate", "adversarial-implementation", "adversarial-review", "adversarial-test"]);
+const codexExplicit = new Set(policy.codexExplicit);
+const onRequest = new Set(policy.onRequest);
 
 export function invocation(agent: InstallAgent, name: string, personal: boolean): string {
   if (personal) return "Personal policy";
@@ -15,6 +16,7 @@ export function invocation(agent: InstallAgent, name: string, personal: boolean)
 
 /** Counts only source text that the Library already has. A model's actual usage is session-specific. */
 export function listingEstimate(agent: InstallAgent, skills: readonly SkillSummary[]) {
+  const entries: { name: string; size: number }[] = [];
   let characters = 0;
   let explicit = 0;
   const descriptions = new Map<string, string[]>();
@@ -25,7 +27,9 @@ export function listingEstimate(agent: InstallAgent, skills: readonly SkillSumma
       continue;
     }
     const description = skill.description.trim();
-    characters += Array.from(skill.name).length + Array.from(description).length;
+    const size = Array.from(skill.name).length + Array.from(description).length;
+    characters += size;
+    entries.push({ name: skill.name, size });
     if (!description) missing.push(skill.name);
     else {
       const key = description.toLowerCase().replace(/\s+/g, " ");
@@ -34,7 +38,8 @@ export function listingEstimate(agent: InstallAgent, skills: readonly SkillSumma
       descriptions.set(key, names);
     }
   }
-  return { characters, explicit, missing, repeated: [...descriptions.values()].filter(names => names.length > 1) };
+  const largest = entries.sort((a, b) => b.size - a.size).slice(0, 3);
+  return { characters, explicit, missing, largest, repeated: [...descriptions.values()].filter(names => names.length > 1) };
 }
 
 function matchingOriginal(load: SkillLoad, index: number) {
@@ -51,7 +56,12 @@ export function copyState(load: SkillLoad | undefined, complete: boolean, agent?
   if (!load?.copies.length) return complete ? "Not found" : "Not verified";
   if (load.flags.includes("disabled")) return "Still on disk";
   if (!complete) return "Partial check";
-  if (partialAntigravity(load, agent)) return load.copies.some(c => c.folder === "agents") ? "App and CLI only" : "CLI only";
+  if (partialAntigravity(load, agent)) {
+    if (load.copies.some(c => c.folder === "antigravity_legacy_ide")) {
+      return load.copies.length === 1 ? "Legacy IDE only" : "Separate client folders";
+    }
+    return load.copies.some(c => c.folder === "agents") ? "App and CLI only" : "CLI only";
+  }
   if (load.flags.some(isWarningFlag) && needsReview(load, agent)) return load.winner == null ? "Multiple copies" : "Shadowed copy";
   if (load.flags.includes("possible_duplicate")) return "Possible duplicate";
   if (load.copies.some(copy => copy.kept)) return "Kept";
@@ -77,6 +87,16 @@ export function folderCheck(harness: HarnessSkillLoads | undefined) {
   return { complete, byName, disabled, agent: harness?.harness };
 }
 
+/** Counts are for distinct names in global folders. A name can have several copies. */
+export function skillInventory(harness: HarnessSkillLoads | undefined, selected: ReadonlySet<string>) {
+  const check = folderCheck(harness);
+  const remaining = check.disabled.filter(name => !selected.has(name));
+  const extra = [...check.byName.values()].filter(load =>
+    load.copies.length && !selected.has(load.name) && !load.flags.includes("disabled"),
+  ).map(load => load.name);
+  return { ...check, ...healthSummary(check, [...selected]), remaining, extra };
+}
+
 export function healthSummary(check: ReturnType<typeof folderCheck>, names: readonly string[]) {
   let found = 0;
   let attention = 0;
@@ -84,7 +104,7 @@ export function healthSummary(check: ReturnType<typeof folderCheck>, names: read
     const skill = check.byName.get(name);
     if (!skill?.copies.length) continue;
     found++;
-    if (needsReview(skill, check.agent)) attention++;
+    if (check.complete && needsReview(skill, check.agent)) attention++;
   }
   return { found, attention, missing: check.complete && found < names.length };
 }

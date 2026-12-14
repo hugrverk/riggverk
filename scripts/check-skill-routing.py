@@ -88,7 +88,8 @@ REQUIRED_SUPPORT_FILES = {
     "journey-qa": ("journey-template.md",),
 }
 # Codex starts these skills only on an explicit `$name`: its own per-skill policy file says so.
-CODEX_POLICY_SKILLS = ("retro", "grill-me")
+INVOCATION = json.loads((REPO_ROOT / "src/lib/skillInvocation.json").read_text(encoding="utf-8"))
+CODEX_POLICY_SKILLS = tuple(INVOCATION["codexExplicit"])
 CODEX_POLICY_FILE = "agents/openai.yaml"
 CODEX_POLICY_TEXT = "policy:\n  allow_implicit_invocation: false\n"
 URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -376,21 +377,17 @@ def rules_files() -> list[Path]:
 # The model may invoke them, so disable-model-invocation does not mark them; the rules
 # must still never route to them. Claude's name-only list in claude_settings.rs
 # deliberately leaves the description of tdd visible for plain-language requests.
-ON_REQUEST_SKILLS = (
-    "adversarial-implementation",
-    "adversarial-review",
-    "adversarial-test",
-    "grill-me",
-    "orchestrate",
-    "retro",
-    "tdd",
-)
+ON_REQUEST_SKILLS = tuple(INVOCATION["onRequest"])
 
 
 def validate_user_invoked_routing(discovered: dict[str, Path]) -> None:
     """Reject automatic routes to user-invoked and on-request skills."""
     user_invoked = user_invoked_skills(discovered)
-    on_request = {name for name in discovered if name in ON_REQUEST_SKILLS}
+    on_request = set(ON_REQUEST_SKILLS)
+    if unknown := on_request.difference(discovered):
+        fail(f"unknown on-request skills in skillInvocation.json: {sorted(unknown)}")
+    if not set(CODEX_POLICY_SKILLS).issubset(on_request):
+        fail("Codex explicit skills must also be on request in skillInvocation.json")
     if not user_invoked and not on_request:
         return
     for source in rules_files():

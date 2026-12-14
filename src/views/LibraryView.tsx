@@ -689,6 +689,7 @@ export function LibraryView(props: LibraryViewProps) {
           <p className="lib-drop-cue" role="status">Drop to preview the import into pack:imported</p>
         )}
         <div
+          key={topicId}
           className="lib-scroll"
           id={`${ids}-panel`}
           role={searching ? "region" : "tabpanel"}

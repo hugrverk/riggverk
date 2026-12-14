@@ -815,6 +815,16 @@ describe("Library rules sheet", () => {
     return sheet;
   }
 
+  it("distinguishes nonblank personal lines from draft line numbers", async () => {
+    await renderLibrary();
+    expect(screen.getByText("2 nonblank personal lines")).toBeTruthy();
+    const sheet = await openClaude();
+    const health = within(sheet).getByText(/Rules health/).closest("details")!;
+    expect(health).toHaveTextContent("Draft · 4 lines · 2 nonblank");
+    fireEvent.change(within(sheet).getByRole("textbox", { name: /your refinements/i }), { target: { value: "Only one.\n" } });
+    expect(health).toHaveTextContent("Draft · 1 line · 10 bytes");
+  });
+
   it("shows the managed block above the refinements, read-only", async () => {
     await renderLibrary();
     const sheet = await openClaude();
@@ -843,7 +853,7 @@ describe("Library rules sheet", () => {
     fireEvent.change(within(sheet).getByRole("textbox", { name: /your refinements/i }), { target: { value: "\n\n## Mine\nDanish.\n" } });
 
     fireEvent.click(within(sheet).getByRole("tab", { name: "Effective" }));
-    expect(within(sheet).getByLabelText("Effective file").textContent).toBe(`${BEFORE}\n\n## Mine\nDanish.\n`);
+    expect(within(sheet).getByLabelText("Effective file").textContent).toBe(`${BEFORE}\n\n\n## Mine\nDanish.\n`);
     expect(within(sheet).getByText(/after you save/)).toBeTruthy();
 
     fireEvent.click(within(sheet).getByRole("tab", { name: "Diff against disk" }));

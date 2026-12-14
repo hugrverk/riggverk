@@ -404,7 +404,7 @@ export interface InstallationStatus {
  * `~/.pi/agent/skills`, `~/.kilo/skills`, `~/.grok/skills`); the app never installs into them. `antigravity_app`
  * (`~/.gemini/config/skills`) is Antigravity's own folder, which every surface reads and the app installs into while
  * Antigravity is on. `antigravity_cli` (`~/.gemini/antigravity-cli/skills`) is read by its CLI only; the app installs
- * nothing there and removes the copies older versions put there.
+ * nothing there and removes the copies older versions put there. The shared CLI and legacy IDE folders are read-only.
  */
 export type SkillReadFolder =
   | "claude"
@@ -418,6 +418,8 @@ export type SkillReadFolder =
   | "kilo"
   | "antigravity_app"
   | "antigravity_cli"
+  | "antigravity_shared_cli"
+  | "antigravity_legacy_ide"
   | "grok";
 
 export type SkillLoadFlag =
