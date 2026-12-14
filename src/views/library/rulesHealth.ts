@@ -14,39 +14,61 @@ function measure(text: string) {
   return { lines, bytes: new TextEncoder().encode(text).length };
 }
 
+/** Scan in order, ignoring comment markers inside inline code. */
+function inComment(line: string, open: boolean) {
+  let ticks = 0;
+  for (const [token] of line.matchAll(/<!--|-->|`+/g)) {
+    if (open) open = token !== "-->";
+    else if (token.startsWith("`")) {
+      if (!ticks || ticks === token.length) ticks = ticks ? 0 : token.length;
+    } else if (!ticks && token === "<!--") open = true;
+  }
+  return open;
+}
+
 /** Recognise only simple, standalone instructions. Keep the original argument case and punctuation. */
 function* instructions(text: string) {
   let fence = "";
   let comment = false;
   let exampleDepth = 0;
-  let exampleParagraph: "pending" | "active" | null = null;
+  let skipParagraph: "pending" | "active" | null = null;
   const lines = text.split(/\r\n?|\n/);
   for (const [index, raw] of lines.entries()) {
     const line = raw.trim();
+    const indented = /^(?: {4}| *\t)/.test(raw);
     if (fence) {
-      if (line.startsWith(fence) && /^(?:`+|~+)$/.test(line)) fence = "";
+      if (!indented && line.startsWith(fence) && /^(?:`+|~+)$/.test(line)) fence = "";
       continue;
     }
-    if (comment || line.includes("<!--")) {
-      comment = !line.includes("-->");
+    if (comment) {
+      comment = inComment(line, comment);
       continue;
     }
-    if (exampleParagraph && line) exampleParagraph = "active";
-    if (exampleParagraph === "active" && !line) exampleParagraph = null;
-    const marker = /^(`{3,}|~{3,})/.exec(line);
-    if (marker) {
-      fence = marker[1];
+    if (skipParagraph && line) skipParagraph = "active";
+    if (skipParagraph === "active" && !line) skipParagraph = null;
+    if (indented) continue;
+    const marker = /^(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker && (marker.startsWith("~") || !line.slice(marker.length).includes("`"))) {
+      fence = marker;
+      continue;
+    }
+    if (line.includes("<!--")) {
+      comment = inComment(line, false);
       continue;
     }
     const depth = /^(#{1,6})\s/.exec(line)?.[1].length;
     if (depth) {
-      exampleParagraph = null;
+      skipParagraph = null;
       if (!exampleDepth || depth <= exampleDepth) exampleDepth = /\bexamples?\b/i.test(line) ? depth : 0;
       continue;
     }
-    if (/^(?:for )?examples?:$/i.test(line)) exampleParagraph = "pending";
-    if (exampleDepth || exampleParagraph || /^(?: {4}| *\t)/.test(raw) || /^(?:=+|-+)\s*$/.test(lines[index + 1] ?? "")) continue;
+    if (/^(?:for )?examples?:$/i.test(line) ||
+        (line.endsWith(":") && /\b(?:if|unless|except|when|not|never|don't|only|avoid)\b/i.test(line))) {
+      skipParagraph = "pending";
+    }
+    if (exampleDepth || skipParagraph || /^(?:=+|-+)\s*$/.test(lines[index + 1] ?? "")) continue;
     const instruction = line.replace(/^(?:[-*+]|\d+[.)])\s+/, "");
+    if (instruction === line && /[,;:]\s*$/.test(lines[index - 1] ?? "")) continue;
     const action = instruction.replace(/^(?:always|never|do not|don't)\s+/i, "");
     if (action.length > 300 || !imperative.test(action) || excluded.test(action)) continue;
     const negative = /^(?:never|do not|don't)\s+/i.test(instruction);

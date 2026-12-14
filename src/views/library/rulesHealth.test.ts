@@ -45,6 +45,23 @@ describe("rules health", () => {
     expect(rulesHealth("Use English.", draft)?.findings.map(item => item.line)).toEqual([6]);
   });
 
+  it("resumes checks after inline code and comments without reading commented rules", () => {
+    const draft = [
+      "<!-- note --> <!--", "Never use tabs.", "-->", "Keep `<!--` intact.", "Never use tabs.",
+    ];
+    expect(rulesHealth("Use tabs.", draft.join("\n"))?.findings.map(item => item.line)).toEqual([5]);
+  });
+
+  it("respects fenced examples with indented markers and inline backticks", () => {
+    const draft = ["```markdown", "    ```", "Use tabs.", "  ````", "```foo```", "Use tabs."];
+    expect(rulesHealth("Never use tabs.", draft.join("\n"))?.findings.map(item => item.line)).toEqual([6]);
+  });
+
+  it("skips negated lists and wrapped conditions but checks the next standalone instruction", () => {
+    const draft = "Do not:\n- push to main.\n- deploy the app.\n\nOnly if asked,\npush to main.\n\nPush to main.";
+    expect(rulesHealth("Never push to main.\nNever deploy the app.", draft)?.findings.map(item => item.line)).toEqual([8]);
+  });
+
   it("limits diagnostics and skips oversized input", () => {
     const health = rulesHealth("", "Use English.\n".repeat(100));
     expect(health?.limited).toBe(true);
