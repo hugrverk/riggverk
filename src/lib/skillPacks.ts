@@ -2,6 +2,7 @@ import { packPresets } from "./builtInPacks";
 import { bundledToggle } from "./bundledSkills";
 import { BASE_SOURCE_ID, edgeId, packSourceId, type FlowAgent, type FlowModel, type FlowSource } from "./flowModel";
 import { HARNESS_LABELS, HARNESS_NAV_ORDER } from "./harnessInstallation";
+import type { InstallationOverview } from "../hooks/useInstallationOverview";
 import type { InstallAgent, PackLibrary, SkillChoices } from "../types";
 
 export const SPECIALIST = "specialist";
@@ -9,6 +10,23 @@ export interface PackDraft {
   revision: string;
   enable: string[];
   disable: string[];
+}
+
+/** Skills are one shared surface. A rules update must not turn a saved pack into a pending update. */
+export function packFileStatus(overview: InstallationOverview | undefined) {
+  if (overview?.loading) return { text: "Checking skill files…", review: false };
+  const rows = Object.values(overview?.entries ?? {})
+    .filter(entry => entry.id !== "workspace")
+    .map(entry => entry.status?.surfaces.find(row => row.surface === "skills"));
+  const first = rows[0];
+  if (!first || rows.some(row => row?.state !== first.state) || first.state === "unavailable") {
+    return { text: "Skill files not verified", review: false };
+  }
+  if (first.state === "conflict" || first.files?.conflicts) return { text: "Skill file conflicts", review: true };
+  if (first.state === "not_installed") return { text: "Skills not installed", review: true };
+  if (first.state === "update_available") return { text: "Skill file changes pending", review: true };
+  if (first.files?.kept) return { text: "Personal edits kept", review: false };
+  return { text: first.empty ? "No skill files needed" : "Managed skill files up to date", review: false };
 }
 
 /** Deltas only. A change to a shipped group never resets choices outside that group. */

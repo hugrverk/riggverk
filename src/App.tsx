@@ -959,6 +959,8 @@ function AppShell() {
               draft: packDraft,
               busy: savingPack || wsRunning !== null || settingsSaving || settingsDirty,
               onDraft: setPackDraft,
+              overview,
+              onPreviewFiles: () => void install.open("all"),
               onReview: async () => {
                 if (await reviewPackSelection()) await install.open("all");
               },

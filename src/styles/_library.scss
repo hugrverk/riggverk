@@ -131,6 +131,20 @@
   padding: 18px 24px 24px;
   padding-inline: max(24px, calc((100% - var(--list-max)) / 2));
   overflow-y: auto;
+  &:has(.pack-actions.pending) { scroll-padding-bottom: 8rem; }
+}
+
+.lib-resume-pack {
+  align-self: flex-start;
+  margin: 12px 24px 0;
+  padding: 6px 10px;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text);
+  background: var(--bg);
+  border: none;
+  font: inherit;
+  cursor: pointer;
+  &:hover { background: var(--active-bg); }
 }
 
 .lib-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
@@ -930,6 +944,26 @@ dialog.app-modal.lib-import { width: min(760px, calc(100vw - 32px)); }
     border-block: 1px solid var(--border);
     > div { margin-right: auto; }
     p { margin: 3px 0 0; }
+    &.pending {
+      position: sticky;
+      bottom: -24px;
+      z-index: 1;
+      margin-inline: -24px;
+      padding: 12px 24px;
+      background: var(--bg);
+      border-top-color: var(--border-strong);
+      border-bottom: 0;
+      b::before {
+        content: "";
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        margin-right: 9px;
+        border-radius: 50%;
+        border: 1.5px solid var(--ready);
+        vertical-align: 1px;
+      }
+    }
   }
   .pack-heading { flex-wrap: wrap; }
   .pack-presets { margin-bottom: 16px; }

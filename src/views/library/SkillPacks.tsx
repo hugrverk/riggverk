@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FlowMap } from "../../components/overview/FlowMap";
 import type { FlowRef } from "../../lib/flowModel";
-import { editSelection, packFlow, packSelection, SPECIALIST, type PackDraft } from "../../lib/skillPacks";
+import { editSelection, packFileStatus, packFlow, packSelection, SPECIALIST, type PackDraft } from "../../lib/skillPacks";
+import type { InstallationOverview } from "../../hooks/useInstallationOverview";
 import { plural } from "../../lib/plural";
 import { Switch } from "../../ui/Switch";
 import { TButton } from "../../ui/TButton";
@@ -14,6 +15,8 @@ export interface PackEditor {
   busy: boolean;
   onDraft: (draft: PackDraft | null) => void;
   onReview: () => void;
+  overview?: InstallationOverview;
+  onPreviewFiles?: () => void;
 }
 
 export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; choices: SkillChoices; packs: PackLibrary }) {
@@ -21,6 +24,7 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const { draft, busy, onDraft } = editor;
+  const heading = useRef<HTMLHeadingElement>(null);
   const revision = choices.selection_revision;
   const stale = draft !== null && draft.revision !== revision;
   const selection = packSelection(editor.bundled, choices, packs, stale ? null : draft);
@@ -39,6 +43,7 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
     onDraft(enable.length || disable.length ? { revision, enable, disable } : null);
   };
   const changed = draft ? draft.enable.length + draft.disable.length : 0;
+  const files = packFileStatus(editor.overview);
   const choose = (ref: FlowRef) => {
     const edge = ref.type === "edge" && model.edges.find(e => e.id === ref.id);
     setFocus(edge ? { type: "source", id: edge.source } : ref);
@@ -65,7 +70,7 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
   return (
     <section className="skill-packs" aria-label="Skill selection">
       <div className="pack-heading pack-presets">
-        <h3>Bundled skills <span>{selection.label}</span></h3>
+        <h3 ref={heading} tabIndex={-1}>Bundled skills <span>{selection.label}</span></h3>
         {presets.map(({ label, skills, active }) => (
           <TButton keys={[]} key={label} disabled={busy || active} onClick={() => preset(skills)}>
             {label} · {skills.length}
@@ -123,12 +128,17 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
           </>}
         </div>
       </div>
-      <div className="pack-actions">
-        <div role="status"><b>{selected.size + personal.length} selected</b> · {changed ? changed + " pending" : "No pending choices"}
-          <p>{personal.length ? plural(personal.length, "personal skill") + " included. " : ""}Undo restores files and keeps your saved selection.</p>
+      <div className={draft || files.review ? "pack-actions pending" : "pack-actions"}>
+        <div role="status" aria-atomic="true">
+          <b>{selected.size + personal.length} selected</b> · {draft ? changed + " pending" : files.text}
+          <p>{selected.size} bundled + {personal.length} personal. {draft ? "Selection not saved." : files.review ? "Review all changes before applying." : "Undo keeps your saved selection."}</p>
         </div>
-        {draft && <><TButton keys={[]} disabled={busy} onClick={() => onDraft(null)}>Discard selection</TButton>
-          <TButton keys={[]} variant="primary" disabled={busy} onClick={editor.onReview}>Review selection</TButton></>}
+        {draft ? <><TButton keys={[]} disabled={busy} onClick={() => {
+          onDraft(null);
+          heading.current?.focus();
+        }}>Discard selection</TButton>
+          <TButton keys={[]} variant="primary" disabled={busy} onClick={editor.onReview}>Review selection</TButton></> :
+          files.review && editor.onPreviewFiles && <TButton keys={[]} disabled={busy} variant="primary" onClick={editor.onPreviewFiles}>Review file changes</TButton>}
       </div>
     </section>
   );

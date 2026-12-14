@@ -389,6 +389,10 @@ export function LibraryView(props: LibraryViewProps) {
   };
 
   const chooseTopic = async (id: LibrarySourceType) => {
+    if (id === topicId && searching && props.packEditor?.draft) {
+      setQuery("");
+      return;
+    }
     if (!(await confirmLeave())) return;
     setQuery("");
     setSheet(null);
@@ -678,6 +682,12 @@ export function LibraryView(props: LibraryViewProps) {
         {/* What the marks on the tabs mean, for the tabs' accessible descriptions. */}
         {rulesAttention && <span id={`${ids}-note-rules`} className="visually-hidden">Needs your decision</span>}
         {packsAttention && <span id={`${ids}-note-packs`} className="visually-hidden">A pack needs attention</span>}
+        {searching && props.packEditor?.draft && (
+          <button type="button" className="lib-resume-pack" onClick={() => {
+            setQuery("");
+            document.getElementById(`${ids}-tab-packs`)?.focus();
+          }}>Unsaved skill selection · Return to Packs</button>
+        )}
         {dragging && !importing && (
           <p className="lib-drop-cue" role="status">Drop to preview the import into pack:imported</p>
         )}

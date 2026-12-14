@@ -2424,6 +2424,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       if (arg<string>(args, "revision") !== selectionRevision()) throw new Error("Skill choices changed");
       for (const name of arg<string[]>(args, "enable")) disabledSkills.delete(name);
       for (const name of arg<string[]>(args, "disable")) disabledSkills.add(name);
+      if (surfaceStates.get("skills") === "current") surfaceStates.set("skills", "update_available");
       return null;
     }
     case "set_skills_enabled": {

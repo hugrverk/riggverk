@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { PackLibrary, SkillChoices } from "../../types";
 import { optionalSkills } from "../../lib/builtInPacks";
+import { installationStatus, overviewOf, surfaceStatus } from "../../test/pageFixtures";
 import type { PackDraft } from "../../lib/skillPacks";
 import { SkillPacks } from "./SkillPacks";
 
@@ -60,11 +61,38 @@ describe("Library pack selection", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Base only/ }));
     expect(screen.getByRole("status")).toHaveTextContent("2 selected");
     fireEvent.click(screen.getByRole("button", { name: /^Standard/ }));
-    expect(screen.getByRole("status")).toHaveTextContent("No pending choices");
+    expect(screen.getByRole("status")).toHaveTextContent("Skill files not verified");
     fireEvent.click(screen.getByRole("button", { name: "Enable Specialist" }));
     expect(screen.getByRole("status")).toHaveTextContent("10 selected");
     fireEvent.click(screen.getByRole("button", { name: "Disable Specialist" }));
     expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+  });
+
+  it("offers a second review for saved choices until skill files are current, independent of rule changes", () => {
+    const onPreviewFiles = vi.fn();
+    const onReview = vi.fn();
+    const editor = { bundled, draft: null, onDraft: vi.fn(), onReview, onPreviewFiles, busy: false };
+    const view = (state: "update_available" | "conflict" | "current" | "not_installed", loading = false) => {
+      const overview = overviewOf({ codex: installationStatus("update_available", [
+        surfaceStatus("codex_rules", "update_available"), surfaceStatus("skills", state),
+      ]) });
+      return <SkillPacks editor={{ ...editor, overview: { ...overview, loading } }} choices={choices} packs={empty} />;
+    };
+    const { rerender } = render(view("update_available"));
+    expect(screen.getByRole("status")).toHaveTextContent("Skill file changes pending");
+    fireEvent.click(screen.getByRole("button", { name: "Review file changes" }));
+    expect(onPreviewFiles).toHaveBeenCalledOnce();
+    expect(onReview).not.toHaveBeenCalled();
+    rerender(view("update_available", true));
+    expect(screen.queryByText("Review file changes")).toBeNull();
+    rerender(view("current"));
+    expect(screen.getByRole("status")).toHaveTextContent("Managed skill files up to date");
+    expect(screen.queryByText("Review file changes")).toBeNull();
+    rerender(view("not_installed"));
+    expect(screen.getByRole("status")).toHaveTextContent("Skills not installed");
+    rerender(view("conflict"));
+    expect(screen.getByRole("status")).toHaveTextContent("Skill file conflicts");
+    expect(screen.getByText("Review file changes")).toBeTruthy();
   });
 
   it("does not claim that a client without a destination receives the selected skills", () => {
