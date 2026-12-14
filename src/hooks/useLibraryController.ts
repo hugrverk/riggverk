@@ -283,6 +283,7 @@ export function useLibraryController({
     const isCurrent = () => sequence === skillsLoadSeqRef.current && isWorkspaceLoadCurrent(generation);
     try {
       const bundled = await invoke<SkillSummary[]>("list_skills");
+      if (!isCurrent()) return;
       // The skills of the user's packs follow the bundled ones. A pack problem never hides the bundle.
       let packs: PackLibrary | null = null;
       let packFailure: string | null = null;
@@ -291,6 +292,7 @@ export function useLibraryController({
       } catch (e) {
         packFailure = String(e);
       }
+      if (!isCurrent()) return;
       // Without the choices the skills are listed as they are, with nothing to disable or enable.
       let choices: SkillChoices | null = null;
       try {
@@ -298,8 +300,8 @@ export function useLibraryController({
       } catch {
         choices = null;
       }
-      const loaded = [...bundled, ...packSkillSummaries(packs)];
       if (!isCurrent()) return;
+      const loaded = [...bundled, ...packSkillSummaries(packs)];
       setPackLibrary(packs);
       setPackError(packFailure);
       setSkillChoices(choices);
