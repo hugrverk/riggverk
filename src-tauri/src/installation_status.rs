@@ -180,12 +180,57 @@ pub fn status_for_surfaces(
 ) -> Result<InstallationStatus, String> {
     let planned = setup_transaction::plan_artifacts_for_surfaces(surfaces, workspace_root, home)?;
     let records = crate::managed_state::read_managed_state(workspace_root);
+    Ok(status_from_plan(
+        surfaces,
+        &planned,
+        records.as_ref(),
+        workspace_root,
+        home,
+    ))
+}
+
+/// One snapshot for the cards in one refresh. The shared skills tree is walked once,
+/// even when every enabled harness requests it. No result survives the request.
+pub(crate) fn overview_statuses(
+    groups: &[Vec<SetupSurfaceId>],
+    workspace_root: &Path,
+    home: &Path,
+) -> Result<Vec<InstallationStatus>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let surfaces: Vec<_> = groups
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|s| seen.insert(*s))
+        .collect();
+    let planned = setup_transaction::plan_artifacts_for_surfaces(&surfaces, workspace_root, home)?;
+    let records = crate::managed_state::read_managed_state(workspace_root);
+    Ok(groups
+        .iter()
+        .map(|group| {
+            let own: Vec<_> = planned
+                .iter()
+                .filter(|item| group.contains(&item.surface))
+                .cloned()
+                .collect();
+            status_from_plan(group, &own, records.as_ref(), workspace_root, home)
+        })
+        .collect())
+}
+
+fn status_from_plan(
+    surfaces: &[SetupSurfaceId],
+    planned: &[setup_transaction::PlannedArtifact],
+    records: Option<&crate::managed_state::ManagedState>,
+    workspace_root: &Path,
+    home: &Path,
+) -> InstallationStatus {
     let ownership_records = records.is_some();
-    let recorded = recorded_surfaces(records.as_ref());
+    let recorded = recorded_surfaces(records);
     // Records of another harness say nothing about this one: it is "not installed" until the
     // app has written something of its own.
     let has_trusted_state = surfaces.iter().any(|s| recorded.contains(s));
-    let (state, counts, conflict_details) = aggregate_state(&planned, has_trusted_state);
+    let (state, counts, conflict_details) = aggregate_state(planned, has_trusted_state);
     let summary = match state {
         InstallationState::NotInstalled => "Not installed".into(),
         InstallationState::UpdateAvailable => {
@@ -211,7 +256,7 @@ pub fn status_for_surfaces(
         .map(|surface| {
             surface_status(
                 *surface,
-                &planned,
+                planned,
                 recorded.contains(surface),
                 ownership_records,
                 scope.as_ref(),
@@ -220,13 +265,13 @@ pub fn status_for_surfaces(
             )
         })
         .collect();
-    Ok(InstallationStatus {
+    InstallationStatus {
         state,
         summary,
         counts,
         conflict_details,
         surfaces: per_surface,
-    })
+    }
 }
 
 fn surface_status(

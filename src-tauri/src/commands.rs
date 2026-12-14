@@ -84,8 +84,8 @@ pub use rules_refinements::{
 pub use security_posture::get_security_posture;
 pub use settings_commands::{get_agent_targets, get_settings, update_settings};
 pub use setup::{
-    apply_setup, apply_uninstall, get_installation_status, preview_setup, preview_uninstall,
-    rollback_setup_transaction,
+    apply_setup, apply_uninstall, get_installation_overview, get_installation_status,
+    preview_setup, preview_uninstall, rollback_setup_transaction,
 };
 pub(crate) use skill_import::import_origins;
 #[cfg(test)]

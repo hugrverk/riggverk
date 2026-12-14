@@ -124,6 +124,42 @@ mod tests {
         serde_json::to_value(value).expect("serialize")
     }
 
+    #[test]
+    fn shared_overview_matches_individual_cards_before_and_after_install_and_an_edit() {
+        use crate::commands::get_installation_overview;
+        use crate::setup_lifecycle::SetupSurfaceId::*;
+        let env = Env::new("card-snapshot");
+        let groups = vec![
+            vec![WorkspaceBundle],
+            vec![CodexAgents, CodexConfig, CodexRules, Skills],
+            vec![OpenCodeConfig, OpenCodeAgents, OpenCodeRules, Skills],
+            vec![ClaudeRules, ClaudeAgents, ClaudeConfig, Skills],
+            vec![CursorAgents, CursorMcp, Skills],
+            vec![Skills],
+        ];
+        let compare = || {
+            let batch = get_installation_overview(groups.clone()).expect("combined overview");
+            let expected: Vec<_> = groups
+                .iter()
+                .map(|group| {
+                    let surfaces = serde_json::from_value(json(group)).unwrap();
+                    get_installation_status(surfaces).expect("single card")
+                })
+                .collect();
+            assert_eq!(json(&batch), json(&expected));
+        };
+        compare();
+        env.install_everything();
+        compare();
+        let skill = env.home.join(".agents/skills/diagnose/SKILL.md");
+        assert!(skill.is_file());
+        fs::write(&skill, "edited").unwrap();
+        compare();
+        assert_eq!(fs::read_to_string(skill).unwrap(), "edited");
+        assert!(get_installation_overview(vec![vec![]]).is_err());
+        assert!(get_installation_overview(vec![vec![Skills]; 20]).is_err());
+    }
+
     /// The installation status of the harness agent surfaces.
     fn installation_status() -> Value {
         json(

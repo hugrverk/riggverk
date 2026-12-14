@@ -2194,6 +2194,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return TARGETS;
     case "get_workspace_diagnostics":
       return diagnostics();
+    case "get_installation_overview":
+      await delay(120);
+      return scenario === "error" ? unavailable() : arg<SetupSurfaceId[][]>(args, "groups").map(group => installationStatus(gateRetiring(group)));
     case "get_installation_status":
       await delay(120);
       return scenario === "error" ? unavailable() : installationStatus(gateRetiring(arg<SetupSurfaceId[]>(args, "surfaces")));
