@@ -51,7 +51,7 @@ function installBackend(overrides: Partial<AppSettings> = {}): Backend {
     docs: [],
     packs: { folder: "~/packs", packs: [], skills: [], ignored: [] },
   };
-  invokeMock.mockImplementation((command: string, args?: { settings?: AppSettings; surfaces?: string[]; harness?: string }) => {
+  invokeMock.mockImplementation((command: string, args?: { settings?: AppSettings; surfaces?: string[]; groups?: string[][]; harness?: string }) => {
     backend.commandLog.push(command);
     switch (command) {
       case "get_settings":
@@ -112,6 +112,8 @@ function installBackend(overrides: Partial<AppSettings> = {}): Backend {
         });
       case "get_claude_runtime_health":
         return (backend.holdClaudeHealth ?? Promise.resolve()).then(() => Promise.reject(new Error("no runtime")));
+      case "get_installation_overview":
+        return Promise.all(args!.groups!.map(surfaces => invokeMock("get_installation_status", { surfaces })));
       case "get_installation_status": {
         const surface = args?.surfaces?.[0] ?? "";
         // A light harness has the shared `skills` surface only, so the request does not say which one it is.

@@ -4,7 +4,7 @@
    modal dialog for "New doc" and the unsaved-changes question come from the shared dialog (`dialog.app-modal`).
 
      .library               the view root; positions the sheet, so it covers the content and not the sidebar
-     .lib-top > .lib-search the search field
+     .lib-top               topic tabs and search, wrapping together when narrow
      .lib-topics > .lib-tab the topic tabs (role=tablist / tab); .lib-sq the decision square, .lib-ring a pack that needs a fix
      .lib-scroll            the scrolling content: .lib-group-wrap > .lib-group-head + .lib-group (a hairline box)
        .lib-row             name, one-line description or mono path, .lib-tag, the state ring, .lib-verb buttons
@@ -41,15 +41,19 @@
 .lib-top {
   display: flex;
   flex: none;
-  justify-content: flex-end;
-  padding: 12px 24px 0;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 16px;
   padding-inline: max(24px, calc((100% - var(--list-max)) / 2));
+  border-bottom: 1px solid var(--border);
 }
 
 .lib-search {
   width: 260px;
   max-width: 100%;
-  min-height: 28px;
+  min-height: 32px;
+  margin: 8px 0;
   padding: 4px 10px;
   border: 0;
   border-radius: var(--radius);
@@ -66,17 +70,12 @@
 
 .lib-topics {
   display: flex;
-  flex: none;
-  gap: 0 8px;
-  padding: 0 16px;
-  padding-inline: max(16px, calc((100% - var(--list-max)) / 2 - 8px));
+  gap: 8px;
+  margin-left: -10px;
+  max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
-  box-shadow: inset 0 -1px 0 var(--border);
-  font-family: var(--font-mono);
-  font-size: max(10px, calc(var(--fs) * 0.8));
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font: 500 var(--fs) var(--font-sans);
 }
 
 .lib-topics::-webkit-scrollbar { display: none; }
@@ -87,7 +86,7 @@
   flex: none;
   align-items: center;
   gap: 6px;
-  padding: 11px 8px 9px;
+  padding: 16px 10px 14px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
@@ -131,9 +130,23 @@
   padding: 18px 24px 24px;
   padding-inline: max(24px, calc((100% - var(--list-max)) / 2));
   overflow-y: auto;
+  &:has(.pack-actions.pending) { scroll-padding-bottom: 8rem; }
 }
 
-.lib-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.lib-resume-pack {
+  align-self: flex-start;
+  margin: 12px 24px 0;
+  padding: 6px 10px;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text);
+  background: var(--bg);
+  border: none;
+  font: inherit;
+  cursor: pointer;
+  &:hover { background: var(--active-bg); }
+}
+
+.lib-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 
 .lib-topic-head {
   margin: 4px 0 -6px;
@@ -145,17 +158,18 @@
 
 .lib-group-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 2px 6px;
+  padding: 0 2px 9px;
   font-size: max(12px, calc(var(--fs) - 0.5px));
 }
 
 .lib-group-head h3 {
   margin: 0;
   color: var(--text-heading);
-  font-size: inherit;
+  font-size: calc(var(--fs) + 1px);
   font-weight: 600;
 }
 
@@ -178,6 +192,7 @@
 
 .lib-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   min-width: 0;
@@ -187,11 +202,11 @@
 }
 
 .lib-row:first-child { border-top: 0; }
-.lib-row:hover { background: var(--bg-raised); }
+.lib-row:hover, .lib-row:focus-within { background: var(--bg-raised); }
 .lib-row.has-action { cursor: pointer; }
 .lib-row.is-indent { padding-left: 30px; }
 
-.lib-row-main { flex: 1; min-width: 0; }
+.lib-row-main { flex: 1 1 min(17em, 100%); min-width: 0; }
 
 .lib-row-name {
   display: flex;
@@ -226,7 +241,8 @@
 
 .lib-row-end {
   display: flex;
-  flex: none;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 12px;
 }
@@ -268,7 +284,13 @@
   font-size: max(12px, calc(var(--fs) - 0.5px));
 }
 
-.lib-scroll > .lib-empty { padding: 8px 0; }
+.lib-scroll > .lib-empty {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 20px 0;
+  overflow-wrap: anywhere;
+}
 
 .lib-notes { border-bottom: 1px solid var(--border); }
 
@@ -348,7 +370,7 @@
   transform: translateX(-50%);
   background: var(--bg-panel);
   box-shadow: 0 0 0 1px var(--border), 0 30px 60px -20px rgba(0, 0, 0, 0.5);
-  animation: lib-drop var(--dur-view) var(--ease) both;
+  animation: lib-drop 0.18s var(--ease) both;
 }
 
 .lib-sheet:focus { outline: none; }
@@ -356,7 +378,7 @@
 @keyframes lib-fade { from { opacity: 0; } }
 
 @keyframes lib-drop {
-  from { opacity: 0; transform: translate(-50%, -14px); }
+  from { opacity: 0; transform: translate(-50%, -6px); }
 }
 
 .lib-sheet-head {
@@ -702,11 +724,6 @@ dialog.app-modal.lib-import { width: min(760px, calc(100vw - 32px)); }
   text-align: center;
 }
 
-@media (max-width: 760px) {
-  .lib-row { flex-wrap: wrap; }
-  .lib-row-end { flex-wrap: wrap; }
-}
-
 /* ---- rendered text (DocContent) ----
    Base rules for the scoped reading surface, then the Bläck treatment of .markdown-body. The doubled class keeps
    the Library rules ahead of the generic ones. */
@@ -894,7 +911,27 @@ dialog.app-modal.lib-import { width: min(760px, calc(100vw - 32px)); }
     text-transform: uppercase;
     letter-spacing: 0.1em;
   }
-  .pack-inspector { border-left: 1px solid var(--border); padding-left: 20px; min-width: 0; }
+  .pack-inspector { border-left: 1px solid var(--border); padding-left: 20px; min-width: 0; scroll-margin-block: 12px; }
+  .pack-inspector:focus-visible { outline: 1px solid var(--border-strong); outline-offset: 3px; }
+  .pack-inspector :is(p, h3, summary) { overflow-wrap: anywhere; }
+  .pack-inspector > .pack-caption { margin: 4px 0 8px; }
+  .pack-inspector > :is(h3, .tbtn) { margin-bottom: 10px; }
+  .pack-inspector .pack-choice span { flex-shrink: 0; font-size: var(--fs-sm); }
+  .pack-inspector [data-skill] { min-width: 0; }
+  .pack-inspector [data-skill] code { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+  .pack-inspector [data-skill]:hover code { text-decoration-color: currentColor; }
+  .skill-copy { border-top: 1px solid var(--border); padding: 10px 0; }
+  .skill-copy p { margin: 3px 0; }
+  .skill-copy span { color: var(--text-muted); font-size: var(--fs-sm); }
+  .skill-paths { list-style: none; margin: 0; padding: 0; }
+  .skill-paths li { margin-top: 5px; }
+  .skill-paths span { display: block; }
+  .skill-context {
+    margin-bottom: 10px;
+    border-block: 1px solid var(--border);
+    summary { cursor: pointer; padding: 9px 0; }
+    summary:focus-visible { outline: 2px solid var(--focus-ring); }
+  }
   h3 { margin: 0; font-size: calc(var(--fs) + 2px); }
   p { color: var(--text-muted); margin: 6px 0 10px; line-height: 1.5; }
   code { font: max(12px, calc(var(--fs) - 1px)) var(--font-mono); overflow-wrap: anywhere; display: block; }
@@ -916,6 +953,7 @@ dialog.app-modal.lib-import { width: min(760px, calc(100vw - 32px)); }
     cursor: pointer;
     &:hover { background: var(--active-bg); }
   }
+  button.pack-choice { border-top: 1px solid var(--border); text-align: left; }
   .pack-heading .tbtn { flex: none; }
   .pack-members .pack-choice { min-height: 34px; }
   .pack-actions .tbtn { flex: none; }
@@ -930,9 +968,37 @@ dialog.app-modal.lib-import { width: min(760px, calc(100vw - 32px)); }
     border-block: 1px solid var(--border);
     > div { margin-right: auto; }
     p { margin: 3px 0 0; }
+    &.pending {
+      position: sticky;
+      bottom: -24px;
+      z-index: 1;
+      margin-inline: -24px;
+      padding: 12px 24px;
+      background: var(--bg);
+      border-top-color: var(--border-strong);
+      border-bottom: 0;
+      b::before {
+        content: "";
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        margin-right: 9px;
+        border-radius: 50%;
+        border: 1.5px solid var(--ready);
+        vertical-align: 1px;
+      }
+    }
   }
   .pack-heading { flex-wrap: wrap; }
   .pack-presets { margin-bottom: 16px; }
+  .pack-options { display: flex; flex-wrap: wrap; gap: 10px; }
+  .pack-presets .tbtn[aria-pressed="true"] {
+    opacity: 1;
+    color: var(--text);
+    background: var(--bg-raised);
+    box-shadow: inset 0 0 0 1px var(--text-muted);
+    font-weight: 600;
+  }
   .pack-presets h3 { margin-right: auto; }
   .pack-presets h3 span { color: var(--text-muted); font-weight: 400; font-size: var(--fs); margin-left: 8px; }
   .pack-layout { margin-top: 20px; }
@@ -949,4 +1015,7 @@ dialog.app-modal.lib-import { width: min(760px, calc(100vw - 32px)); }
 @container (max-width: 820px) {
   .skill-packs .pack-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .skill-packs .pack-inspector { padding: 12px 0 0; border-left: 0; border-top: 1px solid var(--border); }
+}
+@container (min-width: 821px) {
+  .skill-packs .pack-layout > :first-child { position: sticky; top: 0; align-self: start; }
 }

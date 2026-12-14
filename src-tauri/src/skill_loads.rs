@@ -5,7 +5,8 @@
 //!
 //! - Codex lists every copy; a plain `$name` mention then selects nothing.
 //! - OpenCode 1.x keeps one copy per name and which one varies from run to run; when the copies
-//!   are byte for byte equal that is harmless.
+//!   are byte for byte equal that is harmless. OpenCode 2 uses the directory ID and source order.
+//! - Antigravity App and CLI can see shared skills. A CLI-only copy can change the outcome.
 //! - Cursor may list each copy (not verified for every version).
 //! - Claude Code reads one folder, so a skill has one copy.
 //! - Copilot CLI, Pi and Kilo keep one copy per name, chosen by folder order (see
@@ -77,6 +78,8 @@ pub enum SkillLoadFlag {
     PlainMentionAmbiguous,
     /// OpenCode 1.x keeps one copy per name, and which one varies between runs
     WinnerNondeterministic,
+    /// There is no single verified order across versions or clients.
+    PrecedenceUnknown,
     /// OpenCode, Copilot, Pi or Kilo with several byte-identical copies: noisy in a log or a
     /// diagnostic at most, harmless, so information only and no warning
     DuplicateIdentical,
@@ -357,11 +360,15 @@ impl FolderScan {
 /// location is outside it is not read. A folder that is configured outside the home folder
 /// (`CODEX_HOME`) is read, and links in it must stay inside it.
 fn scan_folder(path: &Path, home: &Path, home_canonical: &Path) -> FolderScan {
-    let Ok(canonical_root) = fs::canonicalize(path) else {
-        return FolderScan::empty(false, None);
+    let canonical_root = match fs::canonicalize(path) {
+        Ok(root) => root,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return FolderScan::empty(false, None)
+        }
+        Err(_) => return FolderScan::empty(true, Some("cannot resolve this folder".into())),
     };
     if !fs::metadata(&canonical_root).is_ok_and(|meta| meta.is_dir()) {
-        return FolderScan::empty(false, None);
+        return FolderScan::empty(true, Some("not a readable folder".into()));
     }
     let boundary = if path.starts_with(home) {
         if !canonical_root.starts_with(home_canonical) {
@@ -380,7 +387,11 @@ fn scan_folder(path: &Path, home: &Path, home_canonical: &Path) -> FolderScan {
 
     let mut skipped = 0usize;
     let mut names = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            skipped += 1;
+            continue;
+        };
         let Ok(name) = entry.file_name().into_string() else {
             skipped += 1;
             continue;
@@ -401,14 +412,24 @@ fn scan_folder(path: &Path, home: &Path, home_canonical: &Path) -> FolderScan {
     for dir_name in names {
         let dir = path.join(&dir_name);
         // No SKILL.md (or a dangling link): not a skill folder, nothing to report.
-        let Ok(canonical) = fs::canonicalize(dir.join("SKILL.md")) else {
-            continue;
+        let canonical = match fs::canonicalize(dir.join("SKILL.md")) {
+            Ok(file) => file,
+            Err(error) => {
+                if !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) {
+                    skipped += 1;
+                }
+                continue;
+            }
         };
         if !canonical.starts_with(&boundary) {
             skipped += 1;
             continue;
         }
         let Ok(meta) = fs::metadata(&canonical) else {
+            skipped += 1;
             continue;
         };
         if !meta.is_file() {
@@ -436,7 +457,7 @@ fn scan_folder(path: &Path, home: &Path, home_canonical: &Path) -> FolderScan {
 
     let note = (skipped > 0).then(|| {
         format!(
-            "{skipped} not read (a link outside your home folder, a SKILL.md over 1 MiB, or more than the app reads from one folder)"
+            "{skipped} not read (inaccessible, outside your home folder, a SKILL.md over 1 MiB, or too many entries)"
         )
     });
     FolderScan {
@@ -507,8 +528,29 @@ fn short_hash(digest: &str) -> String {
         .collect()
 }
 
+/// Diagnostics can see more folders than the installer manages. Keep these out of
+/// `roots_read_by`, which also controls writes, conflicts and cleanup.
+fn diagnostic_folders(harness: HarnessId, opencode_major: Option<u32>) -> &'static [ReadFolder] {
+    match harness {
+        HarnessId::Antigravity => &[
+            ReadFolder::AntigravityApp,
+            ReadFolder::AntigravityCli,
+            ReadFolder::Agents,
+        ],
+        HarnessId::OpenCode if opencode_major == Some(2) => {
+            &[ReadFolder::OpenCode, ReadFolder::Agents, ReadFolder::Claude]
+        }
+        _ => readers(harness),
+    }
+}
+
 /// What loading several copies of one name means for `harness`.
-fn flags_for(harness: HarnessId, copies: &[SkillCopy]) -> Vec<SkillLoadFlag> {
+fn flags_for(
+    harness: HarnessId,
+    copies: &[SkillCopy],
+    opencode_major: Option<u32>,
+    winner: Option<usize>,
+) -> Vec<SkillLoadFlag> {
     if copies.len() < 2 {
         return Vec::new();
     }
@@ -526,25 +568,18 @@ fn flags_for(harness: HarnessId, copies: &[SkillCopy]) -> Vec<SkillLoadFlag> {
     }
     match harness {
         HarnessId::Codex => vec![SkillLoadFlag::PlainMentionAmbiguous],
-        HarnessId::OpenCode => {
-            let same = copies.windows(2).all(|pair| pair[0].hash == pair[1].hash);
-            vec![if same {
-                SkillLoadFlag::DuplicateIdentical
-            } else {
-                SkillLoadFlag::WinnerNondeterministic
-            }]
-        }
         HarnessId::Cursor => vec![SkillLoadFlag::PossibleDuplicate],
-        // Antigravity: the App reads one folder; the CLI loads one copy per name, the one in
-        // `antigravity-cli/skills` before `config/skills`. A copy of the app's there is one older
-        // versions left, and the next update removes it.
-        HarnessId::Claude | HarnessId::Antigravity => Vec::new(),
-        HarnessId::Copilot | HarnessId::Pi | HarnessId::Kilo | HarnessId::Grok => {
+        HarnessId::Claude => Vec::new(),
+        _ => {
             let same = copies.windows(2).all(|pair| pair[0].hash == pair[1].hash);
             vec![if same {
                 SkillLoadFlag::DuplicateIdentical
-            } else {
+            } else if harness == HarnessId::OpenCode && opencode_major == Some(1) {
+                SkillLoadFlag::WinnerNondeterministic
+            } else if winner.is_some() {
                 SkillLoadFlag::ShadowedByFolderOrder
+            } else {
+                SkillLoadFlag::PrecedenceUnknown
             }]
         }
     }
@@ -553,14 +588,23 @@ fn flags_for(harness: HarnessId, copies: &[SkillCopy]) -> Vec<SkillLoadFlag> {
 /// Index of the copy `harness` loads, when it can be told. A single copy is the one. A harness
 /// that ranks its folders loads the first copy (they are listed in folder order), unless the
 /// first two sit in one folder, where nothing tells their order.
-fn winner_for(harness: HarnessId, copies: &[SkillCopy]) -> Option<usize> {
+fn winner_for(
+    harness: HarnessId,
+    copies: &[SkillCopy],
+    opencode_major: Option<u32>,
+) -> Option<usize> {
+    let ranked = match harness {
+        HarnessId::OpenCode => opencode_major == Some(2),
+        // A CLI-only copy can outrank the App's copy in agy. Never pick one for both.
+        HarnessId::Antigravity => !copies
+            .iter()
+            .any(|copy| copy.folder == ReadFolder::AntigravityCli),
+        _ => resolves_duplicates_by_folder_order(harness),
+    };
     match copies {
+        [only] if only.folder == ReadFolder::AntigravityCli => None,
         [_] => Some(0),
-        [first, second, ..]
-            if resolves_duplicates_by_folder_order(harness) && first.folder != second.folder =>
-        {
-            Some(0)
-        }
+        [first, second, ..] if ranked && first.folder != second.folder => Some(0),
         _ => None,
     }
 }
@@ -571,6 +615,7 @@ pub fn effective_skill_loads(
     enabled: &[HarnessId],
     folders: &FolderPaths,
     proof: &OwnershipProof,
+    opencode_major: Option<u32>,
 ) -> EffectiveSkillLoads {
     let home_canonical = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
     let mut scans: HashMap<ReadFolder, FolderScan> = HashMap::new();
@@ -585,20 +630,34 @@ pub fn effective_skill_loads(
         let mut seen: HashSet<PathBuf> = HashSet::new();
         let mut by_name: BTreeMap<String, Vec<SkillCopy>> = BTreeMap::new();
 
-        for &folder in readers(harness) {
+        for &folder in diagnostic_folders(harness, opencode_major) {
             let Some(path) = folders.get(folder) else {
                 continue;
             };
             let scan = scans
                 .entry(folder)
                 .or_insert_with(|| scan_folder(path, home, &home_canonical));
+            // A name mismatch changes the grouping between OpenCode 1 and 2. Until the
+            // version probe resolves, keep the files visible but make no claims about priority.
+            let unknown_ids = harness == HarnessId::OpenCode
+                && !matches!(opencode_major, Some(1 | 2))
+                && scan.found.iter().any(|entry| entry.name != entry.dir_name);
             infos.push(FolderInfo {
                 folder,
                 path: display_path(path, home),
                 exists: scan.exists,
-                note: scan.note.clone(),
+                note: scan.note.clone().or_else(|| {
+                    unknown_ids
+                        .then(|| "OpenCode version unknown. Skill IDs and names differ.".into())
+                }),
             });
             for found in &scan.found {
+                // OpenCode 2 registers <dir>/SKILL.md by directory ID. Its display name can differ.
+                let id = if harness == HarnessId::OpenCode && opencode_major == Some(2) {
+                    clean_name(&found.dir_name)
+                } else {
+                    found.name.clone()
+                };
                 // A copy reached through two folders or links is one copy.
                 if !seen.insert(found.canonical.clone()) {
                     continue;
@@ -614,34 +673,37 @@ pub fn effective_skill_loads(
                 };
                 let kept = owner == Owner::Foreign
                     && proof.is_kept(folder, &found.dir, &found.dir_name, home);
-                by_name
-                    .entry(found.name.clone())
-                    .or_default()
-                    .push(SkillCopy {
-                        folder,
-                        path: display_path(&found.dir, home),
-                        hash: short_hash(&found.digest),
-                        owner,
-                        current,
-                        kept,
-                        original,
-                    });
+                by_name.entry(id).or_default().push(SkillCopy {
+                    folder,
+                    path: display_path(&found.dir, home),
+                    hash: short_hash(&found.digest),
+                    owner,
+                    current,
+                    kept,
+                    original,
+                });
             }
         }
 
+        let complete = infos.iter().all(|folder| folder.note.is_none());
         let skills = by_name
             .into_iter()
-            .map(|(name, copies)| SkillLoad {
-                flags: {
-                    let mut flags = flags_for(harness, &copies);
-                    if proof.disabled.contains(&name) {
-                        flags.push(SkillLoadFlag::Disabled);
-                    }
-                    flags
-                },
-                winner: winner_for(harness, &copies),
-                name,
-                copies,
+            .map(|(name, copies)| {
+                let winner = if complete {
+                    winner_for(harness, &copies, opencode_major)
+                } else {
+                    None
+                };
+                let mut flags = flags_for(harness, &copies, opencode_major, winner);
+                if proof.disabled.contains(&name) {
+                    flags.push(SkillLoadFlag::Disabled);
+                }
+                SkillLoad {
+                    name,
+                    copies,
+                    winner,
+                    flags,
+                }
             })
             .collect();
         harnesses.push(HarnessSkillLoads {
@@ -743,7 +805,24 @@ mod tests {
             records: &[ManagedArtifactRecord],
         ) -> EffectiveSkillLoads {
             let proof = OwnershipProof::new(&self.bundle, records).unwrap();
-            effective_skill_loads(&self.home, enabled, &FolderPaths::under(&self.home), &proof)
+            effective_skill_loads(
+                &self.home,
+                enabled,
+                &FolderPaths::under(&self.home),
+                &proof,
+                Some(1),
+            )
+        }
+
+        fn opencode(&self, major: Option<u32>) -> EffectiveSkillLoads {
+            let proof = OwnershipProof::new(&self.bundle, &[]).unwrap();
+            effective_skill_loads(
+                &self.home,
+                &[O],
+                &FolderPaths::under(&self.home),
+                &proof,
+                major,
+            )
         }
     }
 
@@ -884,6 +963,58 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(Owner::Aw, true), (Owner::Aw, false)]
         );
+    }
+
+    #[test]
+    fn opencode_2_uses_directory_ids_and_ranks_local_config_above_shared_copies() {
+        let fixture = Fixture::new("opencode-two");
+        let (older, _guard) = shipped_alpha_v1();
+        fixture.skill(".claude/skills", "alpha", &fixture.current("alpha"));
+        fixture.skill(".agents/skills", "alpha", &older);
+        let loads = fixture.opencode(Some(2));
+        let alpha = skill(of(&loads, O), "alpha");
+        assert_eq!(alpha.winner, Some(0));
+        assert_eq!(
+            copy_folders(alpha),
+            [ReadFolder::Agents, ReadFolder::Claude]
+        );
+        assert_eq!(alpha.flags, [SkillLoadFlag::ShadowedByFolderOrder]);
+        for major in [None, Some(3)] {
+            let loads = fixture.opencode(major);
+            let alpha = skill(of(&loads, O), "alpha");
+            assert_eq!(alpha.winner, None);
+            assert_eq!(alpha.flags, [SkillLoadFlag::PrecedenceUnknown]);
+        }
+        fixture.skill(
+            ".config/opencode/skills",
+            "alpha",
+            "---\nname: alias\n---\nlocal",
+        );
+        let loads = fixture.opencode(Some(2));
+        let opencode = of(&loads, O);
+        assert_eq!(opencode.skills.len(), 1);
+        let alpha = skill(opencode, "alpha");
+        assert_eq!(alpha.winner, Some(0));
+        assert_eq!(alpha.copies[0].folder, ReadFolder::OpenCode);
+        assert_eq!(alpha.flags, [SkillLoadFlag::ForeignCopy]);
+        assert_eq!(of(&fixture.opencode(Some(1)), O).skills.len(), 2);
+        let unresolved = fixture.opencode(None);
+        let aliases = of(&unresolved, O);
+        assert!(aliases.folders.iter().any(|folder| folder.note.is_some()));
+        assert!(aliases.skills.iter().all(|skill| skill.winner.is_none()));
+    }
+
+    #[test]
+    fn inaccessible_priority_folder_is_not_an_empty_folder() {
+        let fixture = Fixture::new("no-folder");
+        fixture.skill(".agents/skills", "alpha", &fixture.current("alpha"));
+        let native = fixture.home.join(".config/opencode/skills");
+        fs::create_dir_all(native.parent().unwrap()).unwrap();
+        fs::write(&native, "a file blocks the folder").unwrap();
+        let loads = fixture.opencode(Some(2));
+        let opencode = of(&loads, O);
+        assert!(opencode.folders[0].note.is_some());
+        assert_eq!(skill(opencode, "alpha").winner, None);
     }
 
     #[test]
@@ -1029,17 +1160,26 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_reads_its_own_two_folders_only_and_flags_a_copy_of_the_users() {
+    fn antigravity_reports_shared_fallbacks_without_claiming_a_common_cli_winner() {
         let fixture = Fixture::new("antigravity");
         let (older, _guard) = shipped_alpha_v1();
-        // The shared folders hold a copy too; the App reads neither, and agy ranks them below
-        // ~/.gemini.
+        // App and CLI can see Agents. Neither reads Claude.
         fixture.skill(".claude/skills", "alpha", &fixture.current("alpha"));
         fixture.skill(".agents/skills", "alpha", &fixture.current("alpha"));
+        let a = HarnessId::Antigravity;
+        let loads = fixture.loads(&[a]);
+        assert_eq!(
+            copy_folders(skill(of(&loads, a), "alpha")),
+            [ReadFolder::Agents]
+        );
         fixture.skill(".gemini/config/skills", "alpha", &fixture.current("alpha"));
+        let loads = fixture.loads(&[a]);
+        let alpha = skill(of(&loads, a), "alpha");
+        assert_eq!(alpha.flags, [SkillLoadFlag::DuplicateIdentical]);
+        assert_eq!(alpha.winner, Some(0));
+        assert_eq!(alpha.copies[0].folder, ReadFolder::AntigravityApp);
         // An older copy of the app's that a previous version left in the CLI folder.
         fixture.skill(".gemini/antigravity-cli/skills", "alpha", &older);
-        let a = HarnessId::Antigravity;
         let loads = fixture.loads(&[a]);
         let harness = of(&loads, a);
         assert_eq!(
@@ -1048,17 +1188,24 @@ mod tests {
                 .iter()
                 .map(|info| info.folder)
                 .collect::<Vec<_>>(),
-            [ReadFolder::AntigravityApp, ReadFolder::AntigravityCli]
+            [
+                ReadFolder::AntigravityApp,
+                ReadFolder::AntigravityCli,
+                ReadFolder::Agents
+            ]
         );
         let alpha = skill(harness, "alpha");
         assert_eq!(
             copy_folders(alpha),
-            [ReadFolder::AntigravityApp, ReadFolder::AntigravityCli]
+            [
+                ReadFolder::AntigravityApp,
+                ReadFolder::AntigravityCli,
+                ReadFolder::Agents
+            ]
         );
-        // Both copies are the app's: no flag, and no single winner (the App and the CLI rank
-        // the folders differently).
+        // The legacy CLI copy can take precedence for agy alone.
         assert!(alpha.copies.iter().all(|copy| copy.owner == Owner::Aw));
-        assert!(alpha.flags.is_empty(), "{:?}", alpha.flags);
+        assert_eq!(alpha.flags, [SkillLoadFlag::PrecedenceUnknown]);
         assert_eq!(alpha.winner, None);
         assert_eq!(alpha.copies[0].path, "~/.gemini/config/skills/alpha");
         assert!(loads.foreign_duplicates.is_empty());
@@ -1480,7 +1627,7 @@ mod tests {
         let mut folders = FolderPaths::under(&fixture.home);
         folders.0.insert(ReadFolder::CodexHome, elsewhere.clone());
         let proof = OwnershipProof::new(&fixture.bundle, &[]).unwrap();
-        let loads = effective_skill_loads(&fixture.home, &[X], &folders, &proof);
+        let loads = effective_skill_loads(&fixture.home, &[X], &folders, &proof, None);
         let codex = of(&loads, X);
         let alpha = skill(codex, "alpha");
         assert!(alpha.copies[0]

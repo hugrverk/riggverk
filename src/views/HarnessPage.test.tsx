@@ -149,10 +149,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("HarnessPage", () => {
-  it("shows the name with a mono line under it and a grid of cells, and leaves the run panel to the app frame", () => {
+  it("shows the name with a mono line under it and a list of surfaces, and leaves the run panel to the app frame", () => {
     renderCodex({ wsRunning: "update codex" });
     const page = surfaces();
-    expect(within(page).getByRole("heading", { name: "Codex" }).tagName).toBe("H4");
+    expect(within(page).getByRole("heading", { name: "Codex" }).tagName).toBe("H2");
     // Where it lives, how many skills it loads and what the runtime says, in one line.
     expect(page.querySelector(".hp-sub")!.textContent).toBe("~/.codex · approval on-request · sandbox workspace-write");
     expect(page.querySelector(".hp-grid")).not.toBeNull();
@@ -192,7 +192,7 @@ describe("HarnessPage", () => {
   it("says what the backend says in the cell, and why an off surface is off", () => {
     renderCodex();
     expect(cell("codex_rules").querySelector(".hp-ch b")!.textContent).toBe("update_available detail");
-    expect(cell("codex_config").querySelector(".hp-ch b")!.textContent).toBe("config.toml");
+    expect(cell("codex_config").querySelector(".hp-lbl code")!.textContent).toBe(".codex/config.toml");
     expect(cell("codex_config").textContent).toContain("Not managed. Turn on to let Riggverk manage it.");
     expect(cell("codex_agents").textContent).toContain("Checking…");
   });
@@ -408,24 +408,24 @@ describe("HarnessPage", () => {
     expect(claude.querySelector(".hp-sub")!.textContent).toBe("~/.claude · 5 agents · CLI available");
   });
 
-  it("offers the skill listing setting to copy only while the listing is over the fallback", async () => {
+  it("keeps the optional budget example available without a false overflow warning", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     renderInFrame(<ClaudeView {...props()} runtimeHealth={{ ...CLAUDE_HEALTH, skill_listing: { skills: 34, characters: 8870 } }} />);
     const claude = screen.getByRole("region", { name: "Claude" });
-    expect(facts(runtime(claude))["skill listing"]).toBe("34 skills · 8870 characters · over the 8,000 fallback, descriptions may be cut");
-    expect(runtime(claude).querySelector(".hp-env-deny pre")!.textContent).toBe('"skillListingBudgetFraction": 0.02');
-    expect(runtime(claude).querySelector(".hp-env-deny p")!.textContent).toBe(
-      "Claude Code cuts skill descriptions over its listing budget (1% of the context window). This setting in ~/.claude/settings.json doubles it. Riggverk does not write it.",
-    );
+    expect(facts(runtime(claude))["skill listing"]).toBe("34 skills · 8870 characters before limits");
+    fireEvent.click(within(runtime(claude)).getByText("Check the skill listing budget"));
+    expect(runtime(claude).querySelector(".hp-listing pre")!.textContent).toBe('"skillListingBudgetFraction": 0.02');
+    expect(runtime(claude)).toHaveTextContent("/context");
+    expect(runtime(claude)).toHaveTextContent("/skill-doctor");
     fireEvent.click(within(runtime(claude)).getByRole("button", { name: "Copy the skill listing setting" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('"skillListingBudgetFraction": 0.02'));
     cleanup();
 
     renderInFrame(<ClaudeView {...props()} runtimeHealth={{ ...CLAUDE_HEALTH, skill_listing: { skills: 34, characters: 8000 } }} />);
     const under = screen.getByRole("region", { name: "Claude" });
-    expect(facts(runtime(under))["skill listing"]).toBe("34 skills · 8000 characters");
-    expect(within(runtime(under)).queryByRole("button", { name: "Copy the skill listing setting" })).toBeNull();
+    expect(facts(runtime(under))["skill listing"]).toBe("34 skills · 8000 characters before limits");
+    expect(runtime(under).querySelector("details.hp-listing")).not.toHaveAttribute("open");
   });
 
   it("shows the safety notes of the harness, loaded from its own config, as advice only", async () => {

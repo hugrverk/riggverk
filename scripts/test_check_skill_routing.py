@@ -284,6 +284,22 @@ class CheckSkillRoutingTests(unittest.TestCase):
         self.edit(self.skill("tdd"), "license: MIT\n", "license: MIT\ncategory: testing\n")
         self.assert_fails("top-level frontmatter keys ['category'] are outside the Agent Skills spec")
 
+    def test_grill_me_reserves_the_native_antigravity_command(self) -> None:
+        path = self.skill("grill-me")
+        original = path.read_text(encoding="utf-8")
+        for line in ("", "disable-slash-command: false", 'disable-slash-command: "true"'):
+            with self.subTest(line=line):
+                path.write_text(original.replace("disable-slash-command: true", line, 1), encoding="utf-8")
+                self.assert_fails("reserve /grill-me for the built-in Antigravity command")
+
+    def test_only_grill_me_can_hide_a_slash_command(self) -> None:
+        self.edit(self.skill("tdd"), "license: MIT", "license: MIT\ndisable-slash-command: true")
+        self.assert_fails("top-level frontmatter keys ['disable-slash-command'] are outside the Agent Skills spec")
+
+    def test_grill_me_stays_discoverable_by_name(self) -> None:
+        self.edit(self.skill("grill-me"), "license: MIT", "license: MIT\ndisable-model-invocation: true")
+        self.assert_fails("keep grill-me discoverable for plain-language requests")
+
     def test_unknown_top_level_key_fails(self) -> None:
         self.edit(self.skill("tdd"), "license: MIT\n", "license: MIT\nversion: 2\n")
         self.assert_fails("top-level frontmatter keys ['version'] are outside the Agent Skills spec")

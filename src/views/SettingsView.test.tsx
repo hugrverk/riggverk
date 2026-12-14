@@ -92,7 +92,7 @@ function StatefulSettings({ onAppearance }: { onAppearance?: (value: AppSettings
 }
 
 describe("SettingsView layout", () => {
-  it("renders an appearance pane and an app pane of key/value rows", () => {
+  it("groups appearance, app, agents and workspace settings", () => {
     renderSettings();
     expect(screen.getByRole("region", { name: "Settings" })).toBeTruthy();
     const appearance = pane("Appearance");
@@ -102,7 +102,8 @@ describe("SettingsView layout", () => {
     expect(within(appearance).getByLabelText("Accent hex code")).toBeTruthy();
     const app = pane("App");
     expect(within(app).getByRole("radiogroup", { name: "Landing page" })).toBeTruthy();
-    expect(within(app).getByRole("switch", { name: "Codex" })).toBeTruthy();
+    expect(within(pane("Agents")).getByRole("switch", { name: "Codex" })).toBeTruthy();
+    expect(pane("Agents").querySelector(".pane-title")!.textContent).toContain("of 9 enabled");
   });
 
   it("offers the four persisted text sizes", () => {
@@ -504,14 +505,14 @@ describe("SettingsView buttons for the key-only actions", () => {
 
   it("offers Retry save in the Autosave row only after a failed save, and holds it while a colour is invalid", () => {
     const { props, rerenderFrame } = renderSettings();
-    expect(within(pane("App")).queryByRole("button", { name: "retry save" })).toBeNull();
+    expect(within(pane("Workspace")).queryByRole("button", { name: "retry save" })).toBeNull();
 
     rerenderFrame(<SettingsView {...props} settingsSaveStatus="error" />);
-    fireEvent.click(within(pane("App")).getByRole("button", { name: "retry save" }));
+    fireEvent.click(within(pane("Workspace")).getByRole("button", { name: "retry save" }));
     expect(props.onRetrySave).toHaveBeenCalledTimes(1);
 
     fireEvent.change(screen.getByLabelText("Accent hex code"), { target: { value: "nope" } });
-    const retry = within(pane("App")).getByRole("button", { name: "retry save" });
+    const retry = within(pane("Workspace")).getByRole("button", { name: "retry save" });
     expect(retry.getAttribute("aria-disabled")).toBe("true");
     expect(retry.getAttribute("title")).toBe("fix the invalid colors first");
     fireEvent.click(retry);
@@ -561,7 +562,7 @@ describe("SettingsView workspace row", () => {
   const custom = { ...defaultSettings(), workspace_path: "/Users/dev/other-workspace", revision: 1 };
 
   function workspaceRow() {
-    return within(pane("App")).getByRole("group", { name: "Workspace" });
+    return within(pane("Workspace")).getByRole("group", { name: "Data folder" });
   }
 
   it("shows the default workspace and offers a reset that has nothing to do", () => {

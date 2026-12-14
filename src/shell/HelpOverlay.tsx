@@ -92,7 +92,8 @@ function HelpBody() {
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape" || event.key === "?" || event.key === "q") {
       event.preventDefault();
-      closeHelp();
+      // Holding the shortcut that opened help must not immediately dismiss it.
+      if (event.key !== "?" || !event.repeat) closeHelp();
       return;
     }
     // Focus stays on the dialog while .help-box is what scrolls, so the browser would not scroll it by itself.
@@ -118,7 +119,7 @@ function HelpBody() {
       }}
     >
       <div ref={boxRef} className="help-box">
-        <h2>keyboard</h2>
+        <h2>Keyboard shortcuts</h2>
         <div className="help-cols">
           {groups.map(group => (
             <section key={group.name} aria-label={group.name}>

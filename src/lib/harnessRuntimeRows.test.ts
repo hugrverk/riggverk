@@ -129,21 +129,21 @@ describe("runtimeRowsFor", () => {
     expect(runtimeVerdict({ harness: "claude", health: { ...CLAUDE, agents_synced: true } })).toEqual({ text: "synced", tone: "ok" });
   });
 
-  it("shows the Claude skill listing against the 8,000 character fallback, and only offers the setting over it", () => {
+  it("reports source length without inferring an active limit from the character count", () => {
     const listing = (characters: number) => runtimeRowsFor({ harness: "claude", health: { ...CLAUDE, skill_listing: { skills: 34, characters } } });
-    expect(row(listing(8000), "skill listing")).toEqual({ label: "skill listing", value: "34 skills · 8000 characters", tone: "dim" });
+    expect(row(listing(8000), "skill listing")).toEqual({ label: "skill listing", value: "34 skills · 8000 characters before limits", tone: "dim", wrap: true });
     expect(row(listing(8870), "skill listing")).toEqual({
       label: "skill listing",
-      value: "34 skills · 8870 characters · over the 8,000 fallback, descriptions may be cut",
-      tone: "warn",
+      value: "34 skills · 8870 characters before limits",
+      tone: "dim",
       wrap: true,
     });
-    expect(row(runtimeRowsFor({ harness: "claude", health: { ...CLAUDE, skill_listing: { skills: 1, characters: 40 } } }), "skill listing")?.value).toBe("1 skill · 40 characters");
+    expect(row(runtimeRowsFor({ harness: "claude", health: { ...CLAUDE, skill_listing: { skills: 1, characters: 40 } } }), "skill listing")?.value).toBe("1 skill · 40 characters before limits");
     expect(row(runtimeRowsFor({ harness: "claude", health: CLAUDE }), "skill listing")).toBeUndefined();
     expect(row(runtimeRowsFor({ harness: "claude", health: { ...CLAUDE, skill_listing: null } }), "skill listing")).toBeUndefined();
 
     expect(offersSkillListingBudget({ ...CLAUDE, skill_listing: { skills: 34, characters: 8870 } })).toBe(true);
-    expect(offersSkillListingBudget({ ...CLAUDE, skill_listing: { skills: 34, characters: 8000 } })).toBe(false);
+    expect(offersSkillListingBudget({ ...CLAUDE, skill_listing: { skills: 34, characters: 8000 } })).toBe(true);
     expect(offersSkillListingBudget({ ...CLAUDE, skill_listing: null })).toBe(false);
     expect(offersSkillListingBudget(CLAUDE)).toBe(false);
     expect(offersSkillListingBudget(null)).toBe(false);

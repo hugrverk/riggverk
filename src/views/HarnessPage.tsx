@@ -41,7 +41,7 @@ import { rulesFileName, rulesGates, rulesModelFor, rulesOverrideWarning, rulesSu
 import { harnessUiItems } from "../lib/shellSummary";
 import { skillLoadProblemCount, skillLoadRows, skillReadsRows, summarizeSkillLoads } from "../lib/skillLoadRows";
 import { READY_TO_INSTALL_LABEL, type UiItem, type UiState } from "../lib/uiState";
-import { tailStyle } from "../ui/gridTail";
+import { AgentIcon } from "../ui/agentIcons";
 import { Kv, type KvItem } from "../ui/Kv";
 import { Page } from "../ui/Page";
 import { TButton } from "../ui/TButton";
@@ -68,14 +68,10 @@ const MORE_TARGET_TEXT: Partial<Record<string, string>> = {
 /** The decision first, then what has to be fixed by hand, then the rest in reading order. */
 const STATE_RANK: Partial<Record<UiState, number>> = { decide: 0, fix: 1 };
 
-function baseName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
-}
-
 /**
  * One harness (Claude, Codex, OpenCode, Cursor, Copilot, Pi, Kilo) as a page: the name (a best-effort harness adds a
  * muted line with its tag and what it means) with one mono line under it, then
- * a hairline grid with a cell per surface (state pill, the switch of the target that gates it, and for a rules file,
+ * a connected list with a row per surface (state pill, the switch of the target that gates it, and for a rules file,
  * Codex keys or skill and agent files in conflict their decision: the why line, the buttons, the choices), the runtime
  * facts, the OpenCode model and the safety notes. A cell with a decision in it spans the row and comes first. Compare
  * folds out inline under its cell (a read-only side-by-side diff; the page stays and its keys keep working). The update
@@ -325,7 +321,7 @@ export function HarnessPage({
     return hasDecision && (state === "ready" || state === "yours");
   };
 
-  const renderCell = (row: HarnessRowModel, tail: boolean) => {
+  const renderCell = (row: HarnessRowModel) => {
     const ui = stateOf(row);
     const state = ui?.state ?? null;
     const short = surfaceShortName(row.surface);
@@ -340,9 +336,7 @@ export function HarnessPage({
       ? ui?.subline || row.detail || row.name
       : names !== undefined
         ? `${names} skill${names === 1 ? "" : "s"}`
-        : row.path
-          ? baseName(row.path)
-          : (ROW_LABEL[short] ?? short);
+        : null;
     const notes = [
       ...(explains ? [] : ui?.subline ? [ui.subline] : []),
       ...(row.surface === "skills" && skillProblems > 0
@@ -359,13 +353,13 @@ export function HarnessPage({
       <SurfaceCell
         key={row.surface}
         surface={row.surface}
-        label={`${ROW_LABEL[short] ?? short}${row.path ? ` · ${row.path}` : ""}`}
+        label={ROW_LABEL[short] ?? short}
+        path={row.path}
         headline={headline}
         state={state}
         stateLabel={state === "ready" && (row.state === "not_installed" || (isRules && rulesModel.kind === "absent")) ? READY_TO_INSTALL_LABEL : undefined}
         note={notes.length > 0 ? notes.join(" · ") : null}
         wide={wide}
-        tail={tail && !wide}
         active={active}
         onActivate={() => setActiveSurface(row.surface)}
         toggle={
@@ -422,7 +416,7 @@ export function HarnessPage({
       <Page label={label} className="hp-page">
         <header className="hp-head">
           <div>
-            <h4 className="hp-title">{label}</h4>
+            <h2 className="hp-title"><AgentIcon harness={harness} size={25} decorative />{label}</h2>
             {supportTier(harness) === "best_effort" && (
               <p className="hp-tier">
                 <span className="lib-tag">
@@ -481,31 +475,33 @@ export function HarnessPage({
         )}
 
         {appSettings ? (
-          <div className="hp-grid" style={tailStyle(singleCells.length)}>
-            {wideCells.map(row => renderCell(row, false))}
-            {singleCells.map((row, index) => renderCell(row, index === singleCells.length - 1))}
+          <div className="hp-grid">
+            <div className="status-track">
+              {wideCells.map(renderCell)}
+              {singleCells.map(renderCell)}
+            </div>
             <RuntimeCell
               verdict={verdict}
               rows={dataFolderOk ? runtimeRowsFor(runtime, skillLoadRows(skillLoads, harness)) : []}
             >
               {/* A suggestion only, like the .env deny lines: Riggverk never writes Claude Code's settings for it. */}
               {dataFolderOk && runtime.harness === "claude" && offersSkillListingBudget(runtime.health) && (
-                <div className="hp-env-deny">
-                  <p>
-                    Claude Code cuts skill descriptions over its listing budget (1% of the context window). This setting in{" "}
-                    <code>~/.claude/settings.json</code> doubles it. Riggverk does not write it.
-                  </p>
+                <details className="hp-listing">
+                  <summary>Check the skill listing budget</summary>
+                  <p>Run <code>/context</code> in Claude Code to see actual usage and <code>/skill-doctor</code> to find rarely used skills.</p>
+                  <p>Claude Code defaults to 1% of the context window. It may drop descriptions for less used skills first.
+                    This optional example sets 2% in <code>~/.claude/settings.json</code>. Riggverk never writes it.</p>
                   <div className="copyable-block">
                     <CopyButton getText={() => CLAUDE_SKILL_LISTING_SETTING} fallbackElementId="skill-listing-setting" copyLabel="Copy the skill listing setting" />
                     <pre id="skill-listing-setting" className="markdown-code">
                       {CLAUDE_SKILL_LISTING_SETTING}
                     </pre>
                   </div>
-                </div>
+                </details>
               )}
             </RuntimeCell>
             {dataFolderOk && runtimeExtra && (
-              <div className="hp-cell hp-span3 hp-model">
+              <div className="hp-cell hp-model">
                 <span className="hp-lbl">Model</span>
                 {runtimeExtra}
               </div>

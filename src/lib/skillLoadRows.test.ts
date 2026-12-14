@@ -147,7 +147,10 @@ describe("skillLoadRows", () => {
 
     const warned = skillLoadRows(loadsOf([harnessOf("opencode", folders, [differ, same, single("c", "claude")])]), "opencode");
     expect(warned[0]).toMatchObject({ value: "1 name with 2 copies", tone: "warn" });
-    expect(warned[1]!.value).toBe("a · ~/.claude/skills + ~/.config/opencode/skills · winner varies between runs");
+    expect(warned[1]!.value).toBe("a · ~/.claude/skills + ~/.config/opencode/skills · OpenCode 1.x may load either copy");
+    const unknown = load("a", differ.copies, ["precedence_unknown"]);
+    expect(skillLoadRows(loadsOf([harnessOf("opencode", folders, [unknown])]), "opencode")[1]?.value)
+      .toContain("priority depends on the client or version");
     expect(warned).toHaveLength(2);
 
     const info = skillLoadRows(loadsOf([harnessOf("opencode", folders, [same, single("c", "claude")])]), "opencode");
@@ -216,6 +219,13 @@ describe("skillLoadRows", () => {
     expect(summarizeSkillLoads(view.loads, "codex")!.foreign).toEqual([]);
     expect(skillLoadRows(view, "codex")).toEqual([{ label: "skill loads", value: "1 skill, 1 copy each", tone: "ok" }]);
     expect(skillLoadProblemCount(summarizeSkillLoads(view.loads, "cursor"))).toBe(1);
+  });
+
+  it("withholds the green summary when the OpenCode version leaves IDs unresolved", () => {
+    const harness = harnessOf("opencode", ["open_code"], [single("alias", "open_code")]);
+    harness.folders[0].note = "OpenCode version unknown. Skill IDs and names differ.";
+    expect(skillLoadRows(loadsOf([harness]), "opencode")[0])
+      .toMatchObject({ value: "Partial check · 1 name found", tone: "dim" });
   });
 
   it("names the folders a harness reads, the missing ones and the ones read only in part", () => {

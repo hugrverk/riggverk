@@ -2892,19 +2892,52 @@ pub fn get_installation_status(
         .collect::<Result<_, _>>()?;
     let ws_root = setup_workspace_target_path()?;
     let home = user_home()?;
-    let requested = canonical_surfaces(parsed);
+    let surface_ids = status_surfaces(parsed, &settings, &ws_root, &home)?;
+    crate::installation_status::status_for_surfaces(&surface_ids, &ws_root, &home)
+}
+
+/// The same read-only checks as get_installation_status, grouped in display order.
+#[tauri::command(async)]
+pub fn get_installation_overview(
+    groups: Vec<Vec<SetupSurfaceId>>,
+) -> Result<Vec<crate::installation_status::InstallationStatus>, String> {
+    if groups.is_empty()
+        || groups.len() > crate::agent_targets::HarnessId::ALL.len() + 1
+        || groups
+            .iter()
+            .any(|g| g.is_empty() || g.len() > SetupSurfaceId::ALL.len())
+    {
+        return Err("Invalid installation overview groups".into());
+    }
+    let settings = crate::settings::load();
+    let ws_root = setup_workspace_target_path()?;
+    let home = user_home()?;
+    let requested = groups
+        .into_iter()
+        .map(|group| status_surfaces(group, &settings, &ws_root, &home))
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::installation_status::overview_statuses(&requested, &ws_root, &home)
+}
+
+fn status_surfaces(
+    surfaces: Vec<SetupSurfaceId>,
+    settings: &crate::settings::AppSettings,
+    ws_root: &Path,
+    home: &Path,
+) -> Result<Vec<SetupSurfaceId>, String> {
+    let requested = canonical_surfaces(surfaces);
     let candidates = if requested.is_empty() {
         SetupSurfaceId::ALL.to_vec()
     } else {
         requested.clone()
     };
-    let mut surface_ids = requested_or_retiring_surfaces(requested, &settings, &ws_root, &home)?;
+    let mut surface_ids = requested_or_retiring_surfaces(requested, settings, ws_root, home)?;
     let unnamed: Vec<SetupSurfaceId> = candidates
         .into_iter()
         .filter(|surface| !surface_ids.contains(surface))
         .collect();
-    surface_ids.extend(noted_surfaces(&unnamed, &settings, &ws_root, &home));
-    crate::installation_status::status_for_surfaces(&surface_ids, &ws_root, &home)
+    surface_ids.extend(noted_surfaces(&unnamed, settings, ws_root, home));
+    Ok(surface_ids)
 }
 
 /// The surfaces of `requested` the target gate drops whose status still has a note to give: every

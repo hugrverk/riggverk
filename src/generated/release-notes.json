@@ -1,6 +1,43 @@
 {
   "releases": [
     {
+      "version": "2026.12.6",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Follow the status markers on each agent page to see which rules, skills and settings are current and which need a decision.",
+            "Filter History by outcome and expand receipts to compare updates. Only the latest eligible update offers Undo.",
+            "Click the question mark in the top bar or press `?` to see keyboard shortcuts. Press Escape to return to the previous control.",
+            "Select an agent in Overview and open Skill health. Filter its skills, inspect the global copies of a name and see which folder takes priority when the order is known.",
+            "In Library → Packs, select a skill name to compare it across agents. Check how to request it, including `$grill-me` and `$retro` in Codex. The listing estimate counts source text before client limits.",
+            "A draft now keeps Review selection in reach. After you save and cancel the file review, Review file changes opens it again without saving twice."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "In Library, closing New doc or Import skill restores focus to the button you clicked. Holding `?` keeps keyboard help open.",
+            "Pack actions wrap at larger text sizes. In short windows you can scroll through the update summary and receipt while the action buttons stay visible.",
+            "Skill health distinguishes disabled files from incomplete checks. If a folder could not be read, Riggverk leaves its priority unconfirmed.",
+            "Opening What's new during an upgrade no longer loses the acknowledgement when you close the notes.",
+            "Antigravity now shows a single `/grill-me` command for its native interview. For questions in rounds, ask for “Riggverk grill-me” by name. The skill stays in Base.",
+            "OpenCode 2 uses the skill folder ID even when the display name differs. Riggverk checks folder priority against OpenCode 2.5.1 and flags uncertain results when it cannot read a folder.",
+            "Antigravity diagnostics include the shared `~/.agents/skills` fallback for the App and CLI. Riggverk keeps installing to `~/.gemini/config/skills` for the IDE too.",
+            "The Claude page explains how to check the session's listing budget. A large character count alone no longer triggers a warning."
+          ]
+        },
+        {
+          "title": "Other",
+          "items": [
+            "Library shows the active preset alongside the bundled and personal skill counts. Settings groups Appearance, App, Agents and Workspace in separate panels.",
+            "Overview checks the shared skill files once per refresh. Riggverk loads release history and Markdown rendering only when needed.",
+            "Your presets, personal skills and installation locations stay the same."
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.12.5",
       "sections": [
         {

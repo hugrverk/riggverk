@@ -43,7 +43,8 @@ Use a wrapper that runs OpenCode in a throwaway home with isolated config and da
 - [ ] Expanding the Workspace folder cell shows `~/.config/riggverk` (or the isolated override)
 - [ ] Fresh profile: launching creates no `~/.config/riggverk`; agents are not gated; `u` on an agent page installs it without the workspace and creates the folder owner-only (0700) holding only `.riggverk/`
 - [ ] The sidebar lists Overview, the enabled agents, History, Library and Settings in that order; the Mac traffic lights sit clear of the brand row; the top bar and the sidebar drag the window; Check and Update all sit in the top bar
-- [ ] `?` opens the help overlay listing keys and commands; Escape closes it
+- [ ] Type `?` using the active layout (Shift and the key marked + on a Swedish Mac). Holding the key keeps help open. Release and press it again to close. In a text field the character stays in the field.
+- [ ] Click the top bar's `?` button. Escape closes Keyboard shortcuts and returns focus to the button.
 - [ ] `:` opens the command line; `:help`, `:codex`, `:theme toggle`, an unknown command (error, no crash)
 - [ ] `:whatsnew` opens the release notes (Escape closes); the first launch after an update shows them once, a fresh install does not
 - [ ] `Mod+k` opens the command line, `Mod+,` opens Settings, also from inside a text field
@@ -228,6 +229,7 @@ Use a scratch profile or back up `~/.claude/settings.json` first.
 ## 9. Library
 
 - [ ] Library shows a search field (top right), the topic tabs Rules, Skills, Agents, Docs, Configs (when on) and Packs, and the topic's items as grouped boxes of rows; `[` `]` (and `<` `>`) switch topic, `/` and `Mod+F` focus the search, the arrow keys move between rows, Enter opens one
+- [ ] Click **New doc** in Docs and dismiss with Escape, then repeat with Cancel. Both return focus to **New doc**. Repeat with **Import skill** in Packs. When using `Mod+N`, focus returns to the original control.
 - [ ] Opening a row drops a sheet over the Library (a dialog: focus moves in and stays, Tab does not leave it, Close, Escape and a click on the backdrop close it and focus returns to the row). A personal doc (`docs/context/`, tagged yours) opens as a textarea with **Unsaved changes** or **Saved**, Discard and Save `Mod+s`; **New doc** (the group button or `Mod+N`) asks for a title, shows `docs/context/<slug>.md` live and opens the new doc for editing
 - [ ] Bundled items (bundled docs, Managed base, skills, agents, every config source) and pack skills open read-only: the reason line ("bundled with the app: read-only here") and the rendered text; no textarea opens; "Edit as my copy" appears only where the app can make a copy
 - [ ] Docs: open, personal doc edit, unsaved state, save, discard, New doc, Markdown table, fenced code, code copy; bundled docs show their path inside the bundle (`docs/START_HERE.md`), and no "Bundled docs need update" banner exists

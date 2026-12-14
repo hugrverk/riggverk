@@ -31,15 +31,25 @@ function status(state: InstallationState, counts: Partial<InstallationStatus["co
 }
 
 function backend(statuses: Partial<Record<string, InstallationStatus | Error>>) {
-  invokeMock.mockImplementation(async (command: string, args?: { surfaces: string[] }) => {
-    if (command !== "get_installation_status") throw new Error(`unexpected command ${command}`);
-    const first = args?.surfaces[0] ?? "";
+  const card = (surfaces: string[]) => {
+    const first = surfaces[0] ?? "";
     const key = first === "workspace_bundle" ? "workspace" : first.split("_")[0] === "open" ? "opencode" : first.split("_")[0]!;
     const result = statuses[key];
     if (!result) return status("current");
     if (result instanceof Error) throw result;
     return result;
+  };
+  invokeMock.mockImplementation(async (command: string, args: { surfaces: string[]; groups: string[][] }) => {
+    if (command === "get_installation_overview") return args.groups.map(card);
+    if (command === "get_installation_status") return card(args.surfaces);
+    throw new Error(`unexpected command ${command}`);
   });
+}
+
+function requestedGroups(): string[][] {
+  expect(invokeMock).toHaveBeenCalledOnce();
+  expect(invokeMock.mock.calls[0][0]).toBe("get_installation_overview");
+  return invokeMock.mock.calls[0][1].groups;
 }
 
 const HARNESSES: InstallAgent[] = ["codex", "opencode", "cursor", "claude"];
@@ -57,8 +67,7 @@ describe("useInstallationOverview", () => {
     backend({ codex: status("update_available", { update_count: 2 }), claude: status("conflict", { conflict_count: 1 }) });
     const { result } = renderHook(() => useInstallationOverview(options()));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(invokeMock).toHaveBeenCalledTimes(5);
-    const requested = invokeMock.mock.calls.map(call => (call[1] as { surfaces: string[] }).surfaces);
+    const requested = requestedGroups();
     expect(requested).toContainEqual(surfacesForOverview("workspace"));
     for (const harness of HARNESSES) expect(requested).toContainEqual(surfacesForOverview(harness));
     expect(overviewState(result.current, "codex")).toBe("update_available");
@@ -71,7 +80,7 @@ describe("useInstallationOverview", () => {
     const enabledTargetIds = ["codex_rules", "claude_rules"];
     const { result } = renderHook(() => useInstallationOverview(options({ enabledTargetIds })));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    const requested = invokeMock.mock.calls.map(call => (call[1] as { surfaces: string[] }).surfaces);
+    const requested = requestedGroups();
     expect(requested).toContainEqual(["codex_rules", "skills"]);
     // claude_config is named with its targets off: the backend reports it only while it has values to take out.
     expect(requested).toContainEqual(["claude_rules", "claude_config", "skills"]);
@@ -98,8 +107,8 @@ describe("useInstallationOverview", () => {
     });
     expect(invokeMock).not.toHaveBeenCalled();
     rerender(options({ enabledTargetIds: ["codex_rules", "codex_agents"] }));
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(5));
-    expect(invokeMock.mock.calls.map(call => (call[1] as { surfaces: string[] }).surfaces)).toContainEqual([
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledOnce());
+    expect(requestedGroups()).toContainEqual([
       "codex_agents",
       "codex_rules",
       "skills",
@@ -110,7 +119,7 @@ describe("useInstallationOverview", () => {
     backend({});
     const { result } = renderHook(() => useInstallationOverview(options({ enabledHarnessIds: ["codex"] })));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(requestedGroups()).toHaveLength(2);
     expect(Object.keys(result.current.entries).sort()).toEqual(["codex", "workspace"]);
   });
 
@@ -157,24 +166,24 @@ describe("useInstallationOverview", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     invokeMock.mockClear();
     rerender(options({ refreshKey: 1 }));
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(5));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledOnce());
     invokeMock.mockClear();
     await act(async () => {
       await result.current.refresh();
     });
-    expect(invokeMock).toHaveBeenCalledTimes(5);
+    expect(invokeMock).toHaveBeenCalledOnce();
   });
 
   it("ignores a stale response when a newer fetch has started", async () => {
-    let releaseFirst: (value: InstallationStatus) => void = () => {};
+    let releaseFirst: (value: InstallationStatus[]) => void = () => {};
     let calls = 0;
-    invokeMock.mockImplementation((_command: string, args?: { surfaces: string[] }) => {
-      if (args?.surfaces[0] === "workspace_bundle") {
+    invokeMock.mockImplementation((_command: string, args?: { groups: string[][] }) => {
+      if (args?.groups[0][0] === "workspace_bundle") {
         calls++;
-        if (calls === 1) return new Promise<InstallationStatus>(resolve => { releaseFirst = resolve; });
-        return Promise.resolve(status("update_available"));
+        if (calls === 1) return new Promise<InstallationStatus[]>(resolve => { releaseFirst = resolve; });
+        return Promise.resolve([status("update_available")]);
       }
-      return Promise.resolve(status("current"));
+      return Promise.resolve([status("current")]);
     });
     const { result } = renderHook(() => useInstallationOverview(options({ enabledHarnessIds: [] })));
     await act(async () => {
@@ -182,7 +191,7 @@ describe("useInstallationOverview", () => {
     });
     expect(overviewState(result.current, "workspace")).toBe("update_available");
     await act(async () => {
-      releaseFirst(status("not_installed"));
+      releaseFirst([status("not_installed")]);
     });
     expect(overviewState(result.current, "workspace")).toBe("update_available");
   });

@@ -85,8 +85,8 @@
   --page-inline: max(var(--page-gutter), calc((100% - var(--page-max)) / 2));
   --dur-view: 0.32s;
   --dur-nav: 0.4s;
-  --dur-fold: 0.45s;
-  --dur-state: 0.4s;
+  --dur-fold: 0.22s;
+  --dur-state: 0.16s;
   --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
@@ -237,5 +237,5 @@ kbd,
 [data-motion="subtle"] *::after {
   animation: none !important;
   transition-property: opacity, color, background-color, border-color, box-shadow !important;
-  transition-duration: 0.2s !important;
+  transition-duration: var(--dur-state) !important;
 }

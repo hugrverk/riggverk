@@ -1,4 +1,5 @@
 import { useId, type MouseEvent } from "react";
+import { AgentIcon } from "../../ui/agentIcons";
 import { StateMark } from "../../ui/StatePill";
 import type { GroupActionId, LibraryGroup, LibraryRow, RowVerb } from "./model";
 
@@ -28,6 +29,7 @@ function RowView({ row, scope, onVerb }: RowViewProps) {
       data-row-key={`${scope}/${row.key}`}
       onClick={onRowClick}
     >
+      {row.harness && <AgentIcon harness={row.harness} size={19} decorative />}
       <div className="lib-row-main">
         <div className="lib-row-name">
           <b id={nameId}>{row.name}</b>
@@ -70,7 +72,7 @@ interface GroupViewProps {
   group: LibraryGroup;
   scope: string;
   onVerb: (row: LibraryRow, verb: RowVerb) => void;
-  onGroupAction: (id: GroupActionId) => void;
+  onGroupAction: (id: GroupActionId, trigger: HTMLButtonElement) => void;
 }
 
 /** A hairline box of rows under its label, as System Settings groups its rows. */
@@ -82,7 +84,7 @@ export function GroupView({ group, scope, onVerb, onGroupAction }: GroupViewProp
         <h3 id={labelId}>{group.label}</h3>
         {group.hint && <span>{group.hint}</span>}
         {[...(group.action ? [group.action] : []), ...(group.actions ?? [])].map(action => (
-          <button key={action.id} type="button" className="lib-verb" onClick={() => onGroupAction(action.id)}>
+          <button key={action.id} type="button" className="lib-verb" onClick={event => onGroupAction(action.id, event.currentTarget)}>
             {action.label}
           </button>
         ))}

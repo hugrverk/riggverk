@@ -1230,6 +1230,7 @@ mod tests {
                 &[HarnessId::OpenCode],
                 &FolderPaths::resolve(&env.home),
                 &proof,
+                None,
             )
         };
         let tdd_load = |loads: &crate::skill_loads::EffectiveSkillLoads| {

@@ -1,8 +1,12 @@
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { SafeMarkdown } from "../components/SafeMarkdown";
+import { lazy, Suspense, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AppUpdate } from "../hooks/useAppUpdate";
 import { TButton } from "../ui/TButton";
 import { scrollHelpBox, trapTab, useRestoreFocus } from "./overlay";
+
+// Keep the updater controls available even if the optional Markdown renderer fails to load.
+const ReleaseMarkdown = lazy<React.ComponentType<{ content: string; className?: string }>>(() => import("../components/SafeMarkdown")
+  .then(module => ({ default: module.SafeMarkdown }))
+  .catch(() => ({ default: () => <p role="alert">Could not load release notes.</p> })));
 
 /**
  * Asked once, in the sidebar foot, before the app ever looks for a new version. Nothing is requested until the
@@ -130,10 +134,11 @@ function AppUpdateBody({ update }: { update: AppUpdate }) {
               )}
             </dl>
             {/* The notes in latest.json are not signed: rendered without raw HTML, links only http(s) or in-page. */}
-            <SafeMarkdown
-              className="markdown-body app-update-notes"
-              content={available.notes?.trim() || "No release notes."}
-            />
+            {available.notes?.trim() ? (
+              <Suspense fallback={<p role="status">Loading release notes…</p>}>
+                <ReleaseMarkdown className="markdown-body app-update-notes" content={available.notes.trim()} />
+              </Suspense>
+            ) : <p>No release notes.</p>}
             <p className="app-update-text c-dim">
               Your rules, skills and backups are not touched; only the app is replaced.
             </p>

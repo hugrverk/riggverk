@@ -85,9 +85,9 @@ Harness installs need a usable workspace folder (absent, or a real folder). The 
 
 ## Claude Code shows only the names of most skills
 
-On a model with a 200k context window, such as Sonnet 4.6 or Haiku 4.5, Claude Code fits its skill list into 1% of the window and shares that space with its built-in skills. Most bundled skills then keep their name but lose their description, so the model has less to choose by. Models with a 1M window, such as Opus 5.5 and Sonnet 5.5, list them all. In `/context`, a skill that kept only its name shows `< 20` tokens.
+[Claude Code](https://code.claude.com/docs/en/skills#skill-descriptions-are-cut-short) uses 1% of the model's context window by default. When the listing is too large, it can drop descriptions of less used skills first. Riggverk counts the source text before this limit. Check `/context` in Claude Code for the listing used by your session and run `/skill-doctor` locally to see which skills you rarely use.
 
-To list them all on a smaller model, add `"skillListingBudgetFraction": 0.03` to `~/.claude/settings.json` yourself. It uses more of the context window. Descriptions short enough to fit would be too short to help, because the built-in skills take most of the space.
+To make more room, disable unused skills or adjust `skillListingBudgetFraction` in `~/.claude/settings.json`. Increasing it to `0.02` allows 2% of the context window. Riggverk offers the example on the Claude page. It never writes this setting.
 
 ## Environment overrides
 

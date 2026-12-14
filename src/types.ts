@@ -423,6 +423,7 @@ export type SkillReadFolder =
 export type SkillLoadFlag =
   | "plain_mention_ambiguous"
   | "winner_nondeterministic"
+  | "precedence_unknown"
   | "duplicate_identical"
   | "possible_duplicate"
   | "shadowed_by_folder_order"
@@ -442,6 +443,8 @@ export interface SkillCopy {
   current: boolean;
   /** The copy is the user's own and they chose to keep it. */
   kept?: boolean;
+  /** Source of an import, kept outside the app's ownership. */
+  original?: boolean;
 }
 
 export interface SkillLoad {
@@ -611,7 +614,7 @@ export interface OpenCodeAgentMismatch {
 
 /** The installed `opencode` CLI, from `opencode --version`. */
 export interface OpenCodeCliHealth {
-  /** `supported` (1.x), `compatible` (2.x, tested with 2.3.2), `unsupported` (another major), `unknown` (found, no readable version) or `missing`. */
+  /** `supported` (1.x), `compatible` (2.x, tested with 2.5.1), `unsupported` (another major), `unknown` (found, no readable version) or `missing`. */
   status: string;
   version: string | null;
   major: number | null;

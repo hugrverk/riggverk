@@ -55,11 +55,11 @@ describe("UpdateConsentCard", () => {
 });
 
 describe("AppUpdateOverlay", () => {
-  it("renders the notes as safe markdown, says what is replaced, and installs on Download and restart", () => {
+  it("renders the notes as safe markdown, says what is replaced, and installs on Download and restart", async () => {
     const update = fakeUpdate({ available: AVAILABLE, review: { kind: "available", update: AVAILABLE } });
     render(<AppUpdateOverlay update={update} />);
     const dialog = screen.getByRole("dialog", { name: "Riggverk 2026.11.7" });
-    expect(screen.getByRole("heading", { name: "New" })).not.toBeNull();
+    expect(await screen.findByRole("heading", { name: "New" })).not.toBeNull();
     expect(dialog.querySelector("li strong")?.textContent).toBe("bold");
     expect(dialog.textContent).not.toContain("## New");
     // HTML in the unsigned notes is never rendered as HTML.

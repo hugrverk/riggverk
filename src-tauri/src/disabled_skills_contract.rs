@@ -989,6 +989,7 @@ mod tests {
                 &[crate::agent_targets::HarnessId::Claude],
                 &FolderPaths::resolve(&env.home),
                 &proof,
+                None,
             )
         };
         let flags_of = |name: &str| {

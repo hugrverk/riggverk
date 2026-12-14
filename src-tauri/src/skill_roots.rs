@@ -24,7 +24,7 @@ pub enum SkillRoot {
     /// is customised; otherwise a folder older versions filled and that is cleaned up.
     CodexHome,
     /// `skills` in the OpenCode config folder (`~/.config/opencode`, or
-    /// `$XDG_CONFIG_HOME/opencode`; `OPENCODE_SKILLS_PATH` when set): older versions only
+    /// `$XDG_CONFIG_HOME/opencode`; `OPENCODE_SKILLS_PATH` when set): install cleanup and discovery
     OpenCode,
     /// The skills folder of the Cursor profile (`CURSOR_SKILLS_PATH` when set): older versions only
     Cursor,
@@ -225,14 +225,8 @@ impl ReadFolder {
 /// - Copilot CLI reads `~/.agents/skills` and its own `~/.copilot/skills`, not `~/.claude/skills`.
 /// - Pi reads `~/.agents/skills` and `<agent dir>/skills`, not `~/.claude/skills`.
 /// - Kilo reads `~/.claude/skills` and `~/.agents/skills` by default, and `~/.kilo/skills`.
-/// - Antigravity's App reads neither shared folder, and its CLI discovers `~/.agents/skills`
-///   only from 1.5.16 (its changelog; checked on 2026-11-28 against `agy` 1.5.18), ranking it
-///   below `~/.gemini/config/skills` for one name. That folder is not listed: the copies the app installs still win, and the App
-///   does not read it. Checked on 2026-11-23 against App 2.34.0 and CLI
-///   `agy` 1.5.15 on macOS: the App reads `~/.gemini/config/skills` only; the CLI reads it,
-///   `~/.gemini/antigravity-cli/skills` and `~/.gemini/skills` (not listed: the app never looks
-///   at it), and for one name ranks `antigravity-cli/skills` above `config/skills`. No one order
-///   is true for both surfaces, so the order here carries no precedence.
+/// - Antigravity has a shared fallback in the App and CLI (see `skill_loads` for diagnostics).
+///   It cannot serve the IDE. Only the dedicated install and legacy cleanup roots belong here.
 /// - Grok Build reads `~/.grok/skills`, `~/.agents/skills` and (Claude compatibility, on by
 ///   default) `~/.claude/skills`.
 pub fn readers(harness: HarnessId) -> &'static [ReadFolder] {
@@ -284,7 +278,7 @@ pub fn codex_home_is_custom(home: &Path) -> bool {
 /// 4. Copilot or Pi enabled, which read `~/.agents/skills` and no other shared folder:
 ///    `~/.agents/skills`, unless Codex is enabled with a customised home. Isolation wins there:
 ///    the harness is then [`unserved`].
-/// 5. Antigravity enabled, which reads no shared folder: its own `~/.gemini/config/skills`, the one
+/// 5. Antigravity enabled: its own `~/.gemini/config/skills`, the one
 ///    folder every Antigravity surface reads. No other harness reads it, so it never changes what
 ///    another harness loads. This is the one exception to "the light tier adds no install folder"
 ///    (`docs/WORKSPACE_CONTRACT.md`). `~/.gemini/antigravity-cli/skills`, which only the CLI
@@ -642,8 +636,7 @@ mod tests {
             readers(K),
             &[ReadFolder::Kilo, ReadFolder::Agents, ReadFolder::Claude]
         );
-        // Antigravity's App reads neither shared folder; agy reads ~/.agents/skills only from
-        // 1.5.16, below ~/.gemini, and it is not listed.
+        // Fallback support in some clients must not expand the installer's scope.
         // App 2.34.0 reads ~/.gemini/config/skills; agy
         // 1.5.15 reads it and ~/.gemini/antigravity-cli/skills (and ~/.gemini/skills, which the
         // app never looks at). Both stay skill roots: one is installed into, one cleaned up.
@@ -705,7 +698,7 @@ mod tests {
     #[test]
     fn the_light_tier_adds_an_install_root_for_antigravity_only() {
         // Worst-case transactions are bounded by the roots. Copilot, Pi and Kilo share the
-        // existing ones; Antigravity reads no shared folder, so it adds its own App folder and
+        // existing ones; Antigravity needs its own folder for the IDE and
         // nothing else (the owner-approved exception in docs/WORKSPACE_CONTRACT.md).
         assert_eq!(SkillRoot::ALL.len(), 7);
         assert_eq!(

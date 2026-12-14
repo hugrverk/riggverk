@@ -37,6 +37,22 @@ def claude_output(overview: str = "", rows: str = "", window: str = "1m", cost: 
 
 
 class ParserTest(unittest.TestCase):
+    def test_priority_check_rejects_duplicate_ids_and_missing_controls(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            box = probe.Sandbox(base, "order", False, base, {})
+            def list_every_copy(_binary, fixture):
+                return json.dumps([{"location": str(path)} for path in fixture.home.rglob("SKILL.md")])
+
+            report = probe.Report()
+            with mock.patch.object(probe, "opencode2_skills", list_every_copy):
+                probe.check_opencode_order("opencode", box, report)
+            self.assertEqual(len(report.failures), 2)
+            self.assertIn("rv-priority-all", report.failures[0])
+            with mock.patch.object(probe, "opencode2_skills", return_value="[]"):
+                with self.assertRaisesRegex(probe.ProbeError, "control missing"):
+                    probe.check_opencode_order("opencode", probe.Sandbox(base, "empty", False, base, {}), probe.Report())
+
     def test_claude_row_size_tells_full_from_shortened_and_name_only(self) -> None:
         rows = "| alpha | User | ~70 |\n| beta | User | < 20 |\n| retro | User | ~40 |\n| security-review | Built-in | ~20 |\n"
         statuses = probe.parse_claude_context(claude_output(rows=rows), KIT).statuses
@@ -191,6 +207,13 @@ if {exit_at_once!r}:
 port = int(sys.argv[sys.argv.index("--port") + 1])
 expected = "Basic " + base64.b64encode(("opencode:" + os.environ["OPENCODE_PASSWORD"]).encode()).decode()
 entries = {skills!r} if kit_skills else [{{"name": "OpenCode", "description": "x", "path": "skill://opencode/SKILL.md"}}]
+if os.path.isdir(os.path.join(home, ".agents/skills/rv-priority-all")):
+    ordered = {{}}
+    for folder in (".claude", ".agents", ".config/opencode"):
+        root = os.path.join(home, folder, "skills")
+        for name in os.listdir(root):
+            ordered[name] = {{"name": name, "path": os.path.join(root, name, "SKILL.md")}}
+    entries = list(ordered.values())
 state = {{"reads": 0, "skill_reads": 0}}
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -440,7 +463,8 @@ class FakeHarnessTest(unittest.TestCase):
         calls = self.calls()
         self.assertFalse(any("debug" in call["argv"] for call in calls))
         serves = [call for call in calls if "serve" in call["argv"]]
-        self.assertEqual(len(serves), 2)  # the empty control and the kit
+        self.assertEqual(len(serves), 3)  # empty control, kit and priority fixture
+        self.assertIn("global folder priority checked", out)
         for call in serves:
             self.assertEqual(call["argv"][1:4], ["serve", "--hostname", "127.0.0.1"])
             self.assertNotIn("--service", call["argv"])

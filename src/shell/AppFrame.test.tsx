@@ -176,6 +176,30 @@ describe("AppFrame", () => {
   });
 
   describe("overlays", () => {
+    it("uses the typed question mark across layouts and leaves text entry alone", () => {
+      renderInFrame(<Panes withInput />);
+      const field = screen.getByRole("textbox", { name: "name" });
+      expect(press(field, "?", { code: "Minus", shiftKey: true })).toBe(true);
+      expect(press(document.body, "_", { code: "Slash", shiftKey: true })).toBe(true);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      press(document.body, "?", { code: "Minus", shiftKey: true });
+      const help = screen.getByRole("dialog", { name: "Keyboard help" });
+      press(help, "?", { code: "Minus", shiftKey: true, repeat: true });
+      expect(help).toHaveFocus();
+      press(help, "?", { code: "Minus", shiftKey: true });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("opens shortcuts from the top bar and restores focus to the clicked button", async () => {
+      renderInFrame(<Panes />);
+      const trigger = screen.getByRole("button", { name: "Keyboard shortcuts" });
+      fireEvent.click(trigger);
+      const help = screen.getByRole("dialog", { name: "Keyboard help" });
+      expect(help).toHaveFocus();
+      press(help, "Escape");
+      await waitFor(() => expect(trigger).toHaveFocus());
+    });
+
     it(": and Mod+k open the command line, ? opens help", () => {
       renderInFrame(<Panes />);
       press(document.body, ":", { shiftKey: true });

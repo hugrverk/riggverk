@@ -270,6 +270,7 @@ mod tests {
             &crate::agent_targets::default_enabled_harness_ids(),
             &crate::skill_loads::FolderPaths::resolve(&env.home),
             &proof,
+            None,
         );
         let copies = serde_json::to_value(&loads).expect("JSON").to_string();
         let value = serde_json::to_value(&loads).expect("JSON");

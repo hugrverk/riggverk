@@ -99,8 +99,15 @@ export function ShellStateProvider({ children }: { children: ReactNode }) {
   const openWhatsNew = useCallback((request: WhatsNewRequest) => {
     setCommandLineOpen(false);
     setHelpOpen(false);
-    whatsNewRef.current = request;
-    setWhatsNew(request);
+    // The upgrade and :whatsnew can finish loading the same archive together. Keep the
+    // manual request's full history and record the upgrade only on dismissal.
+    const current = whatsNewRef.current;
+    const next = current ? {
+      releases: request.onClose ? current.releases : request.releases,
+      onClose: current.onClose ?? request.onClose,
+    } : request;
+    whatsNewRef.current = next;
+    setWhatsNew(next);
   }, []);
   const closeWhatsNew = useCallback(() => {
     const request = whatsNewRef.current;

@@ -49,6 +49,46 @@
   border-radius: 0;
 }
 
+/* The same status marks join the file rows and the update timeline.
+   The pill retains its text while its marker sits on the connecting line. */
+.status-track > * {
+  position: relative;
+  padding-left: 36px;
+  --node-center: calc(16px + .8em);
+
+  &::before {
+    content: "";
+    position: absolute;
+    left: 12px;
+    top: -1px;
+    bottom: -1px;
+    width: 1px;
+    background: var(--border-strong);
+    pointer-events: none;
+  }
+
+  &:first-child::before { top: var(--node-center); }
+  &:last-child::before { bottom: calc(100% - var(--node-center)); }
+  &:only-child::before { display: none; }
+}
+
+.status-track .hp-identity,
+.status-track .hist-run-h {
+  .state-pill > .state-mark {
+    position: absolute;
+    top: var(--node-center);
+    transform: translateY(-50%);
+    left: 7px;
+    width: 11px;
+    height: 11px;
+    background: var(--bg);
+    pointer-events: none;
+  }
+
+  .state-mark.is-decide { background: currentColor; }
+  .state-mark.is-off { border: 2px dashed currentColor; box-shadow: none; }
+}
+
 /* ---- agent icon (ui/agentIcons.tsx) ----
    The monochrome glyph in the surrounding text colour; muted while the agent is off or missing. The state is a badge on
    its bottom-right corner: a hollow ring in the state's hue, the filled square for the decision, a dashed ring for off

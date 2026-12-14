@@ -2,6 +2,7 @@
 name: grill-me
 description: Interview the user to sharpen an idea, plan, or design. Use when explicitly asked to grill them; never start on your own. Not for planning (implementation-plan).
 license: MIT
+disable-slash-command: true
 metadata:
   category: workflow
   risk: low
@@ -44,5 +45,7 @@ Run only on an explicit request, such as `/grill-me`, `$grill-me`, "grill me on 
 - Question tool: `question`, in the agents that have it. Riggverk's `architect` and OpenCode's `plan` do; `build` does not (OpenCode 1.19.6).
 
 ### Light harnesses
+
+In Antigravity, `/grill-me` is the native command. Use this skill for an explicit request for Riggverk's interview in rounds.
 
 If automatic invocation controls are unavailable, enforce the explicit-request rule in the Invocation section. Use the harness's question tool when it has one, and the plain-text round format otherwise.

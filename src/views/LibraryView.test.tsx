@@ -628,6 +628,15 @@ describe("Library search", () => {
     expect(tab("Docs").getAttribute("aria-selected")).toBe("true");
   });
 
+  it("returns focus to search when clearing an empty result", async () => {
+    await renderLibrary();
+    const search = screen.getByRole("searchbox", { name: "Search all topics" });
+    fireEvent.change(search, { target: { value: "zzzq" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Clear search" }));
+    expect(search).toHaveValue("");
+    expect(document.activeElement).toBe(search);
+  });
+
   it("opens a result from another topic", async () => {
     await renderLibrary();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search all topics" }), { target: { value: "readme" } });
@@ -1089,13 +1098,18 @@ describe("Library new doc", () => {
     expect(document.activeElement).toBe(title);
   });
 
-  it("closes on Cancel without creating anything", async () => {
+  it.each(["Cancel", "Escape"])("returns focus to New doc after a pointer click and %s", async close => {
     await renderLibrary();
     await goToTopic("Docs");
-    fireEvent.click(screen.getByRole("button", { name: "New doc" }));
+    // WebKit can leave the pane focused when the user clicks a button.
+    const opener = screen.getByRole("button", { name: "New doc" });
+    tab("Docs").focus();
+    fireEvent.click(opener);
     const dialog = await screen.findByRole("dialog", { name: "New doc" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    if (close === "Cancel") fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    else fireEvent.keyDown(within(dialog).getByRole("textbox"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New doc" })).toBeNull());
+    expect(document.activeElement).toBe(opener);
     expect(callsTo("create_doc")).toEqual([]);
   });
 });
@@ -1731,6 +1745,7 @@ describe("Library keys", () => {
     expect(await screen.findByRole("dialog", { name: "New doc" })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Title" }), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New doc" })).toBeNull());
+    expect(document.activeElement).toBe(row);
   });
 
   it("is quiet about the topic keys while the sheet is open", async () => {

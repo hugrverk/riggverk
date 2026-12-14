@@ -10,6 +10,7 @@ import type {
   DecisionStyleChoice,
   DocSummary,
   DocumentContent,
+  EffectiveSkillLoads,
   FileDiffView,
   InstallationStatus,
   LightRuntimeHealth,
@@ -41,6 +42,15 @@ beforeAll(async () => {
 });
 
 const LIGHT_RULES = ["copilot_rules", "pi_rules", "kilo_rules", "antigravity_rules"] as const;
+
+it("uses the detected OpenCode version for duplicate priority like the native scan", async () => {
+  for (const major of [null, 1, 2]) {
+    const scan = await invoke<EffectiveSkillLoads>("get_effective_skill_loads", { opencodeMajor: major });
+    const skill = scan.harnesses.find(h => h.harness === "opencode")!.skills.find(s => s.name === "diagnose")!;
+    expect(skill.winner).toBe(major === 2 ? 0 : null);
+    expect(skill.copies[0].folder).toBe(major === 2 ? "agents" : "claude");
+  }
+});
 
 describe("mock backend: disabled runtime targets", () => {
   it("reports disabled parts without a false runtime fault", async () => {

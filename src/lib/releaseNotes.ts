@@ -1,5 +1,3 @@
-import bundled from "../generated/release-notes.json";
-
 /** One heading of a release's notes ("New", "Fixes", ...), with its items as plain text. */
 export interface ReleaseNotesSection {
   title: string;
@@ -18,8 +16,11 @@ export interface WhatsNewRequest {
   onClose?: () => void;
 }
 
-/** Every release the build knows notes for, newest first. */
-export const BUNDLED_RELEASES: readonly ReleaseNotes[] = bundled.releases;
+/** Only an upgrade or an explicit :whatsnew request needs the local release archive. */
+export async function loadReleaseNotes(): Promise<readonly ReleaseNotes[]> {
+  const { default: bundled } = await import("../generated/release-notes.json");
+  return bundled.releases;
+}
 
 function parts(version: string): number[] | null {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);

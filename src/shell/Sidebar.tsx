@@ -3,6 +3,7 @@ import { dirtyTabAriaLabel } from "../lib/editorGuards";
 import { BEST_EFFORT_LABEL, DEFAULT_ENABLED_HARNESS_IDS, supportTier } from "../lib/harnessInstallation";
 import type { InstallAgent } from "../types";
 import { VIEW_DIGITS, visibleViews, type AppView, type ViewDef } from "./views";
+import { AgentIcon } from "../ui/agentIcons";
 import { RuneMark } from "../ui/RuneMark";
 import type { AppUpdate } from "../hooks/useAppUpdate";
 import { UpdateConsentCard, UpdateFootLink } from "./AppUpdate";
@@ -77,6 +78,7 @@ export function Sidebar({
         title={shortcut ? `${def.label} (${shortcut})` : def.label}
         onClick={() => void onSwitchView(def.id)}
       >
+        {def.harness && <AgentIcon harness={def.harness} decorative />}
         <span className="nav-label" aria-hidden="true">{def.label}</span>
         {decide > 0 && (
           <>

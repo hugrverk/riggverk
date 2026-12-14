@@ -568,15 +568,22 @@ def validate_allowed_tools(path: Path, value: str) -> None:
 
 
 def validate_spec_frontmatter(path: Path, frontmatter: str) -> None:
-    """A bundled skill stays valid under the Agent Skills spec, apart from the documented Claude keys."""
+    """A bundled skill stays valid under the Agent Skills spec, apart from the documented client keys."""
     allowed = (*SPEC_KEYS, *CLAUDE_EXTENSION_KEYS)
+    fields = parse_fields(frontmatter)
+    if path.parent.name == "grill-me":
+        # Antigravity has a native command with this name. Keep the skill discoverable.
+        allowed = (*allowed, "disable-slash-command")
+        if fields.get("disable-slash-command") != "true":
+            fail(f"{rel(path)}: reserve /grill-me for the built-in Antigravity command")
+        if "disable-model-invocation" in fields:
+            fail(f"{rel(path)}: keep grill-me discoverable for plain-language requests")
     unexpected = sorted(set(frontmatter_keys(frontmatter)) - set(allowed))
     if unexpected:
         fail(
             f"{rel(path)}: top-level frontmatter keys {unexpected} are outside the Agent Skills spec; "
             f"put Riggverk keys under 'metadata:' (allowed at the top level: {list(allowed)})"
         )
-    fields = parse_fields(frontmatter)
     validate_allowed_tools(path, fields.get("allowed-tools", ""))
     if fields.get("license") != BUNDLED_LICENSE:
         fail(f"{rel(path)}: bundled skills declare 'license: {BUNDLED_LICENSE}'")

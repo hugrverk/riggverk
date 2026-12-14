@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { BUNDLED_RELEASES, compareVersions, releasesSince, type ReleaseNotes } from "../lib/releaseNotes";
+import { compareVersions, loadReleaseNotes, releasesSince, type ReleaseNotes } from "../lib/releaseNotes";
 import { useShellState } from "../shell/ShellState";
 import type { AppSettings } from "../types";
 
@@ -23,26 +23,38 @@ export function useWhatsNewOnUpgrade({
   settings,
   appVersion,
   recordVersion,
-  releases = BUNDLED_RELEASES,
+  releases,
 }: WhatsNewOnUpgradeOptions): void {
-  const { openWhatsNew } = useShellState();
+  const { openWhatsNew, notify } = useShellState();
   const decided = useRef(false);
 
   useEffect(() => {
     if (decided.current || !settings) return;
-    decided.current = true;
     const lastSeen = settings.last_seen_version;
     if (!lastSeen) {
+      decided.current = true;
       recordVersion(appVersion);
       return;
     }
     const newer = compareVersions(appVersion, lastSeen);
-    if (newer === null || newer <= 0) return;
-    const unseen = releasesSince(releases, lastSeen, appVersion);
-    if (unseen.length === 0) {
-      recordVersion(appVersion);
+    if (newer === null || newer <= 0) {
+      decided.current = true;
       return;
     }
-    openWhatsNew({ releases: unseen, onClose: () => recordVersion(appVersion) });
-  }, [settings, appVersion, recordVersion, releases, openWhatsNew]);
+    let active = true;
+    const show = (notes: readonly ReleaseNotes[]) => {
+      if (!active) return;
+      decided.current = true;
+      const unseen = releasesSince(notes, lastSeen, appVersion);
+      if (unseen.length) openWhatsNew({ releases: unseen, onClose: () => recordVersion(appVersion) });
+      else recordVersion(appVersion);
+    };
+    if (releases) show(releases);
+    else void loadReleaseNotes().then(show, () => {
+      if (!active) return;
+      decided.current = true;
+      notify("Could not load release notes. Try :whatsnew.", { tone: "warn" });
+    });
+    return () => { active = false; };
+  }, [settings, appVersion, recordVersion, releases, openWhatsNew, notify]);
 }

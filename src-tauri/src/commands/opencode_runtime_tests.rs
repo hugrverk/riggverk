@@ -3708,7 +3708,7 @@ fn test_a_2x_default_agent_missing_from_debug_agents_warns() {
     assert!(after
         .cli
         .as_ref()
-        .is_some_and(|cli| cli.detail.contains("tested with 2.3.2")));
+        .is_some_and(|cli| cli.detail.contains("tested with 2.5.1")));
     let agent = check_of(&after, "default_agent_resolves");
     assert_eq!(agent.status, "fail");
     assert_eq!(after.warnings.len(), 1, "{:?}", after.warnings);

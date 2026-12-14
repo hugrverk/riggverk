@@ -1,5 +1,5 @@
 /* ---- settings (Grafit 1A "Bläck") ----
-   Two hairline cards (src/views/SettingsView.tsx), each a flat pane (`.pane-flat`, _library.scss) whose title is a label row.
+   Four hairline panels (src/views/SettingsView.tsx), each a flat pane (`.pane-flat`, _library.scss) whose title is a label row.
    Inside, sections are mono labels (`.sgroup`) over joined rows:
 
      .srows > .srow > dt.sl + dd.sc     label left, control right; `.srow-stack` puts the control under the label
@@ -14,7 +14,7 @@
    `subtle` keeps as a fade and `off` removes (global rules in _tokens.scss). */
 
 .settings-screen {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: max-content;
   align-content: start;
   gap: 16px;
@@ -23,8 +23,15 @@
   overflow-y: auto;
 }
 
+@media (min-width: 950px) {
+  .settings-screen {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, max-content);
+    grid-auto-flow: column;
+  }
+}
+
 .settings-screen > .pane {
-  align-self: start;
   border: 1px solid var(--border);
 }
 
@@ -33,10 +40,12 @@
 }
 
 /* A card's title is its name in the sans heading size; the autosave state after it is a small mono word. */
+.settings-screen > .pane > .pane-title { background: var(--bg); }
+
 .settings-screen > .pane > .pane-title b {
   margin-right: 4px;
   font-family: var(--font-sans);
-  font-size: calc(var(--fs) + 2px);
+  font-size: calc(var(--fs) + 4px);
   letter-spacing: -0.01em;
 }
 
@@ -70,6 +79,10 @@
 }
 
 .srows > .srow:first-child { border-top: 0; }
+
+.srow:hover, .srow:focus-within { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.sl .agent-icon { margin-right: 10px; }
+.sl .lib-tag { margin-left: 5px; }
 
 .sl {
   flex: 1 1 8rem;

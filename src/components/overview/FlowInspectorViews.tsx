@@ -9,6 +9,7 @@ import {
   type FlowAgent,
   type FlowEdge,
   type FlowModel,
+  type FlowRef,
   type FlowSource,
   type RunTrace,
 } from "../../lib/flowModel";
@@ -24,7 +25,7 @@ import { TButton } from "../../ui/TButton";
 import { Receipt } from "../run/Receipt";
 
 export interface InspectorActions {
-  onChoosePacks?: (source: string) => void;
+  onChoosePacks?: (focus: FlowRef) => void;
   onNavigate: (view: AppView) => void;
   onUndo: (transactionId: string) => void;
   /** Why Undo cannot start right now (a task is running), or false. */
@@ -148,6 +149,9 @@ export function AgentView({
         <TButton keys={[]} onClick={() => actions.onNavigate(agent.id)}>
           Open {agent.label}
         </TButton>
+        {actions.onChoosePacks && <TButton keys={[]} onClick={() => actions.onChoosePacks?.({ type: "agent", id: agent.id })}>
+          Skill health
+        </TButton>}
         {lastUpdate?.undoable && receipt?.part && (
           <TButton keys={[]} disabled={actions.undoDisabled} onClick={() => actions.onUndo(lastUpdate.transaction_id)}>
             Undo this update…
@@ -204,7 +208,7 @@ export function SourceView({ source, model, actions }: { source: FlowSource; mod
         </p>
       ))}
       <div className="flow-acts">
-        <TButton keys={[]} onClick={() => actions.onChoosePacks && source.kind !== "yours" ? actions.onChoosePacks(source.id) : actions.onNavigate("library")}>
+        <TButton keys={[]} onClick={() => actions.onChoosePacks && source.kind !== "yours" ? actions.onChoosePacks({ type: "source", id: source.id }) : actions.onNavigate("library")}>
           Open in Library
         </TButton>
       </div>
@@ -235,7 +239,7 @@ export function EdgeView({ edge, model, actions }: { edge: FlowEdge; model: Flow
         <TButton keys={[]} onClick={() => actions.onNavigate(agent.id)}>
           Open {agent.label}
         </TButton>
-        <TButton keys={[]} onClick={() => actions.onChoosePacks && source.kind !== "yours" ? actions.onChoosePacks(source.id) : actions.onNavigate("library")}>
+        <TButton keys={[]} onClick={() => actions.onChoosePacks && source.kind !== "yours" ? actions.onChoosePacks({ type: "source", id: source.id }) : actions.onNavigate("library")}>
           Open in Library
         </TButton>
       </div>

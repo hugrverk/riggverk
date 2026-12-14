@@ -77,7 +77,8 @@ function copyFolders(harness: HarnessSkillLoads, copies: readonly { folder: Skil
 function effectOf(flag: SkillLoadFlag): string {
   switch (flag) {
     case "plain_mention_ambiguous": return "plain $name mention is ambiguous";
-    case "winner_nondeterministic": return "winner varies between runs";
+    case "winner_nondeterministic": return "OpenCode 1.x may load either copy";
+    case "precedence_unknown": return "priority depends on the client or version";
     case "possible_duplicate": return "possible duplicate";
     case "shadowed_by_folder_order": return "first folder wins, the others are hidden";
     case "duplicate_identical": return "identical copies";
@@ -96,8 +97,10 @@ function flaggedSummary(flagged: readonly SkillLoad[]): string {
 function summaryRow(summary: HarnessLoadSummary): KvItem {
   const { names, flagged, foreign, identical } = summary;
   const label = "skill loads";
+  const partial = summary.harness.folders.some(folder => folder.note);
   if (flagged.length > 0 || foreign.length > 0) {
     const parts = [
+      ...(partial ? ["Partial check"] : []),
       ...(flagged.length > 0 ? [flaggedSummary(flagged)] : []),
       // What Cursor does with a duplicate is documented nowhere; say so once, not on every row.
       ...(flagged.some((skill) => skill.flags.includes("possible_duplicate")) ? ["not verified for your Grok Build desktop version"] : []),
@@ -105,6 +108,7 @@ function summaryRow(summary: HarnessLoadSummary): KvItem {
     ];
     return { label, value: parts.join(" · "), tone: "warn", wrap: true };
   }
+  if (partial) return { label, value: `Partial check · ${plural(names, "name")} found`, tone: "dim", wrap: true };
   if (names === 0) return { label, value: "no skills found", tone: "dim" };
   if (identical.length > 0) {
     return { label, value: `${plural(names, "skill")} · ${identical.length} with identical copies`, tone: "dim", wrap: true };
@@ -168,7 +172,9 @@ export function skillReadsRows({ loads }: SkillLoadsView, harness: InstallAgent)
   if (!summary || summary.harness.folders.length === 0) return [];
   const value = summary.harness.folders
     .map((folder) => {
-      const note = folder.note ?? (folder.exists ? "" : "missing");
+      const scope = folder.folder === "antigravity_cli" ? "CLI only"
+        : harness === "antigravity" && folder.folder === "agents" ? "App and CLI fallback" : "";
+      const note = [scope, folder.note ?? (folder.exists ? "" : "missing")].filter(Boolean).join(" · ");
       return note ? `${folder.path} (${note})` : folder.path;
     })
     .join(", ");

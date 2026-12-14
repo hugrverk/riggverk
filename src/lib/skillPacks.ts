@@ -1,14 +1,32 @@
 import { packPresets } from "./builtInPacks";
 import { bundledToggle } from "./bundledSkills";
+import { folderCheck, healthSummary } from "./skillHealth";
 import { BASE_SOURCE_ID, edgeId, packSourceId, type FlowAgent, type FlowModel, type FlowSource } from "./flowModel";
 import { HARNESS_LABELS, HARNESS_NAV_ORDER } from "./harnessInstallation";
-import type { InstallAgent, PackLibrary, SkillChoices } from "../types";
+import type { InstallationOverview } from "../hooks/useInstallationOverview";
+import type { EffectiveSkillLoads, InstallAgent, PackLibrary, SkillChoices } from "../types";
 
 export const SPECIALIST = "specialist";
 export interface PackDraft {
   revision: string;
   enable: string[];
   disable: string[];
+}
+
+/** Skills are one shared surface. A rules update must not turn a saved pack into a pending update. */
+export function packFileStatus(overview: InstallationOverview | undefined) {
+  if (overview?.loading) return { text: "Checking skill files…", review: false };
+  const rows = Object.values(overview?.entries ?? {})
+    .filter(entry => entry.id !== "workspace")
+    .map(entry => entry.status?.surfaces.find(row => row.surface === "skills"));
+  if (rows.some(row => row?.state === "conflict" || row?.files?.conflicts)) return { text: "Skill file conflicts", review: true };
+  if (rows.some(row => row?.state === "update_available")) return { text: "Skill file changes pending", review: true };
+  if (rows.some(row => row?.state === "not_installed")) return { text: "Skills not installed", review: true };
+  if (!rows.length || rows.some(row => !row || row.state === "unavailable")) {
+    return { text: "Skill files not verified", review: false };
+  }
+  if (rows.some(row => row?.files?.kept)) return { text: "Personal edits kept", review: false };
+  return { text: rows.every(row => row?.empty) ? "No skill files needed" : "Managed skill files up to date", review: false };
 }
 
 /** Deltas only. A change to a shipped group never resets choices outside that group. */
@@ -39,12 +57,14 @@ export function packSelection(bundled: string[], choices: SkillChoices, packs: P
     const active = by.filter(other => effective.has(other));
     return active.length ? [active.join(", ") + " → " + name] : [];
   });
-  return { saved, selected, ...presets, all: toggle.names, personal, references };
+  return { saved, selected, ...presets, all: toggle.names, personal, effective, references };
 }
 
 /** A selection is intent, not the result of a runtime health check. */
-export function packFlow(selection: ReturnType<typeof packSelection>, packs: PackLibrary, destinations: NonNullable<SkillChoices["destinations"]>): FlowModel {
+export function packFlow(selection: ReturnType<typeof packSelection>, packs: PackLibrary, destinations: NonNullable<SkillChoices["destinations"]>, loads?: EffectiveSkillLoads | null): FlowModel {
   const { builtIns, personal, saved, selected } = selection;
+  const checks = new Map(loads?.harnesses.map(h => [h.harness, folderCheck(h)]));
+  const wanted = [...selection.effective];
   const builtIn = (id: string, label: string, names: string[]): FlowSource => {
     const total = names.filter(n => selected.has(n)).length;
     return {
@@ -65,16 +85,28 @@ export function packFlow(selection: ReturnType<typeof packSelection>, packs: Pac
   }
   const agents = HARNESS_NAV_ORDER.filter(id => destinations[id] !== undefined).map((id: InstallAgent): FlowAgent => {
     const served = !!destinations[id]?.length;
-    const sub = served ? (selected.size + personal.length) + " selected" : "No destination";
-    return { id, label: HARNESS_LABELS[id], status: served ? "active" : "missing", state: served ? "ok" : null,
+    const check = checks.get(id);
+    const result = check && healthSummary(check, wanted);
+    const remaining = check?.disabled.filter(name => !selection.effective.has(name)).length;
+    const sub = !served ? "No destination" : !check?.complete || !result ? wanted.length + " selected"
+      : result.attention ? result.attention + " to check" : remaining ? remaining + " still on disk" : result.found + "/" + wanted.length + " found";
+    const state = !served || !check?.complete ? null : result?.attention ? "fix" : remaining || result?.missing ? "ready" : "ok";
+    return { id, label: HARNESS_LABELS[id], status: served ? "active" : "missing", state,
       decision: false, sub, pillText: sub, card: null };
   });
   const edges: FlowModel["edges"] = [];
   for (const source of sources) {
     const names = builtIns.find(pack => pack.id === source.id)?.names ?? [];
     const changed = names.some(n => selected.has(n) !== saved.has(n));
+    const members = names.length ? names.filter(n => selected.has(n))
+      : personal.filter(s => packSourceId(s.pack) === source.id).map(s => s.name);
     for (const agent of agents) {
-      const status = agent.status !== "active" || (source.state === "fix" && !source.total) ? "ghost" : source.state === "fix" ? "fix" : changed ? "ready" : source.total ? "ok" : "ghost";
+      const check = checks.get(agent.id);
+      const result = check && healthSummary(check, members);
+      const remaining = check?.disabled.some(n => names.includes(n) && !selected.has(n));
+      const status = agent.status !== "active" || (source.state === "fix" && !source.total) ? "ghost"
+        : source.state === "fix" || result?.attention ? "fix"
+        : changed || remaining || result?.missing ? "ready" : source.total ? "ok" : "ghost";
       edges.push({ id: edgeId(source.id, agent.id), source: source.id, agent: agent.id, total: source.total, items: [], status, glow: false });
     }
   }

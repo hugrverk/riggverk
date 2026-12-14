@@ -50,8 +50,8 @@ export function surfacesForOverview(id: OverviewId, enabledTargetIds?: readonly 
 
 /**
  * Single source for installation state: the shell (tab status dots, `:update` suggestions) and the Start and
- * harness pages (lists, surface matrix). One `get_installation_status` per target and refresh. Failures stay in
- * the entry; they never reach the global error line.
+ * harness pages (lists, surface matrix). Share one read of the skills tree across cards.
+ * If one check fails, retry per target so an error stays local to the affected entry.
  */
 export function useInstallationOverview({
   dataFolderOk,
@@ -85,18 +85,23 @@ export function useInstallationOverview({
       }
       return next;
     });
-    const results = await Promise.all(
-      ids.map(async (id): Promise<OverviewEntry> => {
+    const groups = ids.map(id => surfacesForOverview(id, targetIds));
+    let results: OverviewEntry[];
+    try {
+      const statuses = await invoke<InstallationStatus[]>("get_installation_overview", { groups });
+      if (!Array.isArray(statuses) || statuses.length !== ids.length) throw new Error("Incomplete overview");
+      results = ids.map((id, i) => ({ id, status: statuses[i], loading: false, error: null }));
+    } catch {
+      if (generation !== generationRef.current) return;
+      results = await Promise.all(ids.map(async (id, i): Promise<OverviewEntry> => {
         try {
-          const status = await invoke<InstallationStatus>("get_installation_status", {
-            surfaces: surfacesForOverview(id, targetIds),
-          });
+          const status = await invoke<InstallationStatus>("get_installation_status", { surfaces: groups[i] });
           return { id, status, loading: false, error: null };
         } catch (error) {
           return { id, status: null, loading: false, error: error instanceof Error ? error.message : String(error) };
         }
-      }),
-    );
+      }));
+    }
     if (generation !== generationRef.current) return;
     setEntries(Object.fromEntries(results.map(entry => [entry.id, entry])));
     setLoading(false);

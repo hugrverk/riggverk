@@ -213,7 +213,10 @@ describe("Overview agents that are off", () => {
   it("lists the agents that are off and leads to Settings", () => {
     const { props: p } = renderOverview({ enabledHarnessIds: ["codex", "claude"] });
     const more = screen.getByRole("region", { name: "Agents that are off" });
-    expect(more.textContent).toContain("OpenCode, Antigravity, Grok Build desktop, Copilot, Pi, Kilo and Grok Build CLI are off.");
+    expect(within(more).getByText("7 off")).toBeTruthy();
+    for (const name of ["OpenCode", "Antigravity", "Grok Build desktop", "Copilot", "Pi", "Kilo", "Grok Build CLI"]) {
+      expect(within(more).getByText(name)).toBeTruthy();
+    }
     fireEvent.click(within(more).getByRole("button", { name: "Add agents…" }));
     expect(p.onNavigate).toHaveBeenCalledWith("settings");
   });
@@ -624,7 +627,15 @@ describe("Overview last update", () => {
     expect(await within(inspector()).findByText("Saved: Base only · 1 of 3 bundled skills.")).toBeTruthy();
     expect(within(map() as unknown as HTMLElement).getByRole("button", { name: "Riggverk base, 1 skill · 3 total, 1 agent, 1 rules file" })).toBeTruthy();
     fireEvent.click(within(inspector()).getByRole("button", { name: "Review packs" }));
-    expect(onChoosePacks).toHaveBeenCalledWith("base");
+    expect(onChoosePacks).toHaveBeenCalledWith({ type: "source", id: "base" });
+  });
+
+  it("opens skill health for the agent selected on the map", () => {
+    const onChoosePacks = vi.fn();
+    renderOverview({ onChoosePacks });
+    fireEvent.click(within(map() as unknown as HTMLElement).getByRole("button", { name: /^Codex,/ }));
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Skill health" }));
+    expect(onChoosePacks).toHaveBeenCalledWith({ type: "agent", id: "codex" });
   });
 
   it("offers no Undo for an update that is not the newest completed one, or is already undone", async () => {

@@ -26,11 +26,11 @@ beforeEach(() => {
 });
 
 describe("useEffectiveSkillLoads", () => {
-  it("reads the loads once the workspace is valid, with no arguments", async () => {
+  it("reads the loads once the workspace is valid, without assuming a CLI version", async () => {
     const { result } = renderHook(() => useEffectiveSkillLoads(options()));
     await waitFor(() => expect(result.current.loads).toEqual(LOADS));
     expect(invokeMock).toHaveBeenCalledTimes(1);
-    expect(invokeMock).toHaveBeenCalledWith("get_effective_skill_loads");
+    expect(invokeMock).toHaveBeenCalledWith("get_effective_skill_loads", { opencodeMajor: null });
     expect(result.current.error).toBeNull();
     expect(result.current.loading).toBe(false);
   });
@@ -68,6 +68,17 @@ describe("useEffectiveSkillLoads", () => {
     expect(invokeMock).toHaveBeenCalledTimes(1);
     rerender(options({ enabledHarnessIds: ["claude", "codex"] }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("uses the detected OpenCode version only while the harness is enabled", async () => {
+    const { result, rerender } = renderHook((props: UseEffectiveSkillLoadsOptions) => useEffectiveSkillLoads(props), {
+      initialProps: options(),
+    });
+    await waitFor(() => expect(result.current.loads).toEqual(LOADS));
+    rerender(options({ opencodeMajor: 2 }));
+    await waitFor(() => expect(invokeMock).toHaveBeenLastCalledWith("get_effective_skill_loads", { opencodeMajor: 2 }));
+    rerender(options({ opencodeMajor: 2, enabledHarnessIds: ["codex"] }));
+    await waitFor(() => expect(invokeMock).toHaveBeenLastCalledWith("get_effective_skill_loads", { opencodeMajor: null }));
   });
 
   it("reads again when asked to refresh or when the refresh key changes", async () => {

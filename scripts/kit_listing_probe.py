@@ -10,7 +10,8 @@ How far each answer goes: Codex shows the prompt itself. Claude Code shows token
 "full" means the row is about the size of the description. OpenCode and Kilo show what they
 discovered, not what reaches the prompt. OpenCode 1.x answers `debug skill`; OpenCode 2.x has no
 such command, so the probe starts `opencode serve` on a free local port with a random password and
-reads its skill list (`GET /api/skill`, operation `skill.list`), then stops the server.
+reads its skill list (`GET /api/skill`, operation `skill.list`), then stops the server. An extra
+isolated fixture checks the global folder priority used in the OpenCode 2 diagnostics.
 
 Harnesses can still contact their vendors (model catalogs, telemetry) with a placeholder key.
 
@@ -466,10 +467,34 @@ def opencode2_skills(binary: str, box: Sandbox) -> str:
     return json.dumps(entries)
 
 
+def check_opencode_order(binary: str, box: Sandbox, report: Report) -> None:
+    """Distinguish directory IDs from frontmatter names and verify each source independently."""
+    roots = ((".claude", "claude"), (".agents", "agents"), (".config/opencode", "native"))
+    expected: dict[str, Path] = {}
+    for folder, label in roots:
+        ids = ["rv-priority-all", f"rv-priority-{label}"]
+        if label != "native":
+            ids.append("rv-priority-shared")
+        for skill_id in ids:
+            path = box.home / folder / "skills" / skill_id / "SKILL.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(f"---\nname: {skill_id}-{label}\ndescription: Check {label} priority\n---\nTest.\n", encoding="utf-8")
+            expected[skill_id] = path
+    paths = [Path(row["location"]) for row in json.loads(opencode2_skills(binary, box))]
+    for _, label in roots:
+        if expected[f"rv-priority-{label}"] not in paths:
+            raise ProbeError(f"opencode: {label} priority control missing")
+    for skill_id, wanted in expected.items():
+        if [path for path in paths if path.parent.name == skill_id] != [wanted]:
+            report.failures.append(f"opencode: {skill_id}: expected only {wanted.relative_to(box.home)}")
+    report.lines.append("  global folder priority checked with directory IDs and differing display names")
+
+
 def probe_discovery(harness: str, binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill], report: Report) -> None:
     kit_box = Sandbox(base, f"{harness}-kit", True, skills_dir, {})
     empty_box = Sandbox(base, f"{harness}-empty", False, skills_dir, {})
     setup = "discovered"
+    major = None
 
     def discover(box: Sandbox) -> str:
         return box.run([binary, "debug", "skill"])
@@ -489,6 +514,8 @@ def probe_discovery(harness: str, binary: str, base: Path, skills_dir: Path, kit
     require_kit_visible(listing, harness)
     report.record(setup, listing)
     report.failures += [f"{harness}: {problem}" for problem in not_listed_in_full(kit, listing.statuses, honors_user_only=False)]
+    if major == 2:
+        check_opencode_order(binary, Sandbox(base, "opencode-order", False, skills_dir, {}), report)
 
 
 def run_probe(names: tuple[str, ...], skills_dir: Path, report: Report) -> None:

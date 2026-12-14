@@ -170,7 +170,9 @@ pub fn list_skills() -> Result<Vec<SkillSummary>, String> {
 /// Read-only. It lists the skills folders the enabled harnesses read and opens the `SKILL.md` of
 /// their subfolders, nothing else, so it runs off the main thread.
 #[tauri::command(async)]
-pub fn get_effective_skill_loads() -> Result<crate::skill_loads::EffectiveSkillLoads, String> {
+pub fn get_effective_skill_loads(
+    opencode_major: Option<u32>,
+) -> Result<crate::skill_loads::EffectiveSkillLoads, String> {
     let settings = crate::settings::try_load()
         .map_err(|error| format!("cannot tell which harnesses are enabled: {error}"))?;
     let workspace_root = setup_workspace_target_path()?;
@@ -187,6 +189,7 @@ pub fn get_effective_skill_loads() -> Result<crate::skill_loads::EffectiveSkillL
         &settings.enabled_harness_ids,
         &crate::skill_loads::FolderPaths::resolve(&home),
         &proof,
+        opencode_major,
     ))
 }
 

@@ -1,9 +1,11 @@
 import { useId, useState } from "react";
 import { Receipt } from "../components/run/Receipt";
+import { HARNESS_NAV_ORDER } from "../lib/harnessInstallation";
 import { useHistory } from "../hooks/useHistory";
 import { dataFolderUnknownSentence, type DataFolderVerdict } from "../lib/installationView";
 import { receiptLines, runMetaText, runPill, runTitle } from "../lib/lastUpdate";
 import type { SetupHistoryEntry } from "../types";
+import { AgentIcon } from "../ui/agentIcons";
 import { StatePill } from "../ui/StatePill";
 import { TButton } from "../ui/TButton";
 import { cx } from "../ui/tone";
@@ -21,6 +23,13 @@ export interface HistoryViewProps {
   /** Starts the undo of a run: a dry run, then a confirm, then the rollback. Nothing is written before the confirm. */
   onUndo: (transactionId: string) => void;
 }
+
+const filters = [
+  ["all", "All"],
+  ["applied", "Done"],
+  ["rolled_back", "Undone"],
+  ["failed", "Failed"],
+] as const;
 
 interface RunRowProps {
   entry: SetupHistoryEntry;
@@ -42,6 +51,11 @@ function RunRow({ entry, open, backupCount, undoTarget, undoDisabled, onToggle, 
         <span className="hist-run-t">
           <b>{runTitle(entry)}</b>
           <span>{runMetaText(entry)}</span>
+        </span>
+        <span className="hist-icons" aria-hidden="true">
+          {HARNESS_NAV_ORDER.filter(harness => entry.harnesses.includes(harness)).map(harness => (
+            <AgentIcon key={harness} harness={harness} size={18} decorative />
+          ))}
         </span>
         <StatePill state={pill.state}>{pill.text}</StatePill>
         <span className="hist-chev" aria-hidden="true" />
@@ -75,8 +89,10 @@ export function HistoryView({ dataFolderOk, dataFolderVerdict, backupCount, wsRu
   });
   // The newest run starts open; a choice the user made wins.
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  const [filter, setFilter] = useState<"all" | SetupHistoryEntry["status"]>("all");
   const undoDisabled = wsRunning ? `${wsRunning} is running` : false;
 
+  let controls;
   let body;
   if (!dataFolderOk) {
     body = <p className="hist-note">{dataFolderUnknownSentence(dataFolderVerdict) ?? "History is read from the workspace folder, which Riggverk can't use right now. The Overview says why."}</p>;
@@ -86,15 +102,33 @@ export function HistoryView({ dataFolderOk, dataFolderVerdict, backupCount, wsRu
     body = <p className="hist-note" role="alert">Couldn't read the history. Open the page again to retry.</p>;
   } else if (history.entries.length === 0) {
     body = (
-      <p className="hist-note">
-        Nothing has been updated yet. Each update Riggverk makes is listed here with what it changed, what it checked and what it left for you.
-      </p>
+      <div className="hist-empty" role="status">
+        <h3>Nothing has been updated yet.</h3>
+        <p className="hist-note">Use Update all to preview changes. After you apply them, the receipt and available backups appear here.</p>
+      </div>
     );
   } else {
+    const visible = history.entries.filter(entry => filter === "all" || entry.status === filter);
+    controls = (
+      <div className="hist-filters" role="group" aria-label="Filter history">
+        {filters.map(([id, label]) => {
+          const count = id === "all" ? history.entries.length : history.entries.filter(entry => entry.status === id).length;
+          if (!count && filter !== id) return null;
+          return (
+            <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>
+              {label} <span>{count}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+    // A filter never makes an older transaction eligible for Undo.
     const undoTarget = history.entries.find(entry => entry.undoable && entry.is_newest_completed)?.transaction_id ?? null;
-    body = (
-      <ul className="runs" aria-label="Updates, newest first">
-        {history.entries.map((entry, index) => (
+    body = visible.length === 0 ? (
+      <p className="hist-note" role="status">No matching updates. Select All to see other updates.</p>
+    ) : (
+      <ul className="runs status-track" aria-label="Updates, newest first">
+        {visible.map((entry, index) => (
           <RunRow
             key={entry.transaction_id}
             entry={entry}
@@ -114,8 +148,11 @@ export function HistoryView({ dataFolderOk, dataFolderVerdict, backupCount, wsRu
     <div className="hist">
       <section className="hist-page" aria-label="History" data-pane-id="page" data-pane-default data-keyscope="pane" tabIndex={-1}>
         <header className="hist-head">
-          <h2 className="hist-title">History</h2>
-          <p className="hist-sub">Every update, newest first</p>
+          <div>
+            <h2 className="hist-title">History</h2>
+            {controls && <p className="hist-sub">Every update, newest first</p>}
+          </div>
+          {controls}
         </header>
         {body}
       </section>

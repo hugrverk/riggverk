@@ -2,11 +2,11 @@
    Harness pages (Grafit 1A "Bläck"): Claude Code, Codex, OpenCode, Cursor, Copilot, Pi and Kilo.
 
      .hp                       the page; .hp-page is the page (data-pane-id="page", ui/Page.tsx), scrolls on its own
-     .hp-head                  the name (.hp-title, an h4), the mono line under it (.hp-sub), Preview / Update (.hp-head-actions)
+     .hp-head                  the name (.hp-title, an h2), the mono line under it (.hp-sub), Preview / Update (.hp-head-actions)
      .hp-tier                  a best-effort harness: its tag (.lib-tag) and one muted sentence under the name
-     .hp-grid > .hp-cell       joined 1px hairline grid, radius 0; .hp-span3 takes the whole row
+     .hp-grid > .hp-cell       surface rows, runtime, model and safety notes
        [data-state="decide"]   a decision: the bright top edge (a top inset, never a side bar)
-       .hp-lbl / .hp-ch        mono label; the bold line with the state pill
+       .hp-lbl / .hp-ch        surface name and path; summary when available
        .hp-setting + .switch   "Let Riggverk manage this" with the target switch (ui/Switch.tsx)
        .hp-acts                the buttons of the cell (.tbtn, _review.scss)
        .hp-fold                Compare folded out under a decision (components/decisions/Fold.tsx), .hp-sbs the diff in it
@@ -17,8 +17,6 @@
        .hp-safety / .hp-notes  "Safety notes · Advice only"
      .state-pill / .state-mark are shared with the Overview (_overview.scss).
 
-   Same grammar as the Overview: containers, not media queries, decide the column count; the hairlines are borders on
-   the cells (right and bottom) and on the grid (top and left), so a row that is not full leaves no filled-in slot.
    ═══════════════════════════════════════════════════════════════════════════════════ */
 
 .hp {
@@ -61,10 +59,13 @@
 }
 
 .hp-title {
+  display: flex;
+  gap: 10px;
+  align-items: center;
   margin: 0;
   max-width: 36ch;
   font-size: calc(var(--fs) * 1.85);
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
   color: var(--text-heading);
@@ -72,11 +73,9 @@
 }
 
 .hp-sub {
-  margin: 10px 0 18px;
+  margin: 4px 0 24px 35px;
   font-family: var(--font-mono);
-  font-size: max(11px, calc(var(--fs) * 0.85));
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: max(12px, calc(var(--fs) * 0.88));
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
@@ -116,64 +115,87 @@
 
 .hp-loading { color: var(--text-muted); }
 
-/* ---- grid ---- */
-
-.hp-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-top: 1px solid var(--border);
-  border-left: 1px solid var(--border);
-}
+/* ---- connected surfaces ---- */
 
 .hp-cell {
-  position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   align-content: start;
   min-width: 0;
-  padding: 16px 18px;
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
-  transition:
-    background-color var(--dur-view) var(--ease),
-    box-shadow var(--dur-view) var(--ease);
+  padding-block: 16px;
+  border-top: 1px solid var(--border);
 }
 
-.hp-span3 { grid-column: 1 / -1; }
+.hp-surface {
+  grid-template-columns: minmax(0, 31%) minmax(0, 1fr);
+  padding-right: 16px;
+  gap: 16px;
+  transition: background-color var(--dur-state) var(--ease);
+}
 
-/* The last single cell takes the slots that would stay empty in its row; --tail3/--tail2 come from the grid (gridTail.ts). */
-.hp-tail { grid-column: span var(--tail3, 1); }
+.hp-surface:hover { background-color: color-mix(in srgb, var(--text) 2%, transparent); }
+.hp-surface[data-state="decide"] {
+  box-shadow: inset 0 2px var(--decide);
+  background: color-mix(in srgb, var(--decide) 4%, transparent);
+}
 
-/* A cell with a decision in it: a bright top edge (a top inset, not the heavy selected-state bars). */
-.hp-cell[data-state="decide"] { box-shadow: inset 0 2px 0 var(--decide); }
+/* Decisions and open comparisons use the full measure for paths and diffs. */
+.hp-surface:is([data-state="decide"], [data-state="fix"], :has(.hp-fold), :has(.hp-choices)) {
+  grid-template-columns: minmax(0, 1fr);
+  .hp-identity { flex-direction: row; align-items: center; flex-wrap: wrap; }
+  .state-pill { margin-left: auto; }
+}
+
+.hp-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 6px;
+}
+
+.hp-identity .state-pill {
+  color: var(--text-muted);
+  background: none;
+  padding: 0;
+  white-space: normal;
+
+  &.is-decide, &.is-fix { color: var(--text); font-weight: 600; }
+}
 
 .hp-lbl {
-  font-family: var(--font-mono);
-  font-size: max(10px, calc(var(--fs) * 0.77));
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--text-muted);
+  font: 600 calc(var(--fs) + 2px)/1.4 var(--font-sans);
+  color: var(--text-heading);
   overflow-wrap: anywhere;
+  max-width: 100%;
+
+  code {
+    display: block;
+    margin-top: 5px;
+    color: var(--text-muted);
+    font: 400 max(12px, .8em)/1.45 var(--font-mono);
+  }
 }
 
-.hp-ch {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
+.hp-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 9px;
 }
 
-.hp-ch b {
-  min-width: 0;
-  font-size: calc(var(--fs) * 1.08);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
+.hp-ch b { font-weight: 500; overflow-wrap: anywhere; }
 
-.hp-ch .state-pill { flex: none; }
+.hp-runtime {
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 18px 20px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+
+  .hp-ch { text-align: right; }
+  > :not(.hp-lbl, .hp-ch) { grid-column: 1 / -1; }
+}
 
 .hp-why {
   max-width: 72ch;
@@ -186,6 +208,7 @@
 /* ---- target switch ---- */
 
 .hp-setting {
+  color: var(--text-muted);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -193,7 +216,7 @@
 }
 
 /* In a decision (a wide cell) the switch comes last, set off by a hairline. */
-.hp-span3 > .hp-setting {
+.hp-detail > :not(.hp-setting) + .hp-setting:last-child {
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
@@ -617,31 +640,22 @@
 
 .hp-env-deny .copyable-block .markdown-code { padding: 10px 40px 10px 14px; }
 
-/* ---- fewer columns when the page is narrow, which a larger text size makes happen sooner ---- */
-
-@container hp (max-width: 640px) {
-  .hp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .hp-tail { grid-column: span var(--tail2, 1); }
-  .hp-note-row { grid-template-columns: minmax(8ch, 110px) minmax(0, 1fr); }
-  .hp-note-row .state-pill { grid-column: 2; justify-self: start; }
+.hp-listing {
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  summary { cursor: pointer; padding: 7px 0; }
+  summary:focus-visible { outline: 2px solid var(--focus-ring); }
+  p { color: var(--text-muted); line-height: 1.45; margin: 0 0 8px; }
+  .markdown-code { padding: 10px 40px 10px 14px; }
 }
 
-@container hp (max-width: 420px) {
-  .hp-grid { grid-template-columns: minmax(0, 1fr); }
-  .hp-tail { grid-column: auto; }
+@container hp (max-width: 42em) {
+  .hp-surface { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-right: 2px; }
+  .hp-note-row { grid-template-columns: minmax(8ch, 110px) minmax(0, 1fr); }
+  .hp-note-row .state-pill { grid-column: 2; justify-self: start; }
 }
 
 /* Two choice cards side by side need room; the side-by-side diff keeps its two columns and wraps long lines. */
 @container hp (max-width: 560px) {
   .hp-choices { grid-template-columns: minmax(0, 1fr); }
-}
-
-@container hp (max-width: 720px) {
-  [data-app-font-size="large"] .hp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  [data-app-font-size="large"] .hp-tail { grid-column: span var(--tail2, 1); }
-}
-
-@container hp (max-width: 800px) {
-  [data-app-font-size="extra-large"] .hp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  [data-app-font-size="extra-large"] .hp-tail { grid-column: span var(--tail2, 1); }
 }

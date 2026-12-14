@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { PackLibrary, SkillChoices } from "../../types";
 import { optionalSkills } from "../../lib/builtInPacks";
-import type { PackDraft } from "../../lib/skillPacks";
+import { installationStatus, overviewOf, skillLoadsOf, surfaceStatus } from "../../test/pageFixtures";
+import { packFileStatus, type PackDraft } from "../../lib/skillPacks";
 import { SkillPacks } from "./SkillPacks";
 
 afterEach(cleanup);
@@ -24,6 +25,56 @@ function Harness({ current = choices, packs = empty }: { current?: SkillChoices;
 }
 
 describe("Library pack selection", () => {
+  it("keeps actionable results when one client failed or another check returned current", () => {
+    const codex = installationStatus("current", [surfaceStatus("skills", "current")]);
+    const claude = installationStatus("conflict", [surfaceStatus("skills", "conflict")]);
+    expect(packFileStatus(overviewOf({ codex, claude, opencode: null }))).toEqual({ text: "Skill file conflicts", review: true });
+    expect(packFileStatus(overviewOf({ codex, opencode: null })).text).toBe("Skill files not verified");
+    expect(packFileStatus(overviewOf({})).review).toBe(false);
+  });
+
+  it("keeps disabled skills that are still on disk visible until the files change", () => {
+    const skillLoads = skillLoadsOf({
+      harnesses: [{
+        harness: "codex", folders: [{ folder: "agents", path: "~/.agents/skills", exists: true }],
+        skills: [{ name: "retro", flags: ["disabled"], winner: 0, copies: [
+          { folder: "agents", path: "~/.agents/skills/retro", hash: "a", current: true, owner: "aw" },
+        ] }],
+      }], foreign_duplicates: [],
+    });
+    const editor = { bundled, skillLoads, draft: null, onDraft: vi.fn(), onReview: vi.fn(), busy: false };
+    render(<SkillPacks editor={editor} choices={choices} packs={empty} />);
+    fireEvent.click(screen.getByRole("button", { name: "Codex, 1 still on disk" }));
+    expect(screen.getByRole("button", { name: "Inspect retro · Still on disk" })).toBeVisible();
+    expect(screen.queryByText(/Other names on disk/)).toBeNull();
+  });
+
+  it("inspects a skill across agents without editing the draft and keeps the filter on return", () => {
+    const onDraft = vi.fn();
+    const skills = bundled.map(name => ({ name, id: name, description: name, path: "", group: "", category: "", risk: "", targets: [], related: [] }));
+    const skillLoads = skillLoadsOf({
+      harnesses: [{
+        harness: "codex", folders: [{ folder: "agents", path: "~/.agents/skills", exists: true }],
+        skills: [{ name: "grill-me", flags: [], winner: 0, copies: [
+          { folder: "agents", path: "~/.agents/skills/grill-me", hash: "a", current: true, owner: "aw" },
+        ] }],
+      }], foreign_duplicates: [],
+    });
+    const withAntigravity = { ...choices, destinations: { ...choices.destinations, antigravity: ["~/.gemini/config/skills"] } };
+    render(<SkillPacks editor={{ bundled, skills, skillLoads, draft: null, onDraft, onReview: vi.fn(), busy: false }} choices={withAntigravity} packs={empty} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Codex,/ }));
+    expect(screen.getByText("1 of 3 selected names found in global folders.")).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "grill" } });
+    fireEvent.click(screen.getByRole("button", { name: "Inspect grill-me · Found" }));
+    expect(screen.getByText("Explicit · $grill-me")).toBeTruthy();
+    expect(screen.getByText(/\/grill-me is built in.*Riggverk grill-me/)).toBeTruthy();
+    expect(screen.getByText("~/.agents/skills/grill-me")).toBeTruthy();
+    expect(screen.getAllByText("Not verified")).toHaveLength(3);
+    fireEvent.click(screen.getByText("← Codex"));
+    expect(screen.getByRole("searchbox")).toHaveValue("grill");
+    expect(onDraft).not.toHaveBeenCalled();
+  });
+
   it("stages the three visible workflows, updates active references and discards without saving", () => {
     render(<Harness />);
     expect(screen.getByRole("status")).toHaveTextContent("3 selected");
@@ -59,12 +110,41 @@ describe("Library pack selection", () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: /^Base only/ }));
     expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+    expect(screen.getByRole("button", { name: /^Base only/, pressed: true })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Standard/ }));
-    expect(screen.getByRole("status")).toHaveTextContent("No pending choices");
+    expect(screen.getByRole("button", { name: /^Standard/, pressed: true })).toBeTruthy();
+    expect(screen.getByRole("status")).toHaveTextContent("Skill files not verified");
     fireEvent.click(screen.getByRole("button", { name: "Enable Specialist" }));
     expect(screen.getByRole("status")).toHaveTextContent("10 selected");
     fireEvent.click(screen.getByRole("button", { name: "Disable Specialist" }));
     expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+  });
+
+  it("offers a second review for saved choices until skill files are current, independent of rule changes", () => {
+    const onPreviewFiles = vi.fn();
+    const onReview = vi.fn();
+    const editor = { bundled, draft: null, onDraft: vi.fn(), onReview, onPreviewFiles, busy: false };
+    const view = (state: "update_available" | "conflict" | "current" | "not_installed", loading = false) => {
+      const overview = overviewOf({ codex: installationStatus("update_available", [
+        surfaceStatus("codex_rules", "update_available"), surfaceStatus("skills", state),
+      ]) });
+      return <SkillPacks editor={{ ...editor, overview: { ...overview, loading } }} choices={choices} packs={empty} />;
+    };
+    const { rerender } = render(view("update_available"));
+    expect(screen.getByRole("status")).toHaveTextContent("Skill file changes pending");
+    fireEvent.click(screen.getByRole("button", { name: "Review file changes" }));
+    expect(onPreviewFiles).toHaveBeenCalledOnce();
+    expect(onReview).not.toHaveBeenCalled();
+    rerender(view("update_available", true));
+    expect(screen.queryByText("Review file changes")).toBeNull();
+    rerender(view("current"));
+    expect(screen.getByRole("status")).toHaveTextContent("Managed skill files up to date");
+    expect(screen.queryByText("Review file changes")).toBeNull();
+    rerender(view("not_installed"));
+    expect(screen.getByRole("status")).toHaveTextContent("Skills not installed");
+    rerender(view("conflict"));
+    expect(screen.getByRole("status")).toHaveTextContent("Skill file conflicts");
+    expect(screen.getByText("Review file changes")).toBeTruthy();
   });
 
   it("does not claim that a client without a destination receives the selected skills", () => {

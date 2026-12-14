@@ -1195,6 +1195,10 @@ function applyPlan(surfaces: SetupSurfaceId[]): SetupResult {
     file_count: applied.length,
   });
   installSnapshots.set(lastTransactionId, before);
+  if (before.some(([surface]) => surface === "skills")) {
+    skillSnapshots.set(lastTransactionId, installedNames);
+    installedNames = selectedNames();
+  }
   installRulesSnapshots.set(lastTransactionId, rulesBefore);
   recordInstallRun(lastTransactionId, surfaces, changes, operations);
   return {
@@ -1597,7 +1601,8 @@ const skills: SkillSummary[] = scenario === "empty"
   : SKILL_ROWS.map(([id, group, category, risk]) => ({
     id,
     name: id,
-    description: `Use the ${id} skill for ${category} work; pair with related skills when the slice map is unclear.`,
+    description: id === "grill-me" ? "Interview the user to sharpen an idea, plan, or design. Use when explicitly asked to grill them."
+      : `Use the ${id} skill for ${category} work.`,
     path: `skills/${id}/SKILL.md`,
     group,
     category,
@@ -1633,6 +1638,15 @@ const packLibrary: PackLibrary = scenario === "empty" || scenario === "fresh"
     ignored: [],
     undo_import: { action: "import", name: "pdf-tools" },
   };
+
+function selectedNames(): string[] {
+  const active = packLibrary.skills.filter(s => s.state === "active" && !s.privileged?.length);
+  return [...new Set([...skills, ...active].map(s => s.name).filter(name => !disabledSkills.has(name)))];
+}
+
+// Saving changes the desired set. Only Apply or Undo changes the files reported by the scan.
+let installedNames = scenario === "fresh" || scenario === "empty" ? [] : skills.map(s => s.name);
+const skillSnapshots = new Map<string, string[]>();
 
 function skillContent(id: string): string {
   const title = id.split("-").map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
@@ -1890,8 +1904,8 @@ async function emitProgress(task: string, files: string[], options: { backup?: b
 /* ---- effective skill loads ---- */
 
 /**
- * Copilot, Pi and Kilo list their folders by precedence: the first one holding a name wins. Antigravity's App reads the
- * first of its two only; its CLI reads both and ranks the second higher.
+ * Copilot, Pi and Kilo list folders by precedence. Antigravity's CLI-only folder can change the
+ * outcome. The mock OpenCode runtime reports 1.x.
  */
 const SKILL_READ_FOLDERS: Record<InstallAgent, SkillReadFolder[]> = {
   claude: ["claude"],
@@ -1929,7 +1943,7 @@ function installedSkillFolders(enabled: readonly InstallAgent[]): SkillReadFolde
   return [
     ...(on("claude") ? ["claude" as const] : []),
     ...(agents ? ["agents" as const] : []),
-    // Antigravity's App reads neither shared folder (agy reads ~/.agents/skills from 1.5.16, below ~/.gemini): its App folder, which every surface reads, is installed while it is on.
+    // The shared fallback cannot serve the IDE. Keep the dedicated install root.
     ...(on("antigravity") ? ["antigravity_app" as const] : []),
   ];
 }
@@ -1956,35 +1970,42 @@ function extraSkillCopies(): NamedCopy[] {
   ];
 }
 
-function skillFlags(harness: InstallAgent, copies: readonly SkillCopy[]): SkillLoadFlag[] {
+function skillFlags(harness: InstallAgent, copies: readonly SkillCopy[], major: number | null): SkillLoadFlag[] {
   if (copies.length < 2) return [];
   if (copies.some(copy => copy.owner === "foreign")) return ["foreign_copy"];
   if (harness === "codex") return ["plain_mention_ambiguous"];
   if (harness === "cursor") return ["possible_duplicate"];
-  if (harness === "opencode") return [copies.every(copy => copy.hash === copies[0].hash) ? "duplicate_identical" : "winner_nondeterministic"];
+  if (harness === "opencode") {
+    if (copies.every(copy => copy.hash === copies[0].hash)) return ["duplicate_identical"];
+    return [major === 2 ? "shadowed_by_folder_order" : major === 1 ? "winner_nondeterministic" : "precedence_unknown"];
+  }
+  if (harness === "antigravity" && copies.some(copy => copy.folder === "antigravity_cli") && copies.some(copy => copy.hash !== copies[0].hash)) return ["precedence_unknown"];
   if (isLightAgent(harness)) return [copies.every(copy => copy.hash === copies[0].hash) ? "duplicate_identical" : "shadowed_by_folder_order"];
   return [];
 }
 
 /** The copy that is loaded: the only one, or the first of a harness that ranks its folders (copies are in folder order). */
-function skillWinner(harness: InstallAgent, copies: readonly SkillCopy[]): number | null {
+function skillWinner(harness: InstallAgent, copies: readonly SkillCopy[], major: number | null): number | null {
+  if (harness === "antigravity" && copies.some(copy => copy.folder === "antigravity_cli")) return null;
   if (copies.length === 1) return 0;
-  return isLightAgent(harness) && copies.length > 1 && copies[0].folder !== copies[1].folder ? 0 : null;
+  const ranked = isLightAgent(harness) || (harness === "opencode" && major === 2);
+  return ranked && copies.length > 1 && copies[0].folder !== copies[1].folder ? 0 : null;
 }
 
-function effectiveSkillLoads(): EffectiveSkillLoads {
+function effectiveSkillLoads(major: number | null): EffectiveSkillLoads {
   const enabled = settings.enabled_harness_ids;
-  const installed = scenario === "fresh" || scenario === "empty" ? [] : installedSkillFolders(enabled);
-  const names = scenario === "empty" ? [] : skills.map(skill => skill.name);
+  const installed = installedNames.length ? installedSkillFolders(enabled) : [];
   const extras = extraSkillCopies();
   const harnesses = enabled.map(harness => {
-    const reads = SKILL_READ_FOLDERS[harness];
+    const reads: SkillReadFolder[] = harness === "antigravity"
+      ? [...SKILL_READ_FOLDERS[harness], "agents"]
+      : harness === "opencode" && major === 2 ? ["open_code", "agents", "claude"] : SKILL_READ_FOLDERS[harness];
     const byName = new Map<string, SkillCopy[]>();
     // A copy is listed once however many folders lead to it: the literal ~/.codex/skills is Codex's folder too.
     const seen = new Set<string>();
     for (const folder of reads) {
       const found: NamedCopy[] = [
-        ...installed.filter(root => root === folder).flatMap(root => names.map((name): NamedCopy => ({
+        ...installed.filter(root => root === folder).flatMap(root => installedNames.map((name): NamedCopy => ({
           name, folder: root, path: `${SKILL_FOLDER_PATHS[root]}/${name}`, hash: fakeHash(name), owner: "aw", current: true,
         }))),
         ...extras.filter(copy => copy.folder === folder || (folder === "dot_codex" && copy.folder === "codex_home")),
@@ -1997,7 +2018,11 @@ function effectiveSkillLoads(): EffectiveSkillLoads {
     }
     const loaded: SkillLoad[] = [...byName]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, copies]) => ({ name, copies, winner: skillWinner(harness, copies), flags: skillFlags(harness, copies) }));
+      .map(([name, copies]) => {
+        const flags = skillFlags(harness, copies, major);
+        if (disabledSkills.has(name)) flags.push("disabled");
+        return { name, copies, winner: skillWinner(harness, copies, major), flags };
+      });
     return {
       harness,
       folders: reads.map(folder => ({ folder, path: SKILL_FOLDER_PATHS[folder], exists: installed.includes(folder) || extras.some(copy => copy.folder === folder) })),
@@ -2177,6 +2202,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return TARGETS;
     case "get_workspace_diagnostics":
       return diagnostics();
+    case "get_installation_overview":
+      await delay(120);
+      return scenario === "error" ? unavailable() : arg<SetupSurfaceId[][]>(args, "groups").map(group => installationStatus(gateRetiring(group)));
     case "get_installation_status":
       await delay(120);
       return scenario === "error" ? unavailable() : installationStatus(gateRetiring(arg<SetupSurfaceId[]>(args, "surfaces")));
@@ -2278,6 +2306,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           for (const [surface, state] of installSnapshots.get(id)!) surfaceStates.set(surface, state);
           for (const [surface, file] of installRulesSnapshots.get(id) ?? []) rulesFiles.set(surface, file);
           installSnapshots.delete(id);
+          installedNames = skillSnapshots.get(id) ?? installedNames;
+          skillSnapshots.delete(id);
           installRulesSnapshots.delete(id);
         } else {
           for (const surface of ["claude_rules", "claude_agents", "skills"] as SetupSurfaceId[]) surfaceStates.set(surface, "update_available");
@@ -2315,6 +2345,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       uninstallPreview = null;
       await emitProgress("apply_uninstall", ["~/.claude/CLAUDE.md", "~/.codex/agents/verifier.toml", "~/.codex/agents/inspector.toml"]);
       for (const surface of ALL_SURFACES) surfaceStates.set(surface, "not_installed");
+      installedNames = [];
       lastTransactionId = "2026-10-06T09-00-00Z-u001";
       return { success: true, transaction_id: lastTransactionId, applied: ["~/.claude/CLAUDE.md", "~/.codex/agents"], failed: [], rolled_back: [], manual_steps: [], message: "uninstalled 2 · preserved 1 · merged 1" } satisfies SetupResult;
     }
@@ -2368,7 +2399,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         disabled: [...disabledSkills].sort().map(name => ({
           name,
           source: skills.some(s => s.name === name) ? "bundle" : packLibrary.skills.some(s => s.name === name && s.state === "active") ? `pack:${packLibrary.skills.find(s => s.name === name)!.pack}` : "unknown",
-          installed: true,
+          installed: installedNames.includes(name),
         })),
         selection_revision: selectionRevision(),
         destinations: Object.fromEntries(settings.enabled_harness_ids.map(agent => [
@@ -2420,6 +2451,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       if (arg<string>(args, "revision") !== selectionRevision()) throw new Error("Skill choices changed");
       for (const name of arg<string[]>(args, "enable")) disabledSkills.delete(name);
       for (const name of arg<string[]>(args, "disable")) disabledSkills.add(name);
+      if (surfaceStates.get("skills") === "current") surfaceStates.set("skills", "update_available");
       return null;
     }
     case "set_skills_enabled": {
@@ -2431,7 +2463,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "get_effective_skill_loads":
       await delay(120);
-      return scenario === "error" ? unavailable() : effectiveSkillLoads();
+      return scenario === "error" ? unavailable() : effectiveSkillLoads(arg<number | null>(args, "opencodeMajor"));
     case "read_skill": {
       const id = arg<string>(args, "id");
       const packSkill = packLibrary.skills.find(s => s.id === id);
