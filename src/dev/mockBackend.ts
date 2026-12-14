@@ -2467,7 +2467,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       }
       return null;
     }
-    case "inspect_project": {
+    case "get_project_health": {
       const path = arg<string>(args, "path");
       await delay(110);
       if (!path || path.includes("missing")) throw new Error("Cannot inspect folder");

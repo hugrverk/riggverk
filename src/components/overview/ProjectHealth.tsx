@@ -13,6 +13,7 @@ interface Props {
   agents: InstallAgent[];
   globalRules: RulesFileSummary[] | null;
   loads: EffectiveSkillLoads | null;
+  opencodeMajor?: number | null;
   onClose: () => void;
 }
 
@@ -37,7 +38,7 @@ function AgentFiles({ profile }: { profile: ProjectProfile }) {
     {rules.map(r => <p key={r.path}><code>{r.path}</code> · {plural(r.lines, "line")}</p>)}
     {id === "claude" && <p>AGENTS.md can be a fallback or an explicit import. Check /context all in Claude Code.</p>}
     {id === "codex" && <p>A nonempty AGENTS.override.md takes priority in this folder.</p>}
-    {id === "opencode" && <p>OpenCode 2 uses folder IDs. Compatibility paths and CLAUDE.md fallback can be disabled.</p>}
+    {id === "opencode" && <p>{profile.directoryIds ? "OpenCode 2 compares folder IDs." : "Comparing declared names. Check your OpenCode version."} Compatibility paths and CLAUDE.md fallback can be disabled.</p>}
     {id === "antigravity" && <p>Rule triggers and skill discovery can differ between App, CLI and IDE.</p>}
     <div className="ov-lbl">Project skills · {count(profile.skillCharacters)} characters</div>
     {!skills.length && <p>No matching skills found.</p>}
@@ -49,8 +50,8 @@ function AgentFiles({ profile }: { profile: ProjectProfile }) {
   </>;
 }
 
-function Results({ scan, agents, globalRules, loads }: Omit<Props, "onClose"> & { scan: ProjectScan }) {
-  const profiles = projectProfiles(scan, agents, globalRules, loads);
+function Results({ scan, agents, globalRules, loads, opencodeMajor }: Omit<Props, "onClose"> & { scan: ProjectScan }) {
+  const profiles = projectProfiles(scan, agents, globalRules, loads, opencodeMajor);
   const model = projectFlow(scan, profiles);
   const [focus, setFocus] = useState<FlowRef | null>(null);
   const active = profiles.find(p => p.id === focus?.id) ?? profiles[0];
@@ -127,7 +128,7 @@ export function ProjectHealth({ onClose, ...props }: Props) {
     setScan(null);
     setError("");
     try {
-      const result = await invoke<ProjectScan>("inspect_project", { path });
+      const result = await invoke<ProjectScan>("get_project_health", { path });
       if (request.current === id) setScan(result);
     } catch {
       if (request.current === id) setError("Cannot inspect this folder. Use the full path to a readable project folder. Home and linked folders are skipped.");

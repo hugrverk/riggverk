@@ -50,14 +50,15 @@ const folders: Record<Primary, string[]> = {
   antigravity: [".agents"],
 };
 
-export function projectProfiles(scan: ProjectScan, agents: InstallAgent[], globalRules: RulesFileSummary[] | null, loads: EffectiveSkillLoads | null) {
+export function projectProfiles(scan: ProjectScan, agents: InstallAgent[], globalRules: RulesFileSummary[] | null, loads: EffectiveSkillLoads | null, opencodeMajor?: number | null) {
   return PRIMARY_AGENTS.filter(id => agents.includes(id)).map(id => {
     const rules = candidateRules(id, scan.rules);
     const global = globalRules?.find(file => harnessForSurface(file.surface) === id);
     const files = folderCheck(loads?.harnesses.find(h => h.harness === id));
+    const directoryIds = id === "opencode" && opencodeMajor === 2;
     const skills = scan.skills.filter(s => folders[id].some(folder => s.path.startsWith(folder + "/skills/"))).map(skill => {
       // OpenCode 2 identifies project skills by their directory ID.
-      const name = id === "opencode" ? skill.path.split("/")[2] : skill.name;
+      const name = directoryIds ? skill.path.split("/")[2] : skill.name;
       return { ...skill, name, copies: files.byName.get(name)?.copies.map(copy => copy.path) ?? [] };
     });
     const names = new Set<string>();
@@ -67,7 +68,7 @@ export function projectProfiles(scan: ProjectScan, agents: InstallAgent[], globa
       names.add(name);
     }
     return {
-      id, rules, skills, global, duplicates, complete: files.complete,
+      id, rules, skills, global, duplicates, directoryIds, complete: files.complete,
       globalCount: [...files.byName.values()].filter(skill => skill.copies.length).length,
       overlaps: skills.filter(s => s.copies.length || duplicates.has(s.name)),
       ruleCharacters: rules.reduce((sum, rule) => sum + rule.characters, 0),

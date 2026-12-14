@@ -4,7 +4,7 @@ Open **Overview → Project health**, drop a folder or type its full path, then 
 
 ## Reading the map
 
-Select a source or an agent with a click, Enter or Space. A path indicates a candidate under the conventions below. An overlap means a project name also occurs in the global scan or in another project source for that agent. For OpenCode the comparison uses the version 2 folder ID. Inspect the paths to see which copies share the name. A global count combines a known rules file with distinct skill names found on disk.
+Select a source or an agent with a click, Enter or Space. A path indicates a candidate under the conventions below. An overlap means a project name also occurs in the global scan or in another project source for that agent. For a detected OpenCode 2 installation the comparison uses folder IDs. Otherwise it uses the declared name, matching the global scan. Inspect the paths to see which copies share the name. A global count combines a known rules file with distinct skill names found on disk.
 
 Project rule counts use the complete text of the candidate files, including Markdown. Skill counts use names and descriptions. Both use Unicode characters. Compare these numbers within this view. The client may truncate, conditionally load, import, deduplicate or omit files.
 

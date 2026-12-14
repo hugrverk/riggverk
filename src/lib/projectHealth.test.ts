@@ -24,7 +24,7 @@ const loads: EffectiveSkillLoads = {
 
 describe("project sources", () => {
   it("uses separate rule and skill candidates per client, with no global write targets", () => {
-    const profiles = projectProfiles(scan, [...PRIMARY_AGENTS, "cursor"], null, loads);
+    const profiles = projectProfiles(scan, [...PRIMARY_AGENTS, "cursor"], null, loads, 2);
     expect(profiles.map(p => [p.id, p.rules.map(f => f.path), p.skills.map(s => s.name)])).toEqual([
       ["codex", ["AGENTS.override.md"], ["diagnose"]],
       ["opencode", ["AGENTS.md"], ["alpha", "alpha", "demo"]],
@@ -38,6 +38,17 @@ describe("project sources", () => {
     const model = projectFlow(scan, profiles);
     expect(model.edges.filter(e => e.source === "global").map(e => e.agent)).toEqual(["codex"]);
     expect(model.edges.every(e => e.total > 0)).toBe(true);
+  });
+
+  it("matches OpenCode 1 by the declared name and version 2 by directory", () => {
+    const global: EffectiveSkillLoads = {
+      ...loads, harnesses: [{ ...loads.harnesses[0], harness: "opencode" }],
+    };
+    const v1 = projectProfiles(scan, ["opencode"], null, global, 1)[0];
+    const v2 = projectProfiles(scan, ["opencode"], null, global, 2)[0];
+    expect(v1.overlaps.map(s => s.name)).toEqual(["diagnose"]);
+    expect(v2.overlaps.map(s => s.name)).toEqual(["alpha", "alpha"]);
+    expect(v2.skills[0].copies).toEqual([]);
   });
 
   it("only adds the root AGENTS fallback or an explicit import for Claude", () => {

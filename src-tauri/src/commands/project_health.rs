@@ -58,7 +58,7 @@ struct RuleMatch {
 }
 
 #[tauri::command(async)]
-pub fn inspect_project(path: String) -> Result<ProjectHealth, String> {
+pub fn get_project_health(path: String) -> Result<ProjectHealth, String> {
     let home = crate::agent_targets::home_dir().map_err(|_| "Home folder unavailable.")?;
     inspect(&path, &home)
 }

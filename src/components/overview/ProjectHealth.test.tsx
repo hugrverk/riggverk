@@ -24,7 +24,7 @@ it("waits for explicit inspection, clears stale results and ignores superseded w
   fireEvent.change(path, { target: { value: "~/first" } });
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.click(button);
-  expect(invoke).toHaveBeenCalledWith("inspect_project", { path: "~/first" });
+  expect(invoke).toHaveBeenCalledWith("get_project_health", { path: "~/first" });
   fireEvent.change(path, { target: { value: "~/next" } });
   fireEvent.click(button);
   await screen.findByText(/Partial check/);

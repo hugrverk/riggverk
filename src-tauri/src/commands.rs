@@ -11,7 +11,7 @@ mod opencode_cli;
 mod opencode_runtime;
 mod process;
 mod project_health;
-pub use project_health::inspect_project;
+pub use project_health::get_project_health;
 pub(crate) mod retired_workspace_files;
 mod security_posture;
 pub(crate) mod setup;

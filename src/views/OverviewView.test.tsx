@@ -935,6 +935,17 @@ describe("Overview workspace folder", () => {
     expect(handled).toHaveBeenCalled();
   });
 
+  it("hands an uninstall preview request back to the global view immediately", async () => {
+    const handled = vi.fn();
+    const view = renderOverview({ onUninstallPreviewHandled: handled });
+    fireEvent.click(screen.getByRole("button", { name: "Project health" }));
+    expect(screen.getByRole("textbox", { name: "Project folder" })).toBeVisible();
+    view.rerenderFrame(<OverviewView {...view.props} uninstallPreviewRequested />);
+    await waitFor(() => expect(handled).toHaveBeenCalledOnce(), { timeout: 500 });
+    expect(screen.queryByRole("textbox", { name: "Project folder" })).toBeNull();
+    expect(view.props.onUninstall).not.toHaveBeenCalled();
+  });
+
   it("opens by itself when an uninstall can be recovered, also while the folder is gone", () => {
     renderOverview({
       workspaceDiagnostics: INVALID_DIAGNOSTICS,

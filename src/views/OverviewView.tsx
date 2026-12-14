@@ -1,5 +1,5 @@
 import { ProjectHealth } from "../components/overview/ProjectHealth";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FlowInspector } from "../components/overview/FlowInspector";
 import { FlowMap } from "../components/overview/FlowMap";
 import { MoreAgentsRow } from "../components/overview/MoreAgentsRow";
@@ -181,6 +181,10 @@ export function OverviewView({
   const waiting = useMemo(() => summary.cards.filter(card => card.badge?.state === "ready").map(card => card.harness), [summary.cards]);
   const { trace, startAgents } = useRunTrace(wsRunning, wsProgress, homes, waiting);
   const [project, setProject] = useState(false);
+  // The global workspace cell consumes the command palette's uninstall preview.
+  useEffect(() => {
+    if (uninstallPreviewRequested) setProject(false);
+  }, [uninstallPreviewRequested]);
   const projectButton = useRef<HTMLButtonElement>(null);
   const closeProject = () => {
     setProject(false);
@@ -270,10 +274,12 @@ export function OverviewView({
   }
 
   if (project) {
+    const opencode = runtimeHealth?.opencode;
     const current = !busy && !pending && !overview.loading && !skillLoads?.loading && !skillLoads?.error;
     return <div className="ov">
       <Page label="Overview" className="ov-page" ref={pageRef}>
         <ProjectHealth agents={enabledHarnessIds} globalRules={current ? flowSources.rulesFiles : null}
+          opencodeMajor={opencode?.harness === "opencode" ? opencode.health?.cli?.major : null}
           loads={current ? skillLoads?.loads ?? null : null} onClose={closeProject} />
       </Page>
     </div>;
