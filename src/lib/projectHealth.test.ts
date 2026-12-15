@@ -51,6 +51,19 @@ describe("project sources", () => {
     expect(v2.skills[0].copies).toEqual([]);
   });
 
+  it.each([
+    ["codex", "AGENTS.override.md", "AGENTS.md"],
+    ["opencode", "AGENTS.md", "CLAUDE.md"],
+    ["claude", "CLAUDE.md", "AGENTS.md"],
+    ["claude", ".claude/CLAUDE.md", "AGENTS.md"],
+    ["claude", "CLAUDE.local.md", "AGENTS.md"],
+  ] as const)("withholds %s fallback when %s was unreadable", (agent, skipped, fallback) => {
+    const partial = { ...scan, rules: [rule(fallback)], skipped: [skipped] };
+    const [profile] = projectProfiles(partial, [agent], null, loads);
+    expect(profile.rules).toEqual([]);
+    expect(projectFlow(partial, [profile]).edges.some(edge => edge.source === "rules")).toBe(false);
+  });
+
   it("only adds the root AGENTS fallback or an explicit import for Claude", () => {
     const profile = (...rules: ProjectScan["rules"]) =>
       projectProfiles({ ...scan, rules }, ["claude"], null, null)[0].rules.map(r => r.path);

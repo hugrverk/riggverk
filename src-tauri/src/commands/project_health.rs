@@ -67,6 +67,15 @@ fn inspect(raw: &str, home: &Path) -> Result<ProjectHealth, String> {
     if raw.len() > 4096 || raw.trim() != raw || raw.chars().any(char::is_control) {
         return Err("Check the folder path for extra whitespace or control characters.".into());
     }
+    // A rooted suffix would replace the home directory in Path::join.
+    if raw.strip_prefix("~/").is_some_and(|suffix| {
+        matches!(
+            Path::new(suffix).components().next(),
+            Some(std::path::Component::RootDir | std::path::Component::Prefix(_))
+        )
+    }) {
+        return Err("Use a relative folder name after ~/.".into());
+    }
     let path = source_path(raw, home)
         .map_err(|_| "Enter a full folder path or a path starting with ~/.")?;
     if path
@@ -88,7 +97,7 @@ fn inspect(raw: &str, home: &Path) -> Result<ProjectHealth, String> {
     let mut budget = 2 * 1024 * 1024;
     let mut documents = Vec::new();
     for &path in RULE_FILES {
-        if let Some(text) = result.read(&root, path, &mut budget) {
+        if let Some(text) = result.read(&root, path, path, &mut budget) {
             if path == "AGENTS.md" || path == "CLAUDE.md" {
                 documents.push((path, text.clone()));
             }
@@ -139,26 +148,38 @@ fn inspect(raw: &str, home: &Path) -> Result<ProjectHealth, String> {
             if RULE_DIRS.contains(&base) {
                 if name.ends_with(".md") {
                     let path = format!("{base}/{name}");
-                    if let Some(text) = result.read(&dir, name, &mut budget) {
+                    if let Some(text) = result.read(&dir, name, &path, &mut budget) {
                         result.add_rule(&path, text);
                     }
                 }
             } else {
-                let path = format!("{name}/SKILL.md");
-                if let Some(text) = result.read(&dir, &path, &mut budget) {
+                let folder = match dir.child_dir(name) {
+                    Ok(folder) => folder,
+                    Err(e)
+                        if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+                    {
+                        continue
+                    }
+                    Err(_) => {
+                        result.skipped.push(format!("{base}/{name}"));
+                        continue;
+                    }
+                };
+                let relative = format!("{base}/{name}/SKILL.md");
+                if let Some(text) = result.read(&folder, "SKILL.md", &relative, &mut budget) {
                     let Ok(fields) = crate::skill_discovery::frontmatter_fields(&text) else {
-                        result.skipped.push(format!("{base}/{path}"));
+                        result.skipped.push(relative);
                         continue;
                     };
                     let id = fields.get("name").map(String::as_str).unwrap_or(name);
                     if id.len() > 128 || SkillName::new(id).is_none() {
-                        result.skipped.push(base.into());
+                        result.skipped.push(relative);
                         continue;
                     }
                     let characters = id.chars().count()
                         + fields.get("description").map_or(0, |v| v.chars().count());
                     result.skills.push(ProjectSkill {
-                        path: format!("{base}/{path}"),
+                        path: relative,
                         name: id.into(),
                         characters,
                     });
@@ -181,7 +202,13 @@ fn child(root: &SourceDir, path: &str) -> std::io::Result<SourceDir> {
 }
 
 impl ProjectHealth {
-    fn read(&mut self, root: &SourceDir, path: &str, budget: &mut u64) -> Option<String> {
+    fn read(
+        &mut self,
+        root: &SourceDir,
+        path: &str,
+        relative: &str,
+        budget: &mut u64,
+    ) -> Option<String> {
         let cap = FILE_LIMIT.min(*budget);
         let result = match path.rsplit_once('/') {
             Some((parent, file)) => {
@@ -193,7 +220,7 @@ impl ProjectHealth {
             Ok(text) => Some(text),
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(_) => {
-                self.skipped.push(path.into());
+                self.skipped.push(relative.into());
                 None
             }
         }
@@ -419,6 +446,39 @@ mod tests {
         ] {
             assert!(!wire.contains(omitted));
         }
+    }
+
+    #[test]
+    fn home_relative_input_cannot_replace_the_home_prefix() {
+        let f = Folder::new();
+        let other_home = f.0.join("other");
+        fs::create_dir(&other_home).unwrap();
+        let path = f.0.join("repo");
+        assert!(inspect(path.to_str().unwrap(), &other_home).is_ok());
+        assert!(inspect(&format!("~/{}", path.display()), &other_home).is_err());
+    }
+
+    #[test]
+    fn skipped_entries_keep_their_project_relative_path() {
+        let f = Folder::new();
+        f.write("AGENTS.md", "Run tests.");
+        f.write(".agents/skills/README.md", "No skill here.");
+        f.write(
+            ".claude/rules/AGENTS.md",
+            vec![b'x'; FILE_LIMIT as usize + 1],
+        );
+        f.write(".agents/skills/check/SKILL.md", [0xff]);
+        f.write(".claude/skills/check/SKILL.md", [0xff]);
+        let s = f.read();
+        assert_eq!(s.rules[0].path, "AGENTS.md");
+        assert_eq!(
+            s.skipped,
+            [
+                ".agents/skills/check/SKILL.md",
+                ".claude/rules/AGENTS.md",
+                ".claude/skills/check/SKILL.md",
+            ]
+        );
     }
 
     #[test]

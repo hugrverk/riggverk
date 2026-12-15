@@ -22,7 +22,7 @@ const count = (n: number) => n.toLocaleString("en-US");
 function GlobalFiles({ profile }: { profile: ProjectProfile }) {
   const { global, complete, globalCount } = profile;
   return <>
-    <p>{!global ? "Rules not checked" : global.layout === "absent" ? "No global rules file" : <code>{global.file}</code>}</p>
+    <p>{!global ? "Rules not checked" : global.layout === "absent" ? "No global rules file confirmed" : <code>{global.file}</code>}</p>
     <p>{complete ? plural(globalCount, "skill name") + " on disk" : "Global skill scan incomplete"}</p>
   </>;
 }
@@ -34,7 +34,7 @@ function AgentFiles({ profile }: { profile: ProjectProfile }) {
     <div className="ov-lbl">Global setup</div>
     <GlobalFiles profile={profile} />
     <div className="ov-lbl">Project rules · {count(profile.ruleCharacters)} characters</div>
-    {!rules.length && <p>No matching files found.</p>}
+    {!rules.length && <p>No matching rule files confirmed.</p>}
     {rules.map(r => <p key={r.path}><code>{r.path}</code> · {plural(r.lines, "line")}</p>)}
     {id === "claude" && <p>{rules.some(r => r.imports_agents) && rules.some(r => r.path === "AGENTS.md")
       ? "CLAUDE.md references AGENTS.md. Both files are counted once."
@@ -82,7 +82,7 @@ function Results({ scan, agents, globalRules, loads, opencodeMajor, focus, setFo
       <b>{plural(scan.rules.length, "rule file")} · {plural(scan.skills.length, "project skill")}</b>
       <span>{plural(overlaps.size, "overlapping name")} · {scan.matches.length}{scan.more_matches && "+"} rule matches</span>
     </div>
-    {scan.skipped.length > 0 && <p className="project-warning">Partial check · Skipped unreadable, linked, unsupported or oversized entries: {scan.skipped.join(", ")}. Counts may be low.</p>}
+    {scan.skipped.length > 0 && <p className="project-warning">Partial check · Skipped unreadable, linked, unsupported or oversized entries: {scan.skipped.join(", ")}. Counts may be low. A skipped rules file can leave fallback rules unconfirmed.</p>}
     {(!globalRules || profiles.some(p => !p.complete)) && <p>Global data incomplete. Use Check to refresh the comparison.</p>}
     {scan.rules.length === 0 && scan.skills.length === 0 ? (
       <p>{scan.skipped.length ? "No project files could be inspected." : "No supported project files found at this level."}</p>
@@ -145,6 +145,14 @@ export function ProjectHealth({ onClose, ...props }: Props) {
   }, setOver);
   const inspect = async () => {
     if (!path.trim() || busy) return;
+    if (path !== path.trim()) {
+      setError("Remove leading or trailing whitespace from the folder path.");
+      return;
+    }
+    if (path.startsWith("~//")) {
+      setError("Use a single slash after ~ in the folder path.");
+      return;
+    }
     const id = ++request.current;
     setBusy(true);
     setScan(null);

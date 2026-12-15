@@ -67,3 +67,24 @@ it("keeps the selected agent on recheck and resets it for another project", asyn
   fireEvent.click(screen.getByText("Inspect folder"));
   expect(await screen.findByRole("heading", { name: "Codex" })).toBeVisible();
 });
+
+it("does not claim a refused global rules file is missing", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({ ...empty, rules: [
+    { path: "AGENTS.md", bytes: 42, characters: 42, lines: 4, imports_agents: false },
+  ] });
+  render(<ProjectHealth {...props} globalRules={[{
+    surface: "codex_rules", label: "Codex rules", file: "~/.codex/AGENTS.md", layout: "absent",
+    reason: "Linked file", editable: false, conflict: null, malformed: null, refinement_lines: 0,
+  }]} />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "~/project" } });
+  fireEvent.click(screen.getByText("Inspect folder"));
+  expect(await screen.findByText("No global rules file confirmed")).toBeVisible();
+});
+
+it("rejects ambiguous whitespace before requesting a project scan", () => {
+  render(<ProjectHealth {...props} />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "~/folder " } });
+  fireEvent.click(screen.getByText("Inspect folder"));
+  expect(screen.getByRole("alert")).toHaveTextContent(/whitespace/);
+  expect(invoke).not.toHaveBeenCalled();
+});

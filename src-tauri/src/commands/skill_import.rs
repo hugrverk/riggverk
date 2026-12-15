@@ -489,6 +489,9 @@ impl SourceDir {
 
     pub(super) fn child_dir(&self, name: &str) -> std::io::Result<Self> {
         let meta = self.entry(name)?;
+        if meta.kind == EntryKind::File {
+            return Err(std::io::ErrorKind::NotADirectory.into());
+        }
         if meta.kind != EntryKind::Dir {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }

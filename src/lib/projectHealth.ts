@@ -23,16 +23,19 @@ export interface ProjectScan {
 type Primary = typeof PRIMARY_AGENTS[number];
 
 // Root conventions only. No parent walk, config overrides, import expansion or activation.
-function candidateRules(agent: Primary, rules: ProjectRule[]) {
+function candidateRules(agent: Primary, { rules, skipped }: ProjectScan) {
+  // A skipped higher-priority file is not evidence that a fallback applies.
   const has = (path: string) => rules.some(rule => rule.path === path && rule.characters > 0);
   const claude = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"];
   switch (agent) {
     case "codex":
+      if (skipped.includes("AGENTS.override.md")) return [];
       return rules.filter(rule => rule.path === (has("AGENTS.override.md") ? "AGENTS.override.md" : "AGENTS.md"));
     case "opencode":
+      if (skipped.includes("AGENTS.md")) return [];
       return rules.filter(rule => rule.path === (rules.some(r => r.path === "AGENTS.md") ? "AGENTS.md" : "CLAUDE.md"));
     case "claude": {
-      const fallback = !claude.some(has);
+      const fallback = !claude.some(path => has(path) || skipped.includes(path));
       return rules.filter(rule => claude.includes(rule.path) || rule.path.startsWith(".claude/rules/")
         || (fallback && ["AGENTS.md", ".claude/AGENTS.md"].includes(rule.path))
         || (rule.path === "AGENTS.md" && rules.some(r => r.path === "CLAUDE.md" && r.imports_agents)));
@@ -52,7 +55,7 @@ const folders: Record<Primary, string[]> = {
 
 export function projectProfiles(scan: ProjectScan, agents: InstallAgent[], globalRules: RulesFileSummary[] | null, loads: EffectiveSkillLoads | null, opencodeMajor?: number | null) {
   return PRIMARY_AGENTS.filter(id => agents.includes(id)).map(id => {
-    const rules = candidateRules(id, scan.rules);
+    const rules = candidateRules(id, scan);
     const global = globalRules?.find(file => harnessForSurface(file.surface) === id);
     const files = folderCheck(loads?.harnesses.find(h => h.harness === id));
     const directoryIds = id === "opencode" && opencodeMajor === 2;
