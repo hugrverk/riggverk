@@ -1,6 +1,33 @@
 {
   "releases": [
     {
+      "version": "2026.12.8",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Open Project health in Overview. Drop a folder or enter its full path, then choose Inspect folder. The map shows which project rules and skills may reach each enabled primary agent alongside your global setup.",
+            "Select an agent to see rule files, source character counts and skill names that occur in more than one place. Compare line references for repeated instructions and possible contradictions in simple English across AGENTS.md and CLAUDE.md.",
+            "In Library → Packs, select an agent and expand Client evidence. Paste skill names or a supported skills excerpt from Codex or Claude Code to compare the client’s list with the global files. The comparison stays in memory. A match does not prove that the agent ran the skill."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Library stops redundant reads when a newer refresh takes over.",
+            "Skill checks now handle inline comments on skill names consistently across global and project folders."
+          ]
+        },
+        {
+          "title": "Other",
+          "items": [
+            "Project health loads on demand. Inspection stays local, skips links inside the project and leaves files untouched. Check and Update all still target the global setup.",
+            "Your presets, personal skills and installation locations stay the same."
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.12.7",
       "sections": [
         {
