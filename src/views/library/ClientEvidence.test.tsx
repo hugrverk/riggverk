@@ -23,3 +23,20 @@ it("prevents paste insertion, replaces results and clears the local comparison",
   expect(status).toBeEmptyDOMElement();
   expect(field).toHaveFocus();
 });
+
+it("keeps the matching name visible and groups a long list of unreported names", () => {
+  const names = ["diagnose", "handoff", "frontend-design", "implementation-plan", "retro"];
+  render(<ClientEvidence agent="codex" selected={new Set(names)} harness={{
+    harness: "codex", folders: [{ folder: "agents", path: "skills", exists: true }],
+    skills: names.map(name => ({
+      name, flags: [], winner: 0, copies: [{ folder: "agents", path: name, hash: "one", owner: "aw", current: true }],
+    })),
+  }} />);
+  fireEvent.click(screen.getByText("Client evidence"));
+  fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { getData: () => "diagnose" } });
+  expect(screen.getByText("In both · diagnose")).toBeVisible();
+  const summary = screen.getByText("On disk, absent from excerpt · 4");
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(summary);
+  expect(screen.getByText(/handoff, frontend-design/)).toBeVisible();
+});

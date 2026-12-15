@@ -9,6 +9,15 @@ interface ClientEvidenceProps {
   selected: ReadonlySet<string>;
 }
 
+function Names({ label, names }: { label: string; names: string[] }) {
+  if (!names.length) return null;
+  if (names.length <= 3) return <p>{label} · {names.join(", ")}</p>;
+  return <details>
+    <summary>{label} · {names.length}</summary>
+    <p>{names.join(", ")}</p>
+  </details>;
+}
+
 export function ClientEvidence({ agent, harness, selected }: ClientEvidenceProps) {
   const hint = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -34,9 +43,9 @@ export function ClientEvidence({ agent, harness, selected }: ClientEvidenceProps
     <div role="status">
       {result && ("error" in result ? <p>{result.error}</p> : <>
         <strong>Installed {result.installed} · Discovered {result.discovered} · Verified {result.verified}</strong>
-        {!!result.scanOnly.length && <p>On disk, absent from excerpt · {result.scanOnly.join(", ")}</p>}
-        {!!result.clientOnly.length && <p>No global copy observed · {result.clientOnly.join(", ")}</p>}
-        {!!result.both.length && <p>In both · {result.both.join(", ")}</p>}
+        <Names label="In both" names={result.both} />
+        <Names label="No global copy observed" names={result.clientOnly} />
+        <Names label="On disk, absent from excerpt" names={result.scanOnly} />
       </>)}
     </div>
     {result && <button className="tbtn" type="button" onClick={() => {
