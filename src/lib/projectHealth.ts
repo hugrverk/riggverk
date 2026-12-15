@@ -88,10 +88,13 @@ export function projectFlow(scan: ProjectScan, profiles: ProjectProfile[]): Flow
   ];
   return {
     offGroup: null,
-    sources: groups.map(group => ({
-      id: group.id, kind: "pack", label: group.label, items: [], notes: [], state: "ok",
-      subtitle: group.id === "global" ? "Last check" : plural(group.total, "file"), total: group.total,
-    })),
+    sources: groups.map(group => {
+      const subtitle = group.id === "global" ? "Last check" : plural(group.total, "file");
+      return {
+        id: group.id, kind: "pack", label: group.label, items: [], notes: [], state: "ok",
+        subtitle, total: group.total, accessibleLabel: `${group.label}, ${subtitle}`,
+      };
+    }),
     agents: profiles.map(p => {
       const sub = plural(p.rules.length, "rule file") + " · " + plural(p.skills.length, "skill");
       return { id: p.id, label: HARNESS_LABELS[p.id], status: "active", card: null, decision: false,

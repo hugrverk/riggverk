@@ -30,6 +30,7 @@ it("waits for explicit inspection, clears stale results and ignores superseded w
   await screen.findByText(/Partial check/);
   await act(async () => finish(empty));
   expect(screen.getByText(/Partial check/)).toBeVisible();
+  expect(screen.queryByText(/No supported project files/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(screen.queryByText(/Partial check/)).toBeNull();
   expect(path).toHaveFocus();
@@ -44,4 +45,25 @@ it("does not display raw filesystem errors or keep stale results after a failed 
   fireEvent.click(await screen.findByText("Inspect again"));
   expect(await screen.findByRole("alert")).toHaveTextContent("Cannot inspect");
   expect(screen.queryByText(/private diagnostic|No supported project files/)).toBeNull();
+});
+
+it("keeps the selected agent on recheck and resets it for another project", async () => {
+  const scan = { ...empty, rules: [
+    { path: "AGENTS.md", bytes: 42, characters: 42, lines: 4, imports_agents: false },
+    { path: "CLAUDE.md", bytes: 11, characters: 11, lines: 1, imports_agents: true },
+  ] };
+  vi.mocked(invoke).mockResolvedValue(scan);
+  render(<ProjectHealth {...props} agents={["codex", "claude"]} />);
+  const path = screen.getByRole("textbox");
+  fireEvent.change(path, { target: { value: "~/first" } });
+  fireEvent.click(screen.getByText("Inspect folder"));
+  fireEvent.click(await screen.findByRole("button", { name: /^Claude,/ }));
+  fireEvent.click(screen.getByText("Inspect again"));
+  expect(await screen.findByRole("heading", { name: "Claude" })).toBeVisible();
+  expect(screen.getByText(/CLAUDE.md references AGENTS.md/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Project skills, 0 files" }));
+  expect(screen.getByText("No project skill files found.")).toBeVisible();
+  fireEvent.change(path, { target: { value: "~/second" } });
+  fireEvent.click(screen.getByText("Inspect folder"));
+  expect(await screen.findByRole("heading", { name: "Codex" })).toBeVisible();
 });

@@ -36,7 +36,9 @@ function AgentFiles({ profile }: { profile: ProjectProfile }) {
     <div className="ov-lbl">Project rules · {count(profile.ruleCharacters)} characters</div>
     {!rules.length && <p>No matching files found.</p>}
     {rules.map(r => <p key={r.path}><code>{r.path}</code> · {plural(r.lines, "line")}</p>)}
-    {id === "claude" && <p>AGENTS.md can be a fallback or an explicit import. Check /context all in Claude Code.</p>}
+    {id === "claude" && <p>{rules.some(r => r.imports_agents) && rules.some(r => r.path === "AGENTS.md")
+      ? "CLAUDE.md references AGENTS.md. Both files are counted once."
+      : "AGENTS.md can be a fallback or an explicit import."} Check /context all in Claude Code.</p>}
     {id === "codex" && <p>A nonempty AGENTS.override.md takes priority in this folder.</p>}
     {id === "opencode" && <p>{profile.directoryIds ? "OpenCode 2 compares folder IDs." : "Comparing declared names. Check your OpenCode version."} Compatibility paths and CLAUDE.md fallback can be disabled.</p>}
     {id === "antigravity" && <p>Rule triggers and skill discovery can differ between App, CLI and IDE.</p>}
@@ -50,16 +52,30 @@ function AgentFiles({ profile }: { profile: ProjectProfile }) {
   </>;
 }
 
-function Results({ scan, agents, globalRules, loads, opencodeMajor }: Omit<Props, "onClose"> & { scan: ProjectScan }) {
+interface ResultsProps extends Omit<Props, "onClose"> {
+  scan: ProjectScan;
+  focus: FlowRef | null;
+  setFocus: (ref: FlowRef) => void;
+}
+
+function Results({ scan, agents, globalRules, loads, opencodeMajor, focus, setFocus }: ResultsProps) {
   const profiles = projectProfiles(scan, agents, globalRules, loads, opencodeMajor);
   const model = projectFlow(scan, profiles);
-  const [focus, setFocus] = useState<FlowRef | null>(null);
+  const detail = useRef<HTMLDivElement>(null);
   const active = profiles.find(p => p.id === focus?.id) ?? profiles[0];
   const source = focus?.type === "source" ? focus.id : null;
   const overlaps = new Set(profiles.flatMap(p => p.overlaps.map(s => s.name)));
   const select = (ref: FlowRef) => {
     const edge = model.edges.find(e => e.id === ref.id);
     setFocus(edge ? { type: "agent", id: edge.agent } : ref);
+    // In a short, stacked layout the entire inspector may be below the fold.
+    requestAnimationFrame(() => {
+      const panel = detail.current;
+      if (panel && panel.getBoundingClientRect().top > window.innerHeight - 160) {
+        panel.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: "nearest" });
+      }
+    });
   };
   return <>
     <div className="project-summary" role="status">
@@ -68,19 +84,23 @@ function Results({ scan, agents, globalRules, loads, opencodeMajor }: Omit<Props
     </div>
     {scan.skipped.length > 0 && <p className="project-warning">Partial check · Skipped unreadable, linked, unsupported or oversized entries: {scan.skipped.join(", ")}. Counts may be low.</p>}
     {(!globalRules || profiles.some(p => !p.complete)) && <p>Global data incomplete. Use Check to refresh the comparison.</p>}
-    {scan.rules.length === 0 && scan.skills.length === 0 ? <p>No supported project files found at this level.</p> : <>
+    {scan.rules.length === 0 && scan.skills.length === 0 ? (
+      <p>{scan.skipped.length ? "No project files could be inspected." : "No supported project files found at this level."}</p>
+    ) : <>
       {active ? <div className="project-layout">
         <div>
           <FlowMap model={model} selected={focus ?? { type: "agent", id: active.id }} onSelect={select} live={null} liveFiles={0} room={255} />
           <p>Paths show possible sources for enabled primary agents. Select a source or agent to inspect it. Matching names can refer to different copies.</p>
           <p>Project estimates count rule text, skill names and descriptions before client limits. No imports are followed. Sessions can load different files.</p>
         </div>
-        <div className="project-detail" role="region" aria-label="Project files">
+        <div className="project-detail" ref={detail} tabIndex={-1} role="region" aria-label="Project files">
           {source === "global" ? profiles.map(profile => <div key={profile.id}>
             <h3>{HARNESS_LABELS[profile.id]}</h3>
             <GlobalFiles profile={profile} />
           </div>) : source ? <>
             <h3>{source === "rules" ? "Project rules" : "Project skills"}</h3>
+            {source === "rules" && !scan.rules.length && <p>No project rule files found.</p>}
+            {source === "skills" && !scan.skills.length && <p>No project skill files found.</p>}
             {(source === "rules" ? scan.rules : scan.skills).map(file =>
               <p key={file.path}><code>{file.path}</code> · {count(file.characters)} characters</p>)}
           </> : <AgentFiles profile={active} />}
@@ -102,6 +122,7 @@ function Results({ scan, agents, globalRules, loads, opencodeMajor }: Omit<Props
 
 export function ProjectHealth({ onClose, ...props }: Props) {
   const [path, setPath] = useState("");
+  const [focus, setFocus] = useState<FlowRef | null>(null);
   const [over, setOver] = useState(false);
   const [scan, setScan] = useState<ProjectScan | null>(null);
   const [error, setError] = useState("");
@@ -112,6 +133,7 @@ export function ProjectHealth({ onClose, ...props }: Props) {
   const change = (value: string) => {
     request.current++;
     setPath(value);
+    setFocus(null);
     setScan(null);
     setError("");
     setBusy(false);
@@ -150,7 +172,7 @@ export function ProjectHealth({ onClose, ...props }: Props) {
       {!!path && <TButton keys={[]} onClick={() => { change(""); input.current?.focus(); }}>Clear</TButton>}
     </form>
     {error && <p role="alert">{error}</p>}
-    {scan && <Results scan={scan} {...props} />}
+    {scan && <Results scan={scan} focus={focus} setFocus={setFocus} {...props} />}
     <details className="project-scope" open={!scan}>
       <summary>What gets checked</summary>
       <p>AGENTS.md, AGENTS.override.md, CLAUDE.md, CLAUDE.local.md and GEMINI.md at this level, plus conventional files under .claude and .agents.</p>

@@ -34,6 +34,7 @@
     padding: 20px 0;
   }
   .project-detail {
+    &:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
     border-left: 1px solid var(--border);
     padding-left: 20px;
     p { margin: 5px 0; }
