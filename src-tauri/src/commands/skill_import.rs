@@ -459,11 +459,69 @@ impl EntryMeta {
 /// A folder of the source, open. Its entries are listed, looked at and opened through the handle,
 /// one name at a time and never through a link, so what is read is what is in the folder that was
 /// opened, whatever its path leads to by then.
-struct SourceDir {
+pub(super) struct SourceDir {
     #[cfg(unix)]
     handle: fs::File,
     #[cfg(not(unix))]
     path: PathBuf,
+}
+
+// Read-only access for project diagnostics. Each child is a single directory entry.
+impl SourceDir {
+    pub(super) fn inspect(path: &Path) -> std::io::Result<Self> {
+        let meta = fs::symlink_metadata(path)?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        Self::open_root(path, identity(&meta))
+    }
+
+    pub(super) fn same_folder(&self, path: &Path) -> std::io::Result<bool> {
+        #[cfg(unix)]
+        {
+            Ok(identity(&self.handle.metadata()?) == identity(&fs::metadata(path)?))
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(self.path.canonicalize()? == path.canonicalize()?)
+        }
+    }
+
+    pub(super) fn child_dir(&self, name: &str) -> std::io::Result<Self> {
+        let meta = self.entry(name)?;
+        if meta.kind == EntryKind::File {
+            return Err(std::io::ErrorKind::NotADirectory.into());
+        }
+        if meta.kind != EntryKind::Dir {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        self.open_dir(name, meta.identity)
+    }
+
+    pub(super) fn read_text(
+        &self,
+        name: &str,
+        cap: u64,
+        budget: &mut u64,
+    ) -> std::io::Result<String> {
+        use std::io::ErrorKind::InvalidData;
+        let seen = self.entry(name)?;
+        if seen.kind != EntryKind::File || seen.links != 1 || seen.len > cap {
+            return Err(InvalidData.into());
+        }
+        let (file, meta) = self.open_file(name).map_err(|_| InvalidData)?;
+        if identity(&meta) != seen.identity || meta.len() > cap.min(*budget) {
+            return Err(InvalidData.into());
+        }
+        // Reserve bytes before reading, even if decoding later fails.
+        *budget -= meta.len();
+        let mut text = String::new();
+        file.take(meta.len()).read_to_string(&mut text)?;
+        if text.len() as u64 != meta.len() || text.contains('\0') {
+            return Err(InvalidData.into());
+        }
+        Ok(text)
+    }
 }
 
 /// A name of one entry, for the `*at` calls: never a path, `.` or `..`.
@@ -553,7 +611,7 @@ impl SourceDir {
 
     /// The names in this folder, at most `limit`, in the order the file system gives them. A read
     /// error ends the list, as the skipped errors of `fs::read_dir` did.
-    fn names(&self, limit: usize) -> std::io::Result<Vec<std::ffi::OsString>> {
+    pub(super) fn names(&self, limit: usize) -> std::io::Result<Vec<std::ffi::OsString>> {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::io::{FromRawFd, IntoRawFd};
 
@@ -623,7 +681,7 @@ impl SourceDir {
         fs::symlink_metadata(self.path.join(name)).map(|meta| EntryMeta::from_metadata(&meta))
     }
 
-    fn names(&self, limit: usize) -> std::io::Result<Vec<std::ffi::OsString>> {
+    pub(super) fn names(&self, limit: usize) -> std::io::Result<Vec<std::ffi::OsString>> {
         Ok(fs::read_dir(&self.path)?
             .flatten()
             .take(limit)
@@ -1411,7 +1469,7 @@ fn sources_for(root: &Path) -> Result<SkillSources, String> {
 
 /// The source root the user chose, resolved once: links in the folders above it are followed (as the
 /// user named them; macOS's `/tmp` is one), a link at the root itself or anywhere below it is not.
-fn resolve_root(path: &Path) -> Result<PathBuf, String> {
+pub(super) fn resolve_root(path: &Path) -> Result<PathBuf, String> {
     let name = path
         .file_name()
         .ok_or_else(|| "not a file or a folder".to_string())?;
@@ -1424,7 +1482,7 @@ fn resolve_root(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// A path as typed or dropped: absolute, or `~/...`.
-fn source_path(raw: &str, home: &Path) -> Result<PathBuf, String> {
+pub(super) fn source_path(raw: &str, home: &Path) -> Result<PathBuf, String> {
     let raw = raw.trim();
     let path = match raw.strip_prefix("~/") {
         Some(rest) => home.join(rest),

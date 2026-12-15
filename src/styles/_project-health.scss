@@ -1,0 +1,71 @@
+.ov-heading, .project-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+.project-health {
+  color: var(--text);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  p { color: var(--text-muted); margin: 8px 0 14px; }
+  h3 { margin: 0; color: var(--text-heading); font-size: calc(var(--fs) + 2px); }
+  code { font: var(--fs-sm) var(--font-mono); color: var(--text); }
+  .project-path {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin: 18px 0 22px;
+    &.is-over { outline: 2px dashed var(--focus-ring); outline-offset: 4px; }
+    input { min-width: 0; flex: 1; font-family: var(--font-mono); font-size: var(--fs-sm); }
+  }
+  .project-summary {
+    padding: 14px 0;
+    border-block: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+    span { color: var(--text-muted); }
+  }
+  .project-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 34%);
+    gap: 24px;
+    padding: 20px 0;
+  }
+  .project-detail {
+    &:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+    border-left: 1px solid var(--border);
+    padding-left: 20px;
+    p { margin: 5px 0; }
+    .ov-lbl { margin-top: 16px; }
+    .project-copy { padding-top: 6px; code { display: block; } }
+  }
+  .project-matches {
+    border-top: 1px solid var(--border);
+    padding: 18px 0;
+    > div {
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr;
+      gap: var(--sp-3);
+      padding: 10px 0;
+      border-top: 1px solid var(--border);
+    }
+  }
+  .project-warning, [role="alert"] { color: var(--text-heading); }
+  .project-scope {
+    border-top: 1px solid var(--border);
+    summary { cursor: pointer; padding: 14px 0; }
+    summary:focus-visible { outline: 2px solid var(--focus-ring); }
+    p { max-width: 75ch; }
+  }
+}
+
+@container ov (max-width: 860px) {
+  .project-health {
+    .project-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .project-detail { border-left: 0; padding: 14px 0; border-top: 1px solid var(--border); }
+    .project-matches > div { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+    .project-matches > div span { grid-column: 1 / -1; }
+  }
+}

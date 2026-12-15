@@ -914,12 +914,7 @@ mod tests {
         let original = format!("{}mine\n", block(BASE));
         env.write(&env.claude(), original.as_bytes());
         let revision = revision("claude_rules");
-        let held = loop {
-            if let Ok(guard) = crate::setup_mutation_guard::try_acquire_setup_mutation_guard() {
-                break guard;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
+        let held = crate::setup_mutation_guard::hold_for_test();
         let error = save("claude_rules", "after\n", &revision).unwrap_err();
         drop(held);
         assert!(error.contains("already in progress"), "{error}");

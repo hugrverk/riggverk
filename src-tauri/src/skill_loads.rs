@@ -491,6 +491,14 @@ fn read_capped(path: &Path) -> Option<Vec<u8>> {
 
 /// The `name:` of the frontmatter, without quotes; `None` when there is none.
 fn frontmatter_name(text: &str) -> Option<String> {
+    // Match project discovery for quoted names and comments. Keep the best-effort
+    // lookup below for third-party metadata the strict reader cannot parse.
+    if let Ok(fields) = crate::skill_discovery::frontmatter_fields(text) {
+        return fields
+            .get("name")
+            .filter(|name| !name.is_empty())
+            .map(|name| clean_name(name));
+    }
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     if lines.next()?.trim() != "---" {
         return None;
@@ -1412,6 +1420,14 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["alpha"]
         );
+    }
+
+    #[test]
+    fn global_and_project_names_agree_with_inline_comments() {
+        let text = "---\nname: diagnose # team\ndescription: Check files.\n---\n";
+        let fields = crate::skill_discovery::frontmatter_fields(text).unwrap();
+        assert_eq!(fields["name"], "diagnose");
+        assert_eq!(frontmatter_name(text).as_ref(), fields.get("name"));
     }
 
     #[test]

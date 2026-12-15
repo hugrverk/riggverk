@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { FlowInspector } from "../components/overview/FlowInspector";
 import { FlowMap } from "../components/overview/FlowMap";
 import { MoreAgentsRow } from "../components/overview/MoreAgentsRow";
@@ -34,6 +34,8 @@ import { Page } from "../ui/Page";
 import type { AgentTargetMeta, AppSettings, InstallAgent, WorkspaceDiagnostics } from "../types";
 import { installBindings } from "./installBindings";
 import type { PageInstallProps, PageOutputProps } from "./pageTypes";
+
+const ProjectHealth = lazy(() => import("../components/overview/ProjectHealth").then(m => ({ default: m.ProjectHealth })));
 
 export interface OverviewViewProps extends PageOutputProps, PageInstallProps {
   workspaceDiagnostics: WorkspaceDiagnostics | null;
@@ -179,6 +181,16 @@ export function OverviewView({
   }, [agentTargets]);
   const waiting = useMemo(() => summary.cards.filter(card => card.badge?.state === "ready").map(card => card.harness), [summary.cards]);
   const { trace, startAgents } = useRunTrace(wsRunning, wsProgress, homes, waiting);
+  const [project, setProject] = useState(false);
+  // The global workspace cell consumes the command palette's uninstall preview.
+  useEffect(() => {
+    if (uninstallPreviewRequested) setProject(false);
+  }, [uninstallPreviewRequested]);
+  const projectButton = useRef<HTMLButtonElement>(null);
+  const closeProject = () => {
+    setProject(false);
+    requestAnimationFrame(() => projectButton.current?.focus());
+  };
   const [selected, setSelected] = useState<FlowRef | null>(null);
   // While a task runs the inspector follows it; a click then changes nothing.
   const select = (ref: FlowRef) => {
@@ -199,8 +211,8 @@ export function OverviewView({
       scope: "pane",
       paneId: "page",
       // Inactive with nothing selected, so Escape falls through to the global one (dismiss the error line).
-      when: () => selected !== null,
-      run: () => setSelected(null),
+      when: () => project || selected !== null,
+      run: () => project ? closeProject() : setSelected(null),
     },
     {
       id: "start.page.open-folder",
@@ -262,6 +274,20 @@ export function OverviewView({
     );
   }
 
+  if (project) {
+    const opencode = runtimeHealth?.opencode;
+    const current = !busy && !pending && !overview.loading && !skillLoads?.loading && !skillLoads?.error;
+    return <div className="ov">
+      <Page label="Overview" className="ov-page" ref={pageRef}>
+        <Suspense fallback={<div className="view-loading" role="status">Loading project health…</div>}>
+          <ProjectHealth agents={enabledHarnessIds} globalRules={current ? flowSources.rulesFiles : null}
+            opencodeMajor={opencode?.harness === "opencode" ? opencode.health?.cli?.major : null}
+            loads={current ? skillLoads?.loads ?? null : null} onClose={closeProject} />
+        </Suspense>
+      </Page>
+    </div>;
+  }
+
   const openAgent = (harness: InstallAgent) => onNavigate(harness);
   const off = disabledHarnesses(enabledHarnessIds);
   const codexRuntime = runtimeHealth?.codex;
@@ -270,7 +296,8 @@ export function OverviewView({
   return (
     <div className="ov">
       <Page label="Overview" className="ov-page" ref={pageRef}>
-        <OverviewHeader summary={summary} checkedAt={checkedAt} />
+        <OverviewHeader summary={summary} checkedAt={checkedAt}
+          projectButton={projectButton} onProject={() => setProject(true)} />
         <div className="ov-flow" ref={flowRef}>
           <FlowMap
             model={flow}

@@ -1,0 +1,8 @@
+.skill-packs .client-evidence {
+  overflow-wrap: anywhere;
+
+  .lib-input { margin-bottom: 0; }
+  .tbtn { margin-bottom: var(--sp-2); }
+  > details { margin: var(--sp-2) 0; }
+  [role="status"] p { color: var(--text); }
+}

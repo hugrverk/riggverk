@@ -129,6 +129,8 @@ For selection experiments, use an empty working directory and separate temporary
 
 The [maintenance workflow comparison](WORKFLOW_BENCHMARKS.md) records the historical code tasks, controls and scores used to evaluate extra skill and reviewer instructions.
 
+See [client validation](CLIENT_VALIDATION.md) for the isolated Antigravity controls, [read-only workflow trials](WORKFLOW_TRIALS.md) for the model comparison and [performance checks](PERFORMANCE.md) for measured IPC and JavaScript size.
+
 ### Add or change a posture check
 
 The code lives in `src-tauri/src/commands/security_posture.rs`, the phrases in `src/lib/securityPostureRows.ts`.

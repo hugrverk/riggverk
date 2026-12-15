@@ -1,5 +1,11 @@
 # Security Model
 
+## Project inspection
+
+Project health is opt-in. The renderer supplies an absolute folder path or a path under the home directory. The read-only command accepts no list of arbitrary files. It checks fixed rule names and bounded skill and rule folders. Only relative names, sizes, line references and diagnostic flags return to the window. It does not evaluate configuration, load plugins, follow imports, modify ownership records or run a harness. The app keeps no project history. See [Project health](PROJECT_HEALTH.md) for limits and default paths.
+
+Client evidence compares a pasted excerpt in the webview. No command reads the clipboard. The paste handler prevents insertion, accepts at most 256 lines and 65,536 characters, and keeps only known names and counts in the current comparison. Results are derived from supplied data. They are never used as proof of file ownership or authority to write.
+
 ## Core principles
 
 - **Writes go only to the allowlisted paths below.** The app may read the complete contents of an allowlisted Codex, OpenCode, Cursor or light-harness MCP, rules, or backup file locally when it must parse, compare, preserve, validate, merge, or restore it. Only documented keys, named entries, or the managed rules block are modified; unrelated user-owned values are preserved or cause a safe refusal with zero mutation.

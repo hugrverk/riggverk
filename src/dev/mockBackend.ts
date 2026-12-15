@@ -2467,6 +2467,25 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       }
       return null;
     }
+    case "get_project_health": {
+      const path = arg<string>(args, "path");
+      await delay(110);
+      if (!path || path.includes("missing")) throw new Error("Cannot inspect folder");
+      if (path.includes("empty")) return { rules: [], skills: [], matches: [], skipped: [], more_matches: false };
+      return {
+        rules: [
+          { path: "AGENTS.md", characters: 2120, bytes: 2140, lines: 38, imports_agents: false },
+          { path: "CLAUDE.md", characters: 831, bytes: 834, lines: 16, imports_agents: false },
+          { path: ".claude/rules/style.md", characters: 355, bytes: 355, lines: 7, imports_agents: false },
+        ],
+        skills: [
+          { path: ".agents/skills/diagnose/SKILL.md", name: "diagnose", characters: 142 },
+          { path: ".claude/skills/check-build/SKILL.md", name: "check-build", characters: 96 },
+        ],
+        matches: [{ left: 7, right: 3, opposite: false }, { left: 14, right: 9, opposite: true }],
+        skipped: path.includes("partial") ? [".agents/rules"] : [], more_matches: false,
+      };
+    }
     case "get_effective_skill_loads":
       await delay(120);
       return scenario === "error" ? unavailable() : effectiveSkillLoads(arg<number | null>(args, "opencodeMajor"));

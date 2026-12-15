@@ -822,12 +822,7 @@ mod tests {
     fn clearing_the_user_managed_choice_waits_for_the_setup_mutation_guard() {
         let ws = temp_workspace("guard-held");
         crate::rules_preferences::set_user_managed(&ws, &ArtifactId::ClaudeRules, true).unwrap();
-        let held = loop {
-            if let Ok(guard) = crate::setup_mutation_guard::try_acquire_setup_mutation_guard() {
-                break guard;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
+        let held = crate::setup_mutation_guard::hold_for_test();
 
         let mut result = converted_result();
         clear_user_managed_after_conversion(&ws, &ArtifactId::ClaudeRules, &mut result);

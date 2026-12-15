@@ -1777,6 +1777,34 @@ describe("reviewing bundled skill choices", () => {
     expect(confirm).toHaveBeenCalledTimes(2);
   });
 
+  it("skips packs and choices when a newer reload starts during the bundled read", async () => {
+    const { deps } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_skills") return [];
+      if (cmd === "list_pack_skills") return { packs: [], skills: [], ignored: [] };
+      if (cmd === "list_skill_choices") return { disabled: [], named_by: {}, selection_revision: "new" };
+      throw new Error(cmd);
+    });
+    await act(async () => { await Promise.all([result.current.loadSkills(), result.current.loadSkills()]); });
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual([
+      "list_skills", "list_skills", "list_pack_skills", "list_skill_choices",
+    ]);
+    expect(result.current.skillChoices?.selection_revision).toBe("new");
+  });
+
+  it("skips choices when the workspace changes during a failed pack read", async () => {
+    const { deps, workspaceLoadGenerationRef } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    invoke.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
+      workspaceLoadGenerationRef.current++;
+      throw new Error("Old workspace unavailable");
+    });
+    await act(async () => { await result.current.loadSkills(); });
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["list_skills", "list_pack_skills"]);
+    expect(result.current.packError).toBeNull();
+  });
+
   it("ignores an older choices response when a newer reload has finished", async () => {
     const { deps } = createDeps();
     const { result } = renderHook(() => useLibraryController(deps));

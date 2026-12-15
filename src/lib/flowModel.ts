@@ -28,6 +28,7 @@ export interface FlowItem {
 export interface FlowSource {
   id: string;
   kind: FlowSourceKind;
+  accessibleLabel?: string;
   label: string;
   /** `fix`: a pack whose skills are held or missing, or that cannot be read. */
   state: "ok" | "fix";

@@ -56,6 +56,7 @@ function truncate(text: string, max: number): string {
 }
 
 function sourceDescription(source: FlowSource): string {
+  if (source.accessibleLabel) return source.accessibleLabel;
   const kind = source.kind === "pack" ? "skill pack" : source.kind === "base" ? "base" : "yours";
   if (source.kind === "base" && source.subtitle && source.items.length) {
     return [source.label, source.subtitle, ...source.items.filter(item => item.key !== "skills").map(itemText)].join(", ");
