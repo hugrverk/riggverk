@@ -32,7 +32,7 @@ export function compareClientEvidence(raw: string, harness: HarnessSkillLoads, s
       if (!match) return invalid;
       name = match[1];
       if (known.has(name) && !match[2].endsWith(`/${name}/SKILL.md`)) return invalid;
-    } else if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(row)) {
+    } else if (row.length > 128 || row.split(":").some(part => !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(part))) {
       return invalid;
     }
     if (known.has(name)) discovered.add(name);

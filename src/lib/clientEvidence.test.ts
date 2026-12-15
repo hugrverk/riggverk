@@ -22,6 +22,13 @@ describe("client evidence", () => {
     });
   });
 
+  it("accepts namespaced entries beside local names without counting unknown names", () => {
+    expect(compare("codex", "diagnose\nfigma:figma-use")).toMatchObject({ both: ["diagnose"], discovered: 1, verified: 0 });
+    for (const bad of [":name", "a::b", "a:", "a:b/c"]) {
+      expect(compare("codex", "diagnose\n" + bad)).toHaveProperty("error");
+    }
+  });
+
   it("counts only diagnostic entries for the matching client", () => {
     expect(compare("codex", codex)).toMatchObject({ verified: 2, discovered: 2 });
     expect(compare("claude", claude)).toMatchObject({ verified: 1, discovered: 1, scanOnly: ["handoff"] });

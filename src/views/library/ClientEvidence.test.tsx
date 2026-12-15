@@ -14,7 +14,7 @@ it("prevents paste insertion, replaces results and clears the local comparison",
   expect(field).toHaveValue("");
   const status = screen.getByRole("status");
   expect(status).toHaveTextContent("Installed 0 · Discovered 1 · Verified 1");
-  expect(status).toHaveTextContent("diagnose");
+  expect(screen.getByText("No global copy observed · diagnose")).toBeVisible();
   expect(document.body).not.toHaveTextContent(/omitted|r0|other/);
   paste("unrelated prose");
   expect(status).toHaveTextContent("Unrecognized excerpt");
@@ -36,7 +36,31 @@ it("keeps the matching name visible and groups a long list of unreported names",
   fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { getData: () => "diagnose" } });
   expect(screen.getByText("In both · diagnose")).toBeVisible();
   const summary = screen.getByText("On disk, absent from excerpt · 4");
+  expect(screen.getByRole("status")).not.toContainElement(summary);
   expect(summary.closest("details")).not.toHaveAttribute("open");
   fireEvent.click(summary);
   expect(screen.getByText(/handoff, frontend-design/)).toBeVisible();
+});
+
+it("removes results after a selection change without clearing them on equivalent renders", () => {
+  const harness = { harness: "codex" as const, folders: [], skills: [] };
+  const panel = (names: string[]) => <ClientEvidence agent="codex" selected={new Set(names)} harness={harness} />;
+  const { rerender } = render(panel(["diagnose", "handoff"]));
+  fireEvent.click(screen.getByText("Client evidence"));
+  fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { getData: () => "handoff" } });
+  rerender(panel(["handoff", "diagnose"]));
+  expect(screen.getByText(/No global copy observed/)).toBeVisible();
+  rerender(panel(["diagnose"]));
+  expect(screen.queryByText(/No global copy observed/)).toBeNull();
+});
+
+it("explains the paste-only field on drop without displaying the dropped text", () => {
+  render(<ClientEvidence agent="codex" selected={new Set(["diagnose"])}
+    harness={{ harness: "codex", folders: [], skills: [] }} />);
+  fireEvent.click(screen.getByText("Client evidence"));
+  const field = screen.getByRole("textbox");
+  expect(fireEvent.drop(field, { dataTransfer: { getData: () => "dropped text" } })).toBe(false);
+  expect(screen.getByRole("status")).toHaveTextContent(/paste only/i);
+  expect(field).toHaveValue("");
+  expect(document.body).not.toHaveTextContent("dropped text");
 });
