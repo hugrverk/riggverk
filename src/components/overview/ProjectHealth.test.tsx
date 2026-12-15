@@ -50,8 +50,8 @@ it("does not display raw filesystem errors or keep stale results after a failed 
 it("keeps the selected agent on recheck and resets it for another project", async () => {
   const scan = { ...empty, rules: [
     { path: "AGENTS.md", bytes: 42, characters: 42, lines: 4, imports_agents: false },
-    { path: "CLAUDE.md", bytes: 11, characters: 11, lines: 1, imports_agents: true },
-  ] };
+    { path: "CLAUDE.md", bytes: 24, characters: 24, lines: 2, imports_agents: true },
+  ], matches: [{ left: 2, right: 2, opposite: true }] };
   vi.mocked(invoke).mockResolvedValue(scan);
   render(<ProjectHealth {...props} agents={["codex", "claude"]} />);
   const path = screen.getByRole("textbox");
@@ -61,6 +61,7 @@ it("keeps the selected agent on recheck and resets it for another project", asyn
   fireEvent.click(screen.getByText("Inspect again"));
   expect(await screen.findByRole("heading", { name: "Claude" })).toBeVisible();
   expect(screen.getByText(/CLAUDE.md references AGENTS.md/)).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent(/0 project skills 0 overlapping names · 1 rule match$/);
   fireEvent.click(screen.getByRole("button", { name: "Project skills, 0 files" }));
   expect(screen.getByText("No project skill files found.")).toBeVisible();
   fireEvent.change(path, { target: { value: "~/second" } });

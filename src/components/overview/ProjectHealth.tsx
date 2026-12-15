@@ -17,7 +17,7 @@ interface Props {
   onClose: () => void;
 }
 
-const count = (n: number) => n.toLocaleString("en-US");
+const characters = (n: number) => n === 1 ? "1 character" : `${n.toLocaleString("en-US")} characters`;
 
 function GlobalFiles({ profile }: { profile: ProjectProfile }) {
   const { global, complete, globalCount } = profile;
@@ -33,7 +33,7 @@ function AgentFiles({ profile }: { profile: ProjectProfile }) {
     <h3>{HARNESS_LABELS[id]}</h3>
     <div className="ov-lbl">Global setup</div>
     <GlobalFiles profile={profile} />
-    <div className="ov-lbl">Project rules · {count(profile.ruleCharacters)} characters</div>
+    <div className="ov-lbl">Project rules · {characters(profile.ruleCharacters)}</div>
     {!rules.length && <p>No matching rule files confirmed.</p>}
     {rules.map(r => <p key={r.path}><code>{r.path}</code> · {plural(r.lines, "line")}</p>)}
     {id === "claude" && <p>{rules.some(r => r.imports_agents) && rules.some(r => r.path === "AGENTS.md")
@@ -42,7 +42,7 @@ function AgentFiles({ profile }: { profile: ProjectProfile }) {
     {id === "codex" && <p>A nonempty AGENTS.override.md takes priority in this folder.</p>}
     {id === "opencode" && <p>{profile.directoryIds ? "OpenCode 2 compares folder IDs." : "Comparing declared names. Check your OpenCode version."} Compatibility paths and CLAUDE.md fallback can be disabled.</p>}
     {id === "antigravity" && <p>Rule triggers and skill discovery can differ between App, CLI and IDE.</p>}
-    <div className="ov-lbl">Project skills · {count(profile.skillCharacters)} characters</div>
+    <div className="ov-lbl">Project skills · {characters(profile.skillCharacters)}</div>
     {!skills.length && <p>No matching skills found.</p>}
     {skills.map(s => <div key={s.path} className="project-copy">
       <code>{s.path}</code>
@@ -79,8 +79,9 @@ function Results({ scan, agents, globalRules, loads, opencodeMajor, focus, setFo
   };
   return <>
     <div className="project-summary" role="status">
-      <b>{plural(scan.rules.length, "rule file")} · {plural(scan.skills.length, "project skill")}</b>
-      <span>{plural(overlaps.size, "overlapping name")} · {scan.matches.length}{scan.more_matches && "+"} rule matches</span>
+      <b>{plural(scan.rules.length, "rule file")} · {plural(scan.skills.length, "project skill")}</b>{" "}
+      <span>{plural(overlaps.size, "overlapping name")} · {scan.matches.length === 1 && !scan.more_matches
+        ? "1 rule match" : `${scan.matches.length}${scan.more_matches ? "+" : ""} rule matches`}</span>
     </div>
     {scan.skipped.length > 0 && <p className="project-warning">Partial check · Skipped unreadable, linked, unsupported or oversized entries: {scan.skipped.join(", ")}. Counts may be low. A skipped rules file can leave fallback rules unconfirmed.</p>}
     {(!globalRules || profiles.some(p => !p.complete)) && <p>Global data incomplete. Use Check to refresh the comparison.</p>}
@@ -102,7 +103,7 @@ function Results({ scan, agents, globalRules, loads, opencodeMajor, focus, setFo
             {source === "rules" && !scan.rules.length && <p>No project rule files found.</p>}
             {source === "skills" && !scan.skills.length && <p>No project skill files found.</p>}
             {(source === "rules" ? scan.rules : scan.skills).map(file =>
-              <p key={file.path}><code>{file.path}</code> · {count(file.characters)} characters</p>)}
+              <p key={file.path}><code>{file.path}</code> · {characters(file.characters)}</p>)}
           </> : <AgentFiles profile={active} />}
         </div>
       </div> : <p>Enable a primary agent to compare project paths.</p>}
