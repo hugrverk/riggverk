@@ -8,6 +8,7 @@ import { RulesDecision } from "../components/decisions/RulesDecision";
 import { RuntimeCell } from "../components/harness/RuntimeCell";
 import { SurfaceCell } from "../components/harness/SurfaceCell";
 import { InstallPlanPane } from "../components/InstallPlanPane";
+import { useCurrentApplyProgress } from "../components/run/ApplyProgressContext";
 import { RulesPane } from "../components/RulesPane";
 import { useCodexDefaultsFlow } from "../hooks/useCodexDefaultsFlow";
 import { useFileConflictActions } from "../hooks/useFileConflictActions";
@@ -103,6 +104,7 @@ export function HarnessPage({
   dataFolderVerdict,
   onUndo,
 }: HarnessPageProps) {
+  const effectiveProgress = useCurrentApplyProgress(wsProgress);
   const label = HARNESS_LABELS[harness];
   const entry = overview.entries[harness];
   const [activeSurface, setActiveSurface] = useState<string | null>(null);
@@ -252,7 +254,7 @@ export function HarnessPage({
           done={install.done}
           onDismiss={install.dismiss}
           onUndo={onUndo}
-          progress={wsProgress}
+          progress={effectiveProgress}
         />
       </section>
     );
