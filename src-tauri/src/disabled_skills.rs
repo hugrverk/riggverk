@@ -174,13 +174,18 @@ pub(crate) fn change(
         "the disabled skills would not fit in {} KiB; enable some first",
         MAX_FILE_BYTES / 1024
     );
-    state_json::write_json(
-        workspace_root,
-        DISABLED_SKILLS_FILE,
+    let raw = state_json::serialize_json(
         "disabled skills",
         &document,
         Some((MAX_FILE_BYTES, &overflow)),
+    )?;
+    crate::managed_state::ensure_data_folder(workspace_root)?;
+    crate::safe_filesystem::write_regular_file_atomic(
+        &state_json::state_path(workspace_root, DISABLED_SKILLS_FILE),
+        &raw,
+        workspace_root,
     )
+    .map_err(|error| format!("write disabled skills: {error}"))
 }
 
 #[cfg(test)]

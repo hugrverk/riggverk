@@ -109,7 +109,16 @@ pub fn load(workspace_root: &Path) -> Result<CommentPolicy, String> {
 /// (harness default with no file included). Refuses a file it cannot use, so a choice it cannot
 /// read is never overwritten.
 pub fn set(workspace_root: &Path, level: CommentPolicy) -> Result<(), String> {
-    state_json::set_level(workspace_root, &STORE, level)
+    let Some(raw) = state_json::prepare_level_write(workspace_root, &STORE, level)? else {
+        return Ok(());
+    };
+    crate::managed_state::ensure_data_folder(workspace_root)?;
+    crate::safe_filesystem::write_regular_file_atomic(
+        &state_json::state_path(workspace_root, COMMENT_POLICY_FILE),
+        &raw,
+        workspace_root,
+    )
+    .map_err(|error| format!("write comment policy: {error}"))
 }
 
 #[cfg(test)]

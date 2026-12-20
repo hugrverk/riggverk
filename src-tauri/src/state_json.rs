@@ -51,6 +51,22 @@ pub(crate) fn read_text(
     }
 }
 
+/// Serializes `document` as pretty JSON and checks an optional size limit.
+pub(crate) fn serialize_json<T: Serialize>(
+    label: &str,
+    document: &T,
+    size_limit: Option<(u64, &str)>,
+) -> Result<Vec<u8>, String> {
+    let raw = serde_json::to_vec_pretty(document)
+        .map_err(|error| format!("serialize {label}: {error}"))?;
+    if let Some((max_bytes, overflow_msg)) = size_limit {
+        if raw.len() as u64 > max_bytes {
+            return Err(overflow_msg.to_string());
+        }
+    }
+    Ok(raw)
+}
+
 /// Serializes `document` as pretty JSON and publishes it atomically under the state folder.
 pub(crate) fn write_json<T: Serialize>(
     workspace_root: &Path,
@@ -59,13 +75,7 @@ pub(crate) fn write_json<T: Serialize>(
     document: &T,
     size_limit: Option<(u64, &str)>,
 ) -> Result<(), String> {
-    let raw = serde_json::to_vec_pretty(document)
-        .map_err(|error| format!("serialize {label}: {error}"))?;
-    if let Some((max_bytes, overflow_msg)) = size_limit {
-        if raw.len() as u64 > max_bytes {
-            return Err(overflow_msg.to_string());
-        }
-    }
+    let raw = serialize_json(label, document, size_limit)?;
     crate::managed_state::ensure_data_folder(workspace_root)?;
     crate::safe_filesystem::write_regular_file_atomic(
         &state_path(workspace_root, file),
@@ -123,20 +133,20 @@ pub(crate) fn load_level<T: Default + DeserializeOwned>(
     }
 }
 
-/// Saves a single-level preference file if the value changed, refusing to overwrite an unusable or
-/// foreign file.
-pub(crate) fn set_level<T: Copy + Eq + Default + Serialize + DeserializeOwned>(
+/// Prepares serialized bytes for a single-level preference file when the value changed; returns
+/// `Ok(None)` when unchanged, and refuses to overwrite an unusable or foreign file.
+pub(crate) fn prepare_level_write<T: Copy + Eq + Default + Serialize + DeserializeOwned>(
     workspace_root: &Path,
     spec: &LevelStoreSpec,
     level: T,
-) -> Result<(), String> {
+) -> Result<Option<Vec<u8>>, String> {
     if load_level::<T>(workspace_root, spec)? == level {
-        return Ok(());
+        return Ok(None);
     }
     let document = LevelDocument {
         schema_version: LEVEL_SCHEMA_VERSION,
         level: serde_json::to_value(level)
             .map_err(|error| format!("serialize {}: {error}", spec.label))?,
     };
-    write_json(workspace_root, spec.file, spec.label, &document, None)
+    serialize_json(spec.label, &document, None).map(Some)
 }
