@@ -807,14 +807,15 @@ pub fn get_light_runtime_health(harness: HarnessId) -> Result<LightRuntimeHealth
     let descriptor = light_harness::descriptor(harness)
         .ok_or_else(|| format!("{} is not a light harness", harness.as_str()))?;
     let home = agent_targets::home_dir()?;
-    let loaded = settings::load();
     let workspace_root = setup_workspace_target_path().ok();
     let bundled = workspace_root
         .as_deref()
         .and_then(|root| crate::setup_roots::bundled_root_for(root).ok());
-    let enabled = settings::try_load()
-        .ok()
-        .map(|loaded| loaded.enabled_harness_ids);
+    let try_loaded = settings::try_load().ok();
+    let enabled = try_loaded
+        .as_ref()
+        .map(|loaded| loaded.enabled_harness_ids.clone());
+    let loaded = try_loaded.unwrap_or_default();
     let target_on = |target: &str| loaded.enabled_target_ids.iter().any(|id| id == target);
     let claude_rules_managed =
         settings::harness_enabled(&loaded, HarnessId::Claude) && target_on("claude_rules");

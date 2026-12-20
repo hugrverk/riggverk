@@ -994,7 +994,7 @@ fn compute_health_with_bundle(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_codex_runtime_health() -> Result<CodexRuntimeHealth, String> {
     let home_dir = crate::cursor_profile_paths::resolve_user_home()?;
     // Only the record of the keys the user keeps lives there; no workspace folder, no choices.

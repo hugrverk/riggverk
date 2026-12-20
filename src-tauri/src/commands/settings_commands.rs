@@ -2,7 +2,7 @@ use crate::agent_targets;
 use crate::commands::workspace;
 use crate::settings::{self, AppSettings, GetSettingsResponse, MutationOutcome};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_settings() -> Result<GetSettingsResponse, String> {
     settings::get_settings_snapshot_with_mutate(|current| {
         if workspace::scrub_stale_workspace_path(current) {
@@ -24,7 +24,7 @@ pub fn update_settings(
     settings::save_with_revision_check(settings, expected_revision)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_agent_targets() -> Result<Vec<agent_targets::AgentTargetMeta>, String> {
     let home = agent_targets::home_dir().ok();
     Ok(agent_targets::targets()

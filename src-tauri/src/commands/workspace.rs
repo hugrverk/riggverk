@@ -272,7 +272,7 @@ fn workspace_diagnostics_for_unconfigured(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_workspace_diagnostics() -> Result<WorkspaceDiagnostics, String> {
     let settings = settings::load();
     let Some((candidate, origin)) = resolve_data_folder(&settings) else {

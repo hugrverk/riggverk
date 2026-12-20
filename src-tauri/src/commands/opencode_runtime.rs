@@ -2962,7 +2962,7 @@ fn bundled_model_defaults() -> Result<(String, String), String> {
 /// Read the current main, small, subagent and critic models, each with its source.
 /// A value comes from the app-level override file when that holds it, else from the bundled
 /// `templates/opencode.base.json`, else empty. Without a role override the subagents inherit `model`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_opencode_model_selection() -> Result<OpenCodeModelSelection, String> {
     let model_override = read_stored_opencode_model_override().unwrap_or_default();
     Ok(model_override.selection_over(bundled_model_defaults()?))

@@ -592,7 +592,7 @@ pub(crate) fn list_backups_from_root(root: &Path) -> Result<Vec<BackupRunSummary
     Ok(runs)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_backups() -> Result<Vec<BackupRunSummary>, String> {
     list_backups_from_root(&backup_root()?)
 }
@@ -786,7 +786,7 @@ fn get_backup_details_from_root(root: &Path, run_id: &str) -> Result<BackupRunDe
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_backup_details(run_id: String) -> Result<BackupRunDetails, String> {
     let root = backup_root()?;
     get_backup_details_from_root(&root, &run_id)

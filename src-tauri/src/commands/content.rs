@@ -356,7 +356,7 @@ pub(super) fn text_revision(text: &str) -> String {
 
 /// Bundled docs come from the app's bundle and need no workspace; personal docs come from the data
 /// folder and are listed only while it is a usable workspace.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_docs() -> Result<Vec<DocSummary>, String> {
     let bundle = bundled_library_root()?;
     let data_folder = workspace_root().ok();
@@ -390,7 +390,7 @@ fn list_docs_from(bundle_root: &Path, data_folder: Option<&Path>) -> Vec<DocSumm
     docs
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_doc(id: String) -> Result<DocumentContent, String> {
     match id.strip_prefix("custom:") {
         Some(slug) => read_custom_doc(&workspace_root()?, slug),
@@ -1960,7 +1960,7 @@ mod tests {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_agent_template() -> Result<DocumentContent, String> {
     let bundle = bundled_library_root()?;
     read_agent_template_at_root(&bundle).and_then(|doc| with_pack_routing(doc, &bundle, false))
@@ -1981,7 +1981,7 @@ fn read_agent_template_at_root(bundle_root: &Path) -> Result<DocumentContent, St
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_config_template(target_id: String) -> Result<DocumentContent, String> {
     read_config_template_at_root(&bundled_library_root()?, &target_id)
 }
@@ -2012,7 +2012,7 @@ fn read_config_template_at_root(
 
 /// Read an opencode config editor source file (base, policy, or snapshot).
 /// This is a narrow special case for activeConfigTargetId == "opencode_config".
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_opencode_config_source(source_type: String) -> Result<DocumentContent, String> {
     read_opencode_config_source_at_root(&bundled_library_root()?, &source_type)
 }
@@ -2039,7 +2039,7 @@ fn read_opencode_config_source_at_root(
 
 /// Return the list of opencode config editor source metadata objects.
 /// Used by the frontend to render the source selector.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_opencode_config_editor_sources() -> Vec<agent_targets::ConfigEditorSourceMeta> {
     agent_targets::opencode_config_editor_source_meta_list()
 }
@@ -2121,7 +2121,7 @@ pub struct AgentSourceContent {
     pub exists: bool,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_agent_source(filename: String) -> Result<AgentSourceContent, String> {
     let root = bundled_library_root()?;
     let path = resolve_agent_path(&root, &filename)?;
@@ -2263,7 +2263,7 @@ fn validate_agent_default_skills(
     warnings
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_agent_metadata() -> Result<AgentMetadataListResponse, String> {
     let root = bundled_library_root()?;
     let (metadata_map, mut warnings) = load_agent_metadata(&root);

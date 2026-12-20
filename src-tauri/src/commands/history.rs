@@ -192,7 +192,7 @@ fn list_history_from_root(
     Ok(history)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_setup_history(limit: Option<u32>) -> Result<Vec<SetupHistoryEntry>, String> {
     let root = super::backups::backup_root()
         .map_err(|_| "Cannot resolve setup history backup folder".to_string())?;
