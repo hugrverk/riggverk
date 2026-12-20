@@ -131,4 +131,16 @@ describe("useEffectiveSkillLoads", () => {
     await waitFor(() => expect(result.current.loads).toEqual(LOADS));
     expect(result.current.loading).toBe(false);
   });
+
+  it("waits for the initial OpenCode CLI probe when opencodeReady is false, avoiding a duplicate scan", async () => {
+    const { result, rerender } = renderHook((props: UseEffectiveSkillLoadsOptions) => useEffectiveSkillLoads(props), {
+      initialProps: options({ opencodeReady: false }),
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(result.current.loading).toBe(true);
+    rerender(options({ opencodeReady: true, opencodeMajor: 2 }));
+    await waitFor(() => expect(result.current.loads).toEqual(LOADS));
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("get_effective_skill_loads", { opencodeMajor: 2 });
+  });
 });

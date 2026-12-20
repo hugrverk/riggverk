@@ -1079,6 +1079,34 @@ fn run_generator(
     ))
 }
 
+/// Fingerprint of the generator script and its three JSON inputs/outputs under `source_root`.
+/// Any byte change in any of the four files produces a different digest and invalidates the cache.
+fn generator_check_fingerprint(script: &Path, source_root: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+
+    let files = [
+        script.to_path_buf(),
+        source_root.join("templates/opencode.base.json"),
+        source_root.join("templates/opencode.policy.json"),
+        source_root.join("templates/opencode.json"),
+    ];
+    let mut hasher = Sha256::new();
+    for path in files {
+        let bytes = std::fs::read(&path).ok()?;
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+    }
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+fn generator_check_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<(PathBuf, PathBuf), String>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(PathBuf, PathBuf), String>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 /// Run the bundled generator's --check against the given source root.
 /// Returns `Some(status, detail)` if the generator ran, `None` if it is unavailable
 /// (bundled script missing or `python3` not spawnable).
@@ -1092,6 +1120,15 @@ fn run_generator_check_with_timeout(
     workspace_root: &Path,
     timeout: Duration,
 ) -> Option<(String, String)> {
+    let cache_key = (script.to_path_buf(), workspace_root.to_path_buf());
+    let fingerprint = generator_check_fingerprint(script, workspace_root);
+    if let Some(ref fp) = fingerprint {
+        if let Ok(cache) = generator_check_cache().lock() {
+            if cache.get(&cache_key).is_some_and(|cached| cached == fp) {
+                return Some(("current".into(), "snapshot is current".into()));
+            }
+        }
+    }
     let out = run_generator(script, workspace_root, "--check", timeout).ok()?;
     if out.timed_out {
         // Do not claim "stale" for a check that never finished.
@@ -1107,6 +1144,13 @@ fn run_generator_check_with_timeout(
     // so no freshness check is possible.
     out.exit_code?;
     let passed = out.success;
+    if passed {
+        if let Some(fp) = fingerprint {
+            if let Ok(mut cache) = generator_check_cache().lock() {
+                cache.insert(cache_key, fp);
+            }
+        }
+    }
     // Fixed phrases: the generator's own output is never shown.
     let detail = if passed {
         "snapshot is current".into()

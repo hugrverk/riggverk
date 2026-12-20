@@ -27,6 +27,7 @@ export function useWorkspaceHealthController({
   const [workspaceDiagnostics, setWorkspaceDiagnostics] = useState<WorkspaceDiagnostics | null>(null);
   const [workspaceDiagnosticsFailed, setWorkspaceDiagnosticsFailed] = useState(false);
   const [opencodeRuntimeHealth, setOpencodeRuntimeHealth] = useState<OpenCodeRuntimeHealth | null>(null);
+  const [opencodeRuntimeHealthSettled, setOpencodeRuntimeHealthSettled] = useState(false);
   const [codexRuntimeHealth, setCodexRuntimeHealth] = useState<CodexRuntimeHealth | null>(null);
   const [cursorProfileHealth, setCursorProfileHealth] = useState<CursorProfileHealth | null>(null);
   const [claudeRuntimeHealth, setClaudeRuntimeHealth] = useState<ClaudeRuntimeHealth | null>(null);
@@ -77,9 +78,11 @@ export function useWorkspaceHealthController({
       const health = await invoke<OpenCodeRuntimeHealth>("get_opencode_runtime_health");
       if (!current()) return;
       setOpencodeRuntimeHealth(health);
+      setOpencodeRuntimeHealthSettled(true);
     } catch {
       if (!current()) return;
       setOpencodeRuntimeHealth(null);
+      setOpencodeRuntimeHealthSettled(true);
     }
   }, [beginProbe, workspaceLoadGenerationRef]);
 
@@ -128,6 +131,7 @@ export function useWorkspaceHealthController({
     setWorkspaceDiagnostics(null);
     setWorkspaceDiagnosticsFailed(false);
     setOpencodeRuntimeHealth(null);
+    setOpencodeRuntimeHealthSettled(false);
     setCodexRuntimeHealth(null);
     setCursorProfileHealth(null);
     setClaudeRuntimeHealth(null);
@@ -142,7 +146,10 @@ export function useWorkspaceHealthController({
     }
     switch (harness) {
       case "codex": setCodexRuntimeHealth(null); break;
-      case "opencode": setOpencodeRuntimeHealth(null); break;
+      case "opencode":
+        setOpencodeRuntimeHealth(null);
+        setOpencodeRuntimeHealthSettled(false);
+        break;
       case "claude": setClaudeRuntimeHealth(null); break;
       case "cursor": setCursorProfileHealth(null); break;
     }
@@ -152,6 +159,7 @@ export function useWorkspaceHealthController({
     workspaceDiagnostics,
     workspaceDiagnosticsFailed,
     opencodeRuntimeHealth,
+    opencodeRuntimeHealthSettled,
     codexRuntimeHealth,
     cursorProfileHealth,
     claudeRuntimeHealth,

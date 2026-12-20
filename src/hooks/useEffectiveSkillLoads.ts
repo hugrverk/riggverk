@@ -20,6 +20,8 @@ export interface UseEffectiveSkillLoadsOptions {
   enabledHarnessIds: readonly InstallAgent[];
   /** Reuse the CLI probe. A missing version cannot prove which duplicate OpenCode reads. */
   opencodeMajor?: number | null;
+  /** False while the initial OpenCode CLI probe is still in flight; avoids a duplicate scan on startup. */
+  opencodeReady?: boolean;
   /** Bump to force a read (shared with the installation overview). */
   refreshKey?: number;
 }
@@ -34,6 +36,7 @@ export function useEffectiveSkillLoads({
   busy,
   enabledHarnessIds,
   opencodeMajor,
+  opencodeReady = true,
   refreshKey,
 }: UseEffectiveSkillLoadsOptions): EffectiveSkillLoadsState {
   const [loads, setLoads] = useState<EffectiveSkillLoads | null>(null);
@@ -42,7 +45,9 @@ export function useEffectiveSkillLoads({
   const generationRef = useRef(0);
   // A string key keeps `refresh` stable while the set is unchanged (the array identity changes every render).
   const harnessKey = HARNESS_NAV_ORDER.filter((harness) => enabledHarnessIds.includes(harness)).join(",");
-  const major = enabledHarnessIds.includes("opencode") ? opencodeMajor ?? null : null;
+  const opencodeEnabled = enabledHarnessIds.includes("opencode");
+  const waitingForOpenCode = dataFolderOk && opencodeEnabled && !opencodeReady;
+  const major = opencodeEnabled ? opencodeMajor ?? null : null;
 
   const refresh = useCallback(async () => {
     const generation = ++generationRef.current;
@@ -69,9 +74,12 @@ export function useEffectiveSkillLoads({
   // Invalidate the previous scan before paint on a scope change or write. The
   // previous data can still back the map, but must not be presented as current.
   useLayoutEffect(() => {
-    if (!busy) void refresh();
+    if (!busy && !waitingForOpenCode) void refresh();
     return () => { generationRef.current += 1; };
-  }, [busy, refresh, refreshKey]);
+  }, [busy, waitingForOpenCode, refresh, refreshKey]);
 
-  return useMemo(() => ({ loads, loading: busy || loading, error, refresh }), [loads, loading, busy, error, refresh]);
+  return useMemo(
+    () => ({ loads, loading: busy || waitingForOpenCode || loading, error, refresh }),
+    [loads, loading, busy, waitingForOpenCode, error, refresh],
+  );
 }

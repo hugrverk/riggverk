@@ -76,6 +76,7 @@ function AppShell() {
     workspaceDiagnostics,
     workspaceDiagnosticsFailed,
     opencodeRuntimeHealth,
+    opencodeRuntimeHealthSettled,
     codexRuntimeHealth,
     cursorProfileHealth,
     claudeRuntimeHealth,
@@ -650,6 +651,7 @@ function AppShell() {
   const skillLoads = useEffectiveSkillLoads({
     dataFolderOk,
     opencodeMajor: opencodeRuntimeHealth?.cli?.major,
+    opencodeReady: opencodeRuntimeHealthSettled,
     busy: wsRunning !== null,
     enabledHarnessIds: savedSelection?.harnessIds ?? [],
     refreshKey: overviewRefreshKey,
