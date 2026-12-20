@@ -31,10 +31,6 @@ export const KeymapStateContext = createContext<KeymapState>(IDLE_KEYMAP_STATE);
 const DETACHED_KEYMAP = new KeymapRegistry();
 const DETACHED_COMMANDS = new CommandRegistry();
 
-export function useKeymapContext(): KeymapContextValue | null {
-  return useContext(KeymapContext);
-}
-
 export function useKeymapState(): KeymapState {
   return useContext(KeymapStateContext);
 }
