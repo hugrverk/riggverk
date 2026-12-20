@@ -16,6 +16,7 @@ import type {
 } from "../types";
 import { DiffView } from "./DiffView";
 import { ReviewFooter } from "./ReviewFooter";
+import { scrollReviewPaneBody } from "./reviewPaneScroll";
 import { ActivityLoader } from "./TerminalOutput";
 import { plural } from "../lib/plural";
 
@@ -43,12 +44,7 @@ const ERROR_HINT = {
 /** Most backup names the summary lists; the rest are counted. */
 const LISTED_BACKUPS = 4;
 
-function scrollBody(to: "top" | "bottom" | number) {
-  const body = document.querySelector<HTMLElement>(`[data-pane-id="${CONFLICT_PANE_ID}"] .pane-body`);
-  if (!body) return;
-  if (typeof to === "number") body.scrollBy?.({ top: to });
-  else body.scrollTo?.({ top: to === "top" ? 0 : body.scrollHeight });
-}
+const scrollBody = (to: "top" | "bottom" | number) => scrollReviewPaneBody(CONFLICT_PANE_ID, to);
 
 function size(side: { bytes: number; digest: string } | null): string {
   return side ? `${side.bytes.toLocaleString("en-US")} bytes · ${side.digest}` : "not available";

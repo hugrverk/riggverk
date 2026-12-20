@@ -1,8 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 import { formatReceipt, surfaceTitle } from "../lib/installPlan";
 import type {
-  ActionResult,
   RulesConversionPreview,
   RulesDiffMode,
   RulesDiffView,
@@ -10,6 +9,7 @@ import type {
   SetupResult,
 } from "../types";
 import type { RunWorkspaceTask } from "./useInstallScreen";
+import { useReviewFlowBase } from "./useReviewFlow";
 
 /**
  * The rules review as a sub-state of a harness page: `idle -> loading -> diff | conversion -> applying -> idle`.
@@ -67,12 +67,6 @@ export interface RulesFlow {
   retry: () => Promise<void>;
 }
 
-function errorText(e: unknown): string {
-  if (typeof e === "string") return e;
-  if (e instanceof Error) return e.message;
-  return String(e);
-}
-
 /** Output-pane text for a finished conversion: the surface line the first word tones, then the transaction. */
 export function formatConversionOutput(preview: RulesConversionPreview, result: SetupResult) {
   const title = surfaceTitle(preview.surface);
@@ -91,120 +85,69 @@ export function formatConversionOutput(preview: RulesConversionPreview, result: 
 }
 
 export function useRulesFlow({ runWorkspaceTask, refresh, onApplied }: UseRulesFlowOptions): RulesFlow {
-  const [state, setState] = useState<RulesReviewState>(IDLE);
-  // The ref is the source of truth for gating: two keypresses can land before React re-renders.
-  const stateRef = useRef<RulesReviewState>(IDLE);
-  const requestRef = useRef(0);
-  const applyingRef = useRef(false);
   const diffModeRef = useRef<RulesDiffMode>("update");
-
-  const commit = useCallback((next: RulesReviewState) => {
-    stateRef.current = next;
-    setState(next);
-  }, []);
-
-  useEffect(
-    () => () => {
-      // A preview that resolves after unmount must not update state.
-      requestRef.current += 1;
-    },
-    [],
-  );
-
-  const busy = () => stateRef.current.status === "loading" || stateRef.current.status === "applying";
+  const { state, stateRef, runLoad, close, runApply } = useReviewFlowBase<RulesReviewState>({
+    idle: IDLE,
+    blockLoadWhileLoading: true,
+    runWorkspaceTask,
+    refresh,
+    onApplied,
+  });
 
   const openDiff = useCallback(
-    async (surface: RulesSurfaceId, mode: RulesDiffMode) => {
-      if (busy()) return;
-      const id = ++requestRef.current;
-      diffModeRef.current = mode;
-      commit({ status: "loading", surface, what: "diff" });
-      try {
-        const diff = await invoke<RulesDiffView>("preview_rules_diff", { surface, mode });
-        if (id === requestRef.current) commit({ status: "diff", surface, diff });
-      } catch (e) {
-        if (id === requestRef.current) commit({ status: "error", surface, what: "diff", message: errorText(e) });
-      }
-    },
-    [commit],
+    (surface: RulesSurfaceId, mode: RulesDiffMode) =>
+      runLoad({
+        beforeLoad: () => { diffModeRef.current = mode; },
+        loadingState: { status: "loading", surface, what: "diff" },
+        load: () => invoke<RulesDiffView>("preview_rules_diff", { surface, mode }),
+        onSuccess: diff => ({ status: "diff", surface, diff }),
+        onError: message => ({ status: "error", surface, what: "diff", message }),
+      }),
+    [runLoad],
   );
 
   const openConversion = useCallback(
-    async (surface: RulesSurfaceId) => {
-      if (busy()) return;
-      const id = ++requestRef.current;
-      commit({ status: "loading", surface, what: "conversion" });
-      try {
-        const preview = await invoke<RulesConversionPreview>("preview_rules_conversion", { surface });
-        if (id === requestRef.current) commit({ status: "conversion", surface, preview });
-      } catch (e) {
-        if (id === requestRef.current) commit({ status: "error", surface, what: "conversion", message: errorText(e) });
-      }
-    },
-    [commit],
+    (surface: RulesSurfaceId) =>
+      runLoad({
+        loadingState: { status: "loading", surface, what: "conversion" },
+        load: () => invoke<RulesConversionPreview>("preview_rules_conversion", { surface }),
+        onSuccess: preview => ({ status: "conversion", surface, preview }),
+        onError: message => ({ status: "error", surface, what: "conversion", message }),
+      }),
+    [runLoad],
   );
 
   const switchDiffMode = useCallback(async () => {
     const current = stateRef.current;
     if (current.status !== "diff") return;
     await openDiff(current.surface, current.diff.mode === "edits" ? "update" : "edits");
-  }, [openDiff]);
-
-  const close = useCallback(() => {
-    if (stateRef.current.status === "idle" || stateRef.current.status === "applying") return;
-    requestRef.current += 1;
-    commit(IDLE);
-  }, [commit]);
+  }, [openDiff, stateRef]);
 
   const apply = useCallback(() => {
     const current = stateRef.current;
-    if (current.status !== "conversion" || applyingRef.current) return;
+    if (current.status !== "conversion") return;
     const { surface, preview } = current;
     if (!preview.applicable || !preview.plan_fingerprint || !preview.preview_token) return;
     const { plan_fingerprint: planFingerprint, preview_token: previewToken } = preview;
-    applyingRef.current = true;
-    commit({ status: "applying", surface, preview });
-    type Outcome = { result: SetupResult; message?: undefined } | { result: null; message: string };
-    void runWorkspaceTask<Outcome>({
-      label: `convert ${surfaceTitle(surface)}`,
+    const title = surfaceTitle(surface);
+    runApply({
+      label: `convert ${title}`,
       action: "apply_rules_conversion",
-      task: async (): Promise<Outcome> => {
-        try {
-          return { result: await invoke<SetupResult>("apply_rules_conversion", { surface, planFingerprint, previewToken }) };
-        } catch (e) {
-          return { result: null, message: errorText(e) };
-        }
-      },
-      toActionResult: (outcome): ActionResult => {
-        const action = `apply_rules_conversion ${surfaceTitle(surface)}`;
-        // The backend rejects a stale fingerprint or an expired token before anything runs; the review keeps the message.
-        if (!outcome.result) return { success: false, action, stdout: "", stderr: outcome.message, exit_code: null };
-        return { success: outcome.result.success, action, ...formatConversionOutput(preview, outcome.result), exit_code: outcome.result.success ? 0 : 1 };
-      },
-      refresh,
-    })
-      .then(outcome => {
-        if (!outcome) {
-          // The task runner was busy or superseded: nothing ran, the review stays as it was.
-          commit({ status: "conversion", surface, preview });
-        } else if (!outcome.result) {
-          commit({ status: "error", surface, what: "apply", message: outcome.message });
-        } else {
-          commit(IDLE);
-          if (outcome.result.success) onApplied(outcome.result);
-        }
-      })
-      .finally(() => {
-        applyingRef.current = false;
-      });
-  }, [commit, runWorkspaceTask, refresh, onApplied]);
+      actionLabel: `apply_rules_conversion ${title}`,
+      applyingState: { status: "applying", surface, preview },
+      restoreState: { status: "conversion", surface, preview },
+      errorState: message => ({ status: "error", surface, what: "apply", message }),
+      invokeApply: () => invoke<SetupResult>("apply_rules_conversion", { surface, planFingerprint, previewToken }),
+      formatOutput: result => formatConversionOutput(preview, result),
+    });
+  }, [runApply, stateRef]);
 
   const retry = useCallback(async () => {
     const current = stateRef.current;
     if (current.status !== "error") return;
     if (current.what === "diff") await openDiff(current.surface, diffModeRef.current);
     else await openConversion(current.surface);
-  }, [openDiff, openConversion]);
+  }, [openDiff, openConversion, stateRef]);
 
   const open = state.status !== "idle";
   const inline = isInlineRulesState(state);

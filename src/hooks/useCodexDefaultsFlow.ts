@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback } from "react";
 import { formatReceipt } from "../lib/installPlan";
-import type { ActionResult, CodexConfigDefaultsPreview, SetupResult } from "../types";
+import type { CodexConfigDefaultsPreview, SetupResult } from "../types";
 import type { RunWorkspaceTask } from "./useInstallScreen";
+import { useReviewFlowBase } from "./useReviewFlow";
 
 /**
  * "Use Riggverk defaults" for the Codex config as a sub-state of the Codex page:
@@ -46,12 +47,6 @@ export interface CodexDefaultsFlow {
   retry: () => Promise<void>;
 }
 
-function errorText(e: unknown): string {
-  if (typeof e === "string") return e;
-  if (e instanceof Error) return e.message;
-  return String(e);
-}
-
 /** "approvals_reviewer, sandbox_mode": the keys a reset sets, for the output and the review. */
 export function defaultsKeyList(preview: CodexConfigDefaultsPreview): string {
   return preview.keys.map(item => item.key).join(", ");
@@ -71,90 +66,45 @@ export function formatCodexDefaultsOutput(preview: CodexConfigDefaultsPreview, r
 }
 
 export function useCodexDefaultsFlow({ runWorkspaceTask, refresh, onApplied }: UseCodexDefaultsFlowOptions): CodexDefaultsFlow {
-  const [state, setState] = useState<CodexDefaultsState>(IDLE);
-  // The ref is the source of truth for gating: two keypresses can land before React re-renders.
-  const stateRef = useRef<CodexDefaultsState>(IDLE);
-  const requestRef = useRef(0);
-  const applyingRef = useRef(false);
+  const { state, stateRef, runLoad, close, runApply } = useReviewFlowBase<CodexDefaultsState>({
+    idle: IDLE,
+    runWorkspaceTask,
+    refresh,
+    onApplied,
+  });
 
-  const commit = useCallback((next: CodexDefaultsState) => {
-    stateRef.current = next;
-    setState(next);
-  }, []);
-
-  useEffect(
-    () => () => {
-      // A preview that resolves after unmount must not update state.
-      requestRef.current += 1;
-    },
-    [],
+  const openPreview = useCallback(
+    () =>
+      runLoad({
+        loadingState: { status: "loading" },
+        load: () => invoke<CodexConfigDefaultsPreview>("preview_codex_config_defaults"),
+        onSuccess: preview => ({ status: "preview", preview }),
+        onError: message => ({ status: "error", what: "preview", message }),
+      }),
+    [runLoad],
   );
-
-  const openPreview = useCallback(async () => {
-    if (stateRef.current.status === "applying") return;
-    const id = ++requestRef.current;
-    commit({ status: "loading" });
-    try {
-      const preview = await invoke<CodexConfigDefaultsPreview>("preview_codex_config_defaults");
-      if (id === requestRef.current) commit({ status: "preview", preview });
-    } catch (e) {
-      if (id === requestRef.current) commit({ status: "error", what: "preview", message: errorText(e) });
-    }
-  }, [commit]);
-
-  const close = useCallback(() => {
-    if (stateRef.current.status === "idle" || stateRef.current.status === "applying") return;
-    requestRef.current += 1;
-    commit(IDLE);
-  }, [commit]);
 
   const apply = useCallback(() => {
     const current = stateRef.current;
-    if (current.status !== "preview" || applyingRef.current) return;
+    if (current.status !== "preview") return;
     const { preview } = current;
     if (!preview.plan_fingerprint || !preview.preview_token) return;
     const { plan_fingerprint: planFingerprint, preview_token: previewToken } = preview;
-    applyingRef.current = true;
-    commit({ status: "applying", preview });
-    type Outcome = { result: SetupResult; message?: undefined } | { result: null; message: string };
-    void runWorkspaceTask<Outcome>({
+    runApply({
       label: "use Riggverk defaults",
       action: "apply_codex_config_defaults",
-      task: async (): Promise<Outcome> => {
-        try {
-          return { result: await invoke<SetupResult>("apply_codex_config_defaults", { planFingerprint, previewToken }) };
-        } catch (e) {
-          return { result: null, message: errorText(e) };
-        }
-      },
-      toActionResult: (outcome): ActionResult => {
-        const action = "apply_codex_config_defaults";
-        // The backend rejects a stale fingerprint or an expired token before anything runs; the review keeps the message.
-        if (!outcome.result) return { success: false, action, stdout: "", stderr: outcome.message, exit_code: null };
-        return { success: outcome.result.success, action, ...formatCodexDefaultsOutput(preview, outcome.result), exit_code: outcome.result.success ? 0 : 1 };
-      },
-      refresh,
-    })
-      .then(outcome => {
-        if (!outcome) {
-          // The task runner was busy or superseded: nothing ran, the review stays as it was.
-          commit({ status: "preview", preview });
-        } else if (!outcome.result) {
-          commit({ status: "error", what: "apply", message: outcome.message });
-        } else {
-          commit(IDLE);
-          if (outcome.result.success) onApplied(outcome.result);
-        }
-      })
-      .finally(() => {
-        applyingRef.current = false;
-      });
-  }, [commit, runWorkspaceTask, refresh, onApplied]);
+      applyingState: { status: "applying", preview },
+      restoreState: { status: "preview", preview },
+      errorState: message => ({ status: "error", what: "apply", message }),
+      invokeApply: () => invoke<SetupResult>("apply_codex_config_defaults", { planFingerprint, previewToken }),
+      formatOutput: result => formatCodexDefaultsOutput(preview, result),
+    });
+  }, [runApply, stateRef]);
 
   const retry = useCallback(async () => {
     if (stateRef.current.status !== "error") return;
     await openPreview();
-  }, [openPreview]);
+  }, [openPreview, stateRef]);
 
   return { state, open: state.status !== "idle", openPreview, close, apply, retry };
 }

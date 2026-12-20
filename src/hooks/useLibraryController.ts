@@ -538,57 +538,47 @@ export function useLibraryController({
     }
   }, [applyRulesFile, clearActiveRulesFile, isInvalidWorkspaceError, isWorkspaceLoadCurrent, setError, workspaceLoadGenerationRef]);
 
-  /** Reads the comment policy. A failure leaves it unread: Rules then shows no choice, and nothing is reported. */
-  const loadCommentPolicy = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
-    const loadSeq = ++commentPolicyLoadSeqRef.current;
-    let choice: CommentPolicyChoice | null = null;
+  /** Reads a rules preference choice; a failure leaves it unread and reports nothing. */
+  const loadPreference = useCallback(async <T,>(
+    command: string,
+    seqRef: MutableRefObject<number>,
+    setState: (value: T | null) => void,
+    generation: number,
+  ) => {
+    const loadSeq = ++seqRef.current;
+    let choice: T | null = null;
     try {
-      choice = await invoke<CommentPolicyChoice>("get_comment_policy");
+      choice = await invoke<T>(command);
     } catch {
       choice = null;
     }
-    if (!isWorkspaceLoadCurrent(generation) || commentPolicyLoadSeqRef.current !== loadSeq) return;
-    setCommentPolicyState(choice);
-  }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
+    if (!isWorkspaceLoadCurrent(generation) || seqRef.current !== loadSeq) return;
+    setState(choice);
+  }, [isWorkspaceLoadCurrent]);
 
-  /** Reads the answer style. A failure leaves it unread: Rules then shows no choice, and nothing is reported. */
-  const loadAnswerStyle = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
-    const loadSeq = ++answerStyleLoadSeqRef.current;
-    let choice: AnswerStyleChoice | null = null;
-    try {
-      choice = await invoke<AnswerStyleChoice>("get_answer_style");
-    } catch {
-      choice = null;
-    }
-    if (!isWorkspaceLoadCurrent(generation) || answerStyleLoadSeqRef.current !== loadSeq) return;
-    setAnswerStyleState(choice);
-  }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
+  const loadCommentPolicy = useCallback(
+    (generation = workspaceLoadGenerationRef.current) =>
+      loadPreference<CommentPolicyChoice>("get_comment_policy", commentPolicyLoadSeqRef, setCommentPolicyState, generation),
+    [loadPreference, workspaceLoadGenerationRef],
+  );
 
-  /** Reads the decision style. A failure leaves it unread: Rules then shows no choice, and nothing is reported. */
-  const loadDecisionStyle = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
-    const loadSeq = ++decisionStyleLoadSeqRef.current;
-    let choice: DecisionStyleChoice | null = null;
-    try {
-      choice = await invoke<DecisionStyleChoice>("get_decision_style");
-    } catch {
-      choice = null;
-    }
-    if (!isWorkspaceLoadCurrent(generation) || decisionStyleLoadSeqRef.current !== loadSeq) return;
-    setDecisionStyleState(choice);
-  }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
+  const loadAnswerStyle = useCallback(
+    (generation = workspaceLoadGenerationRef.current) =>
+      loadPreference<AnswerStyleChoice>("get_answer_style", answerStyleLoadSeqRef, setAnswerStyleState, generation),
+    [loadPreference, workspaceLoadGenerationRef],
+  );
 
-  /** Reads the own-rules choice. A failure leaves it unread: Rules then shows no choice, and nothing is reported. */
-  const loadOwnRules = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
-    const loadSeq = ++ownRulesLoadSeqRef.current;
-    let choice: OwnRulesChoice | null = null;
-    try {
-      choice = await invoke<OwnRulesChoice>("get_own_rules");
-    } catch {
-      choice = null;
-    }
-    if (!isWorkspaceLoadCurrent(generation) || ownRulesLoadSeqRef.current !== loadSeq) return;
-    setOwnRulesState(choice);
-  }, [isWorkspaceLoadCurrent, workspaceLoadGenerationRef]);
+  const loadDecisionStyle = useCallback(
+    (generation = workspaceLoadGenerationRef.current) =>
+      loadPreference<DecisionStyleChoice>("get_decision_style", decisionStyleLoadSeqRef, setDecisionStyleState, generation),
+    [loadPreference, workspaceLoadGenerationRef],
+  );
+
+  const loadOwnRules = useCallback(
+    (generation = workspaceLoadGenerationRef.current) =>
+      loadPreference<OwnRulesChoice>("get_own_rules", ownRulesLoadSeqRef, setOwnRulesState, generation),
+    [loadPreference, workspaceLoadGenerationRef],
+  );
 
   const loadWorkspaceLibraryResources = useCallback(async (generation = workspaceLoadGenerationRef.current) => {
     await Promise.all([
@@ -1105,79 +1095,47 @@ export function useLibraryController({
     }
   }, [confirm, isWorkspaceLoadCurrent, reloadChangedPacks, setError, workspaceLoadGenerationRef]);
 
-  /**
-   * Chooses how much agents comment code, for every harness, then reads the policy and the base template (which carries
-   * the section) again. The next Update changes the rules files, with a diff and undo. Resolves true once saved.
-   */
-  const setCommentPolicy = useCallback(async (level: CommentPolicyLevel): Promise<boolean> => {
+  const saveRulesPreference = useCallback(async (
+    command: string,
+    payload: Record<string, unknown>,
+    errorPrefix: string,
+    reload: () => Promise<void>,
+    reloadTemplate: boolean,
+  ): Promise<boolean> => {
     try {
-      await invoke("set_comment_policy", { level });
+      await invoke(command, payload);
     } catch (e) {
-      setError(`Code comments: ${e}`);
+      setError(`${errorPrefix}: ${e}`);
       // The refusal may be a file that became unusable: read it again, so the Library says why and offers no level.
-      await loadCommentPolicy();
+      await reload();
       return false;
     }
     // What the next Update writes changed: the overview plans it again.
     onPacksChanged?.();
-    await Promise.all([loadCommentPolicy(), loadAgentTemplate()]);
+    if (reloadTemplate) await Promise.all([reload(), loadAgentTemplate()]);
+    else await reload();
     return true;
-  }, [loadAgentTemplate, loadCommentPolicy, onPacksChanged, setError]);
+  }, [loadAgentTemplate, onPacksChanged, setError]);
 
-  /**
-   * Chooses how agents word their answers, for every harness, then reads the style and the base template (which carries
-   * the section) again. The next Update changes the rules files, with a diff and undo. Resolves true once saved.
-   */
-  const setAnswerStyle = useCallback(async (level: AnswerStyleLevel): Promise<boolean> => {
-    try {
-      await invoke("set_answer_style", { level });
-    } catch (e) {
-      setError(`Answer style: ${e}`);
-      // The refusal may be a file that became unusable: read it again, so the Library says why and offers no level.
-      await loadAnswerStyle();
-      return false;
-    }
-    // What the next Update writes changed: the overview plans it again.
-    onPacksChanged?.();
-    await Promise.all([loadAnswerStyle(), loadAgentTemplate()]);
-    return true;
-  }, [loadAgentTemplate, loadAnswerStyle, onPacksChanged, setError]);
+  const setCommentPolicy = useCallback(
+    (level: CommentPolicyLevel) => saveRulesPreference("set_comment_policy", { level }, "Code comments", loadCommentPolicy, true),
+    [loadCommentPolicy, saveRulesPreference],
+  );
 
-  /**
-   * Chooses how agents put the user's decisions, for every harness, then reads the style and the base template (which
-   * carries the section) again. The next Update changes the rules files, with a diff and undo. Resolves true once saved.
-   */
-  const setDecisionStyle = useCallback(async (level: DecisionStyleLevel): Promise<boolean> => {
-    try {
-      await invoke("set_decision_style", { level });
-    } catch (e) {
-      setError(`Decisions: ${e}`);
-      // The refusal may be a file that became unusable: read it again, so the Library says why and offers no level.
-      await loadDecisionStyle();
-      return false;
-    }
-    // What the next Update writes changed: the overview plans it again.
-    onPacksChanged?.();
-    await Promise.all([loadDecisionStyle(), loadAgentTemplate()]);
-    return true;
-  }, [loadAgentTemplate, loadDecisionStyle, onPacksChanged, setError]);
+  const setAnswerStyle = useCallback(
+    (level: AnswerStyleLevel) => saveRulesPreference("set_answer_style", { level }, "Answer style", loadAnswerStyle, true),
+    [loadAnswerStyle, saveRulesPreference],
+  );
 
-  /**
-   * Chooses the agent whose own rules every other rules file gets, or off with null, then reads the choice again. The
-   * next Update changes the rules files, with a diff and undo. Resolves true once saved.
-   */
-  const setOwnRules = useCallback(async (source: OwnRulesSource | null): Promise<boolean> => {
-    try {
-      await invoke("set_own_rules", { source });
-    } catch (e) {
-      setError(`Your own rules: ${e}`);
-      await loadOwnRules();
-      return false;
-    }
-    onPacksChanged?.();
-    await loadOwnRules();
-    return true;
-  }, [loadOwnRules, onPacksChanged, setError]);
+  const setDecisionStyle = useCallback(
+    (level: DecisionStyleLevel) => saveRulesPreference("set_decision_style", { level }, "Decisions", loadDecisionStyle, true),
+    [loadDecisionStyle, saveRulesPreference],
+  );
+
+  const setOwnRules = useCallback(
+    (source: OwnRulesSource | null) => saveRulesPreference("set_own_rules", { source }, "Your own rules", loadOwnRules, false),
+    [loadOwnRules, saveRulesPreference],
+  );
 
   const readSkill = useCallback(async (id: string) => {
     if (id !== activeSkillIdRef.current && !(await confirmLeave())) return;
