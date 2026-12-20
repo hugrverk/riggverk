@@ -5,13 +5,17 @@
 //! here, and the file then reports base updates without raising a conflict.
 //! Nothing in this file lets the app write to a rules file.
 
+#[cfg(test)]
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::artifact_registry::ArtifactId;
 use crate::managed_state::artifact_identity;
+use crate::state_json::{self, Stored};
 
 /// File name inside the state folder (see `workspace_layout::state_file`).
 pub const RULES_PREFERENCES_FILE: &str = "rules-preferences.json";
@@ -27,29 +31,24 @@ struct RulesPreferences {
     user_managed: Vec<String>,
 }
 
+#[cfg(test)]
 fn preferences_path(workspace_root: &Path) -> PathBuf {
-    crate::workspace_layout::state_file(workspace_root, RULES_PREFERENCES_FILE)
+    state_json::state_path(workspace_root, RULES_PREFERENCES_FILE)
 }
 
 /// An unreadable, oversized, or unsupported file counts as "no choices": the
 /// file then keeps reporting its conflict, which is the safe default.
 fn read_preferences(workspace_root: &Path) -> RulesPreferences {
-    let path = preferences_path(workspace_root);
-    if crate::path_safety::reject_symlink_parent_chain(&path, workspace_root, "rules preferences")
-        .is_err()
-        || crate::path_safety::reject_symlink(&path, "rules preferences").is_err()
-    {
-        return RulesPreferences::default();
-    }
-    let Ok(meta) = fs::metadata(&path) else {
+    let Stored::Usable(raw) = state_json::read_text(
+        workspace_root,
+        RULES_PREFERENCES_FILE,
+        "rules preferences",
+        MAX_FILE_BYTES,
+    ) else {
         return RulesPreferences::default();
     };
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-        return RulesPreferences::default();
-    }
-    fs::read_to_string(&path)
+    serde_json::from_str::<RulesPreferences>(&raw)
         .ok()
-        .and_then(|raw| serde_json::from_str::<RulesPreferences>(&raw).ok())
         .filter(|preferences| preferences.schema_version == SCHEMA_VERSION)
         .unwrap_or_default()
 }
@@ -87,15 +86,13 @@ pub fn set_user_managed(
     }
     preferences.user_managed.sort();
     preferences.schema_version = SCHEMA_VERSION;
-    let raw = serde_json::to_vec_pretty(&preferences)
-        .map_err(|e| format!("serialize rules preferences: {e}"))?;
-    crate::managed_state::ensure_data_folder(workspace_root)?;
-    crate::safe_filesystem::write_regular_file_atomic(
-        &preferences_path(workspace_root),
-        &raw,
+    state_json::write_json(
         workspace_root,
+        RULES_PREFERENCES_FILE,
+        "rules preferences",
+        &preferences,
+        None,
     )
-    .map_err(|e| format!("write rules preferences: {e}"))
 }
 
 #[cfg(test)]

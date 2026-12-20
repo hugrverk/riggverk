@@ -12,12 +12,16 @@
 //! here overwrites it.
 
 use std::collections::BTreeMap;
+#[cfg(test)]
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::artifact_registry::SkillName;
+use crate::state_json::{self, Stored};
 
 /// File name inside the state folder (see `workspace_layout::state_file`).
 pub const PREFERRED_PACK_SKILLS_FILE: &str = "preferred-pack-skills.json";
@@ -39,40 +43,24 @@ struct PreferredDocument {
     prefer: BTreeMap<String, String>,
 }
 
-enum Stored {
-    Absent,
-    Usable(BTreeMap<String, String>),
-    /// Valid JSON of another schema version: written by another version of the app.
-    Foreign,
-    /// Unreadable, oversized, not a regular file, behind a link, not JSON, too many entries, or a
-    /// name that is no skill name or no pack name.
-    Unusable,
-}
-
+#[cfg(test)]
 fn path_of(workspace_root: &Path) -> PathBuf {
-    crate::workspace_layout::state_file(workspace_root, PREFERRED_PACK_SKILLS_FILE)
+    state_json::state_path(workspace_root, PREFERRED_PACK_SKILLS_FILE)
 }
 
-fn read_stored(workspace_root: &Path) -> Stored {
-    let path = path_of(workspace_root);
-    if crate::path_safety::reject_symlink_parent_chain(&path, workspace_root, "preferred skills")
-        .is_err()
-        || crate::path_safety::reject_symlink(&path, "preferred skills").is_err()
-    {
-        return Stored::Unusable;
-    }
-    let meta = match fs::metadata(&path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Stored::Absent,
-        Err(_) => return Stored::Unusable,
+fn read_stored(workspace_root: &Path) -> Stored<BTreeMap<String, String>> {
+    let raw = match state_json::read_text(
+        workspace_root,
+        PREFERRED_PACK_SKILLS_FILE,
+        "preferred skills",
+        MAX_FILE_BYTES,
+    ) {
+        Stored::Usable(raw) => raw,
+        Stored::Absent => return Stored::Absent,
+        Stored::Foreign => return Stored::Foreign,
+        Stored::Unusable => return Stored::Unusable,
     };
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-        return Stored::Unusable;
-    }
-    let Some(document) = fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<PreferredDocument>(&raw).ok())
-    else {
+    let Ok(document) = serde_json::from_str::<PreferredDocument>(&raw) else {
         return Stored::Unusable;
     };
     if document.schema_version != SCHEMA_VERSION {
@@ -114,18 +102,16 @@ fn write(
         schema_version: SCHEMA_VERSION,
         prefer: after,
     };
-    let raw = serde_json::to_vec_pretty(&document)
-        .map_err(|error| format!("serialize preferred skills: {error}"))?;
-    if raw.len() as u64 > MAX_FILE_BYTES {
-        return Err("the preferred skills would not fit in the file".to_string());
-    }
-    crate::managed_state::ensure_data_folder(workspace_root)?;
-    crate::safe_filesystem::write_regular_file_atomic(
-        &path_of(workspace_root),
-        &raw,
+    state_json::write_json(
         workspace_root,
+        PREFERRED_PACK_SKILLS_FILE,
+        "preferred skills",
+        &document,
+        Some((
+            MAX_FILE_BYTES,
+            "the preferred skills would not fit in the file",
+        )),
     )
-    .map_err(|error| format!("write preferred skills: {error}"))
 }
 
 /// Uses the skill `name` of `pack` in place of the bundled one (`Some`), or the bundled one again
