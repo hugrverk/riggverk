@@ -711,6 +711,24 @@ pub fn get_security_posture(harness: HarnessId) -> Result<SecurityPosture, Strin
     Ok(compute(harness, &inputs_from_env(home)))
 }
 
+#[tauri::command(async)]
+pub fn get_security_posture_overview(
+    harnesses: Vec<HarnessId>,
+) -> Result<Vec<SecurityPosture>, String> {
+    if harnesses.len() > HarnessId::ALL.len() {
+        return Err("Too many harnesses requested for security posture overview".into());
+    }
+    if harnesses.is_empty() {
+        return Ok(Vec::new());
+    }
+    let home = agent_targets::home_dir()?;
+    let inputs = inputs_from_env(home);
+    Ok(harnesses
+        .into_iter()
+        .map(|harness| compute(harness, &inputs))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1445,6 +1463,26 @@ mod tests {
             assert!(
                 ROWS.contains(&format!("  {name}:")),
                 "securityPostureRows.ts has no copy for {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn overview_batches_harnesses_and_rejects_oversized_requests() {
+        let too_many = vec![HarnessId::Claude; HarnessId::ALL.len() + 1];
+        assert!(get_security_posture_overview(too_many).is_err());
+        assert!(get_security_posture_overview(Vec::new())
+            .expect("empty overview")
+            .is_empty());
+
+        let requested = vec![HarnessId::Codex, HarnessId::Claude];
+        let batched = get_security_posture_overview(requested.clone()).expect("batched");
+        assert_eq!(batched.len(), requested.len());
+        for (item, harness) in batched.iter().zip(requested) {
+            let single = get_security_posture(harness).expect("single");
+            assert_eq!(
+                serde_json::to_value(item).unwrap(),
+                serde_json::to_value(single).unwrap()
             );
         }
     }

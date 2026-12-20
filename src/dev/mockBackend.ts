@@ -2375,6 +2375,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "get_security_posture":
       await delay(100);
       return scenario === "error" ? unavailable() : posture(arg<InstallAgent>(args, "harness"));
+    case "get_security_posture_overview": {
+      await delay(100);
+      if (scenario === "error") return unavailable();
+      const harnesses = arg<InstallAgent[]>(args, "harnesses") ?? [];
+      return harnesses.map(harness => posture(harness));
+    }
     case "list_skills":
       return skills;
     case "list_pack_skills":

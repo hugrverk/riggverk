@@ -12,7 +12,14 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 beforeEach(() => {
   invokeMock.mockReset();
-  invokeMock.mockImplementation(async (_command: string, args: { harness: InstallAgent }) => {
+  invokeMock.mockImplementation(async (command: string, args: { harness?: InstallAgent; harnesses?: InstallAgent[] }) => {
+    if (command === "get_security_posture_overview") {
+      return (args.harnesses ?? []).flatMap(harness => {
+        if (harness === "claude") return [RISKY_CLAUDE];
+        if (harness === "codex") return [CLEAN_CODEX];
+        return [];
+      });
+    }
     if (args.harness === "claude") return RISKY_CLAUDE;
     if (args.harness === "codex") return CLEAN_CODEX;
     throw new Error("could not read");
@@ -20,7 +27,21 @@ beforeEach(() => {
 });
 
 describe("usePostureOverview", () => {
-  it("reads one posture per enabled agent and leaves out an agent whose read fails", async () => {
+  it("batches all enabled agents in one overview call", async () => {
+    const { result } = renderHook(() => usePostureOverview(["codex", "claude", "cursor"], 0));
+    await waitFor(() => expect(Object.keys(result.current).sort()).toEqual(["claude", "codex"]));
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("get_security_posture_overview", { harnesses: ["codex", "claude", "cursor"] });
+    expect(result.current.claude).toBe(RISKY_CLAUDE);
+  });
+
+  it("falls back to per-harness reads when the batch command fails and leaves out failing agents", async () => {
+    invokeMock.mockImplementation(async (command: string, args: { harness?: InstallAgent }) => {
+      if (command === "get_security_posture_overview") throw new Error("batch unavailable");
+      if (args.harness === "claude") return RISKY_CLAUDE;
+      if (args.harness === "codex") return CLEAN_CODEX;
+      throw new Error("could not read");
+    });
     const { result } = renderHook(() => usePostureOverview(["codex", "claude", "cursor"], 0));
     await waitFor(() => expect(Object.keys(result.current).sort()).toEqual(["claude", "codex"]));
     expect(invokeMock).toHaveBeenCalledWith("get_security_posture", { harness: "cursor" });
@@ -28,14 +49,14 @@ describe("usePostureOverview", () => {
   });
 
   it("ignores an answer that is for another agent or has the wrong shape", async () => {
-    invokeMock.mockImplementation(async () => CLEAN_CODEX);
+    invokeMock.mockImplementation(async () => [CLEAN_CODEX]);
     const { result } = renderHook(() => usePostureOverview(["claude"], 0));
     await waitFor(() => expect(invokeMock).toHaveBeenCalled());
     await Promise.resolve();
     expect(result.current).toEqual({});
     invokeMock.mockImplementation(async () => undefined);
     const odd = renderHook(() => usePostureOverview(["codex"], 0));
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("get_security_posture", { harness: "codex" }));
     await Promise.resolve();
     expect(odd.result.current).toEqual({});
   });
@@ -63,6 +84,6 @@ describe("usePostureOverview", () => {
     });
     await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
     rerender({ agents: ["codex", "claude"], key: 1700000000000 });
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(2));
   });
 });

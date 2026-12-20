@@ -83,7 +83,7 @@ pub use rules::{
 pub use rules_refinements::{
     list_rules_files, open_rules_file, read_rules_file, save_rules_refinements,
 };
-pub use security_posture::get_security_posture;
+pub use security_posture::{get_security_posture, get_security_posture_overview};
 pub use settings_commands::{get_agent_targets, get_settings, update_settings};
 pub use setup::{
     apply_setup, apply_uninstall, get_installation_overview, get_installation_status,
