@@ -148,7 +148,8 @@ export function useWorkspaceHealthController({
       case "codex": setCodexRuntimeHealth(null); break;
       case "opencode":
         setOpencodeRuntimeHealth(null);
-        setOpencodeRuntimeHealthSettled(false);
+        // The cancelled probe cannot settle later. The saved selection may still include OpenCode.
+        setOpencodeRuntimeHealthSettled(true);
         break;
       case "claude": setClaudeRuntimeHealth(null); break;
       case "cursor": setCursorProfileHealth(null); break;
