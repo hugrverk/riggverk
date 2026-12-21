@@ -1194,6 +1194,11 @@ def non_shell_rows() -> list[DecisionRow]:
     rows += [_row("scribe", "edit", path, "allow") for path in ("README.md", "docs/guide.md")]
     rows += [_row("scribe", "edit", path, NOT_ALLOW) for path in SCRIBE_EDIT_DENY]
     rows += [_row(agent, key, resource, expected) for agent, key, resource, expected in BUILTIN_AGENT_ACTIONS if key != "bash"]
+    # OpenCode 2.6 checks the plain skill ID and, for MCP skills only, the versioned ID.
+    # Agent rules follow global rules, so verify both sets after migration.
+    for agent in ALL_ROLES + V2_BUILTIN_AGENTS:
+        rows.append(_row(agent, "skill", "diagnose", "allow"))
+        rows.append(_row(agent, "skill", "team:review@sha256:" + "a" * 64, "ask"))
     # `build` has no managed entry: these rows check the global block itself.
     rows.append(_row("build", "edit", "src/x.ts", "allow"))
     rows += [_row("build", "read", path, expected) for path, expected in READ_ACTIONS]

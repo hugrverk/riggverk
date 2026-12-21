@@ -30,7 +30,7 @@ const OUTPUT_CAP: usize = 4 * 1024;
 const AGENTS_OUTPUT_CAP: usize = 32 * 1024 * 1024;
 
 /// The OpenCode 2 release the 2.x support was checked against.
-pub(super) const TESTED_V2_VERSION: &str = "2.5.1";
+pub(super) const TESTED_V2_VERSION: &str = "2.6.6";
 
 /// The CLI row of the runtime health.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -570,7 +570,7 @@ mod tests {
             for needle in [
                 text,
                 "supports OpenCode 1.x",
-                "compatible with OpenCode 2 (tested with 2.5.1)",
+                "compatible with OpenCode 2 (tested with 2.6.6)",
                 "opencode-ai",
                 "anomalyco/tap/opencode",
             ] {
@@ -581,13 +581,13 @@ mod tests {
 
     #[test]
     fn the_compatible_detail_names_the_tested_version_unless_it_is_that_one() {
-        let tested = compatible_detail(&parse_version("opencode v2.5.1").expect("version"));
-        assert!(tested.starts_with("OpenCode 2.5.1 (compatible"), "{tested}");
+        let tested = compatible_detail(&parse_version("opencode v2.6.6").expect("version"));
+        assert!(tested.starts_with("OpenCode 2.6.6 (compatible"), "{tested}");
         assert!(!tested.contains("tested with"), "{tested}");
-        for text in ["2.4.0", "2.0.32", "2.5.1-beta.1"] {
+        for text in ["2.4.0", "2.0.32", "2.6.6-beta.1"] {
             let other = compatible_detail(&parse_version(text).expect("version"));
             assert!(
-                other.contains(text) && other.contains("tested with 2.5.1"),
+                other.contains(text) && other.contains("tested with 2.6.6"),
                 "{other}"
             );
         }

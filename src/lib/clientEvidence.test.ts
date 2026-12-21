@@ -36,6 +36,13 @@ describe("client evidence", () => {
     expect(compare("opencode", claude)).toHaveProperty("error");
   });
 
+  it("keeps an external skill with the same short name separate from the local skill", () => {
+    const list = compare("opencode", "diagnose\nteam:handoff");
+    expect(list).toMatchObject({ both: ["diagnose"], scanOnly: ["handoff"], verified: 0 });
+    const table = compare("claude", claude + "\n| team:handoff | MCP | ~40 |\n| unknown | Synced | ~40 |");
+    expect(table).toMatchObject({ both: ["diagnose"], scanOnly: ["handoff"], verified: 1 });
+  });
+
   it("rejects malformed or oversized input without partial results", () => {
     for (const raw of ["", "unknown", "diagnose\nextra prose", codex.slice(20), codex.replace("/diagnose/", "/other/"),
       codex + "\n### Next", "diagnose\n".repeat(257), codex + " ".repeat(65536)]) {

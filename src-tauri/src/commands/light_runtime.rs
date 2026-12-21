@@ -475,8 +475,8 @@ fn inspect_rules(harness: &LightHarness, inputs: &Inputs) -> LightRulesHealth {
     }
 }
 
-/// The rules row of a harness without a rules file of its own: it reads a central harness's file
-/// (Grok Build reads `~/.claude/CLAUDE.md`). `shared` while the app manages that file, else
+/// The rules row of a harness without a dedicated Riggverk rules target. Grok Build can read
+/// `~/.claude/CLAUDE.md` through Claude compatibility. `shared` while the app manages that file, else
 /// `none`. The file itself is not read here: its own page and health check it.
 fn shared_rules(harness: &LightHarness, inputs: &Inputs) -> LightRulesHealth {
     let (path, central) = harness
@@ -489,12 +489,12 @@ fn shared_rules(harness: &LightHarness, inputs: &Inputs) -> LightRulesHealth {
     let (status, detail) = if managed {
         (
             "shared",
-            format!("{label} reads the managed block in {path}, installed for {central}"),
+            format!("{label} can read {path} through {central} compatibility. Riggverk leaves ~/.grok/ rules untouched."),
         )
     } else {
         (
             "none",
-            format!("No rules are installed for {label}: it reads {path}, which gets the managed block only while {central} and its rules are on"),
+            format!("Riggverk manages no rules for {label}. Enable {central} rules to share {path}, or keep your own rules in ~/.grok/."),
         )
     };
     LightRulesHealth {
@@ -942,7 +942,7 @@ mod tests {
         // Exactly what `copilot --version` printed in the live check.
         bin.add(
             "copilot",
-            "echo 'GitHub Copilot CLI 1.0.98.'\necho \"Run 'copilot update' to check for updates.\"",
+            "echo 'GitHub Copilot CLI 1.0.129.'\necho \"Run 'copilot update' to check for updates.\"",
         );
         let health = inspect_cli(
             descriptor(HarnessId::Copilot),
@@ -951,11 +951,11 @@ mod tests {
             Duration::from_secs(10),
         );
         assert_eq!(health.status, "found");
-        assert_eq!(health.version.as_deref(), Some("1.0.98"));
+        assert_eq!(health.version.as_deref(), Some("1.0.129"));
         assert_eq!(health.source.as_deref(), Some("path"));
         assert_eq!(
             health.detail,
-            "Copilot 1.0.98; paths checked with copilot 1.0.98"
+            "Copilot 1.0.129; paths checked with copilot 1.0.129"
         );
     }
 
@@ -966,8 +966,8 @@ mod tests {
         // tests that point those at a temporary home and remove it must not run meanwhile.
         let _guard = crate::test_env::guard::lock();
         for (id, program, output, expected) in [
-            (HarnessId::Pi, "pi", "1.3.0", "1.3.0"),
-            (HarnessId::Kilo, "kilo", "7.8.12", "7.8.12"),
+            (HarnessId::Pi, "pi", "1.10.0", "1.10.0"),
+            (HarnessId::Kilo, "kilo", "7.10.0", "7.10.0"),
             // Antigravity's CLI is agy; agy 1.5.15 prints one line, the bare version.
             (HarnessId::Antigravity, "agy", "1.5.15", "1.5.15"),
         ] {

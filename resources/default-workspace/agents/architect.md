@@ -140,6 +140,7 @@ permission:
   execute: ask
   skill:
     "*": allow
+    "*@sha256:*": ask
   bash:
     "*": ask
     "pwd": allow

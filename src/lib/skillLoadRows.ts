@@ -167,7 +167,15 @@ export function skillLoadRows({ loads, error }: SkillLoadsView, harness: Install
   ];
 }
 
-/** The `reads` row for the skills surface: the folders this harness reads, and the ones that are missing. */
+const scanScope: Partial<Record<InstallAgent, string>> = {
+  claude: "The global folder scan excludes synced skills, plugins and MCP servers.",
+  opencode: "Connected MCP servers can add skills such as team:review outside these folders.",
+  kilo: "Shared folders depend on Kilo’s compatibility settings. Organization policy can restrict tool use.",
+  cursor: "Local skills can differ from those available to cloud agents and remote sessions.",
+  grok: "Claude compatibility can change which skills Grok loads. Check /context for active rules.",
+};
+
+/** Global skill folders and any limits on what their contents can tell us. */
 export function skillReadsRows({ loads }: SkillLoadsView, harness: InstallAgent): KvItem[] {
   const summary = summarizeSkillLoads(loads, harness);
   if (!summary || summary.harness.folders.length === 0) return [];
@@ -181,5 +189,8 @@ export function skillReadsRows({ loads }: SkillLoadsView, harness: InstallAgent)
       return note ? `${folder.path} (${note})` : folder.path;
     })
     .join(", ");
-  return [{ label: "reads", value, wrap: true }];
+  const rows: KvItem[] = [{ label: "reads", value, wrap: true }];
+  const scope = scanScope[harness];
+  if (scope) rows.push({ label: "scope", value: scope, tone: "dim", wrap: true });
+  return rows;
 }

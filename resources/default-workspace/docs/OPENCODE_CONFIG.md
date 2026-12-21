@@ -4,11 +4,14 @@
 
 Riggverk manages the **OpenCode 1.x** config format (`opencode.json`, `tui.json`, `agents/*.md`) and is verified against OpenCode 1.19.3; the folders, the resolved config, the agents and the skill list were checked again on 1.19.6. Install 1.x with npm (`npm i -g opencode-ai`) or the Homebrew tap (`brew install anomalyco/tap/opencode`). Homebrew core's `opencode` formula installs **2.x**, so check `opencode --version` after installing.
 
-OpenCode 2.x is compatible, tested with 2.5.1. It reads the 1.x config Riggverk writes and converts it in memory. Riggverk writes only the 1.x format, because 1.x cannot read the 2.x one. The OpenCode Runtime cell shows the detected version in its `cli` row, marked `compatible` on 2.x. OpenCode 3.x and later are unsupported, and the cell warns. On 2.x the model list is read with `opencode models --standalone` (2.x has no `--pure`, and without `--standalone` it would use a background service); on 1.x it is `opencode models --pure`.
+OpenCode 2.x is compatible, tested with 2.6.6. It reads the 1.x config Riggverk writes and converts it in memory. Riggverk writes only the 1.x format, because 1.x cannot read the 2.x one. The OpenCode Runtime cell shows the detected version in its `cli` row, marked `compatible` on 2.x. OpenCode 3.x and later are unsupported, and the cell warns. On 2.x the model list is read with `opencode models --standalone` (2.x has no `--pure`, and without `--standalone` it would use a background service); on 1.x it is `opencode models --pure`.
 
 The CLI is looked up on `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.opencode/bin` (the official installer's directory), because an app started from Finder has a short `PATH`.
 
 ### What differs on OpenCode 2.x
+
+- **[MCP skills](https://opencode.ai/docs/skills/#mcp-skills).** From 2.6, connected servers can offer skills such as `team:review`. The bundled policy allows local skills and asks before loading a server skill by version. The `*@sha256:*` rule follows the general allow in the global policy and each bundled agent. OpenCode checks the versioned ID as well as the plain ID. Choosing “Allow always” for a version applies to that digest in this project. A changed version needs a new decision. Other agent or project rules can change the outcome.
+- **Console defaults.** From 2.6, OpenCode Console can also supply models, agents and compaction settings. Project and user settings take priority. Riggverk compares local files and does not query Console.
 
 - **TUI settings.** 2.x does not read `tui.json`. It reads one global `cli.json` in the same folder, and when that file is missing its first start migrates `tui.json` into it once (the key shapes differ, and not every value carries over). Later changes to `tui.json` do not reach 2.x. Riggverk keeps writing `tui.json` for 1.x and does not manage `cli.json`. On 2.x the `tui` row says "not read by OpenCode 2", which is information, not drift.
 - **Other config files and variables.** 2.x ignores `config.json` and `OPENCODE_PERMISSION`, and adds `OPENCODE_CONFIG_PROJECT_DISABLE` (see "Other config OpenCode reads").

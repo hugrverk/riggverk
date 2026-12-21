@@ -20,7 +20,8 @@
     "execute": "ask"
   },
   "skill": {
-    "*": "allow"
+    "*": "allow",
+    "*@sha256:*": "ask"
   },
   "read": {
     "default": "allow",

@@ -1311,7 +1311,7 @@ function codexHealth(): CodexRuntimeHealth {
   const status = fresh ? "missing" : "synced";
   return {
     off_parts: [["rules", rulesOn], ["agents", agentsOn], ["config", configOn]].filter(([, on]) => !on).map(([name]) => name as string),
-    checked_version: "0.171.0",
+    checked_version: "0.179.0",
     status,
     rules_status: rulesOn ? status : "off",
     rules_source_path: `${WORKSPACE}/templates/sync/codex-rules.md`,
@@ -1433,7 +1433,7 @@ function claudeHealth(): ClaudeRuntimeHealth {
   const agentsSynced = agentsOn && !fresh && surfaceStates.get("claude_agents") === "current";
   return {
     off_parts: [["rules", rulesOn], ["agents", agentsOn]].filter(([, on]) => !on).map(([name]) => name as string),
-    checked_version: "2.1.323",
+    checked_version: "2.1.353",
     rules_synced: rulesSynced,
     agents_synced: agentsSynced,
     skills_synced: !fresh && surfaceStates.get("skills") === "current",
@@ -1466,8 +1466,8 @@ function grokHealth(base: LightRuntimeHealth): LightRuntimeHealth {
     user_managed: false,
     conflict_reason: null,
     detail: shared
-      ? "Grok reads the managed block in ~/.claude/CLAUDE.md, installed for Claude Code"
-      : "No rules are installed for Grok: it reads ~/.claude/CLAUDE.md, which gets the managed block only while Claude Code and its rules are on",
+      ? "Grok can read ~/.claude/CLAUDE.md through Claude Code compatibility. Riggverk leaves ~/.grok/ rules untouched."
+      : "Riggverk manages no rules for Grok. Enable Claude Code rules to share ~/.claude/CLAUDE.md, or keep your own rules in ~/.grok/.",
   };
   const overall = base.skills.status !== "synced" ? base.skills.status : base.mcp.status !== "off" && base.mcp.status !== "synced" ? base.mcp.status : "synced";
   return {
@@ -1515,11 +1515,11 @@ function lightHealthWithRules(harness: LightAgent): LightRuntimeHealth {
             : [];
   const cli: LightRuntimeHealth["cli"] =
     harness === "copilot"
-      ? { status: "found", version: "1.0.98", source: "path", detail: "Copilot 1.0.98; paths checked with copilot 1.0.98", checked_version: "1.0.98" }
+      ? { status: "found", version: "1.0.129", source: "path", detail: "Copilot 1.0.129; paths checked with copilot 1.0.129", checked_version: "1.0.129" }
       : harness === "pi"
         ? { status: "missing", version: null, source: null, detail: "pi is not on PATH; Riggverk does not read your shell profile, so start it from a shell where pi runs" }
         : harness === "kilo"
-          ? { status: "found", version: "7.8.12", source: "nvm", detail: "Kilo 7.8.12 (found in nvm v24.14.0, not on PATH); paths checked with kilo 7.8.12", checked_version: "7.8.12" }
+          ? { status: "found", version: "7.10.0", source: "nvm", detail: "Kilo 7.10.0 (found in nvm v24.14.0, not on PATH); paths checked with kilo 7.10.0", checked_version: "7.10.0" }
           : harness === "grok"
             ? { status: "found", version: "0.4.2", source: "path", detail: "Grok 0.4.2" }
             : { status: "found", version: "1.5.18", source: "path", detail: "Antigravity 1.5.18; paths checked with agy 1.5.18", checked_version: "1.5.18" };
