@@ -94,6 +94,28 @@ describe("useLibraryController save operation identity", () => {
     invoke.mockReset();
   });
 
+  it.each(["success", "failure"])("ignores a late refresh %s after saving the same document", async outcome => {
+    const { deps } = createDeps();
+    const { result } = renderHook(() => useLibraryController(deps));
+    const saved = { ...docA, content: "edited", revision: "new" };
+    let finish!: () => void;
+    const pending = new Promise<DocumentContent>((resolve, reject) => {
+      finish = () => outcome === "success" ? resolve({ ...docA }) : reject(new Error("late read"));
+    });
+    invoke.mockResolvedValueOnce(docA).mockResolvedValueOnce([docA]).mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(successResult("save_doc")).mockResolvedValueOnce(saved);
+    await act(async () => { await result.current.selectDoc(docA.id); });
+    let refresh!: Promise<void>;
+    await act(async () => { refresh = result.current.loadDocs(); });
+    expect(invoke).toHaveBeenLastCalledWith("read_doc", { id: docA.id });
+    act(() => result.current.onChangeDocDraft(saved.content));
+    await act(async () => { expect(await result.current.onSaveDoc()).toBe(true); });
+    await act(async () => { finish(); await refresh; });
+    expect(result.current.activeDoc).toEqual(saved);
+    expect(result.current.docDraft).toBe(saved.content);
+    expect(deps.setError).not.toHaveBeenCalled();
+  });
+
   it("does not apply document A save after selecting document B", async () => {
     const { deps } = createDeps();
     const { result } = renderHook(() => useLibraryController(deps));
