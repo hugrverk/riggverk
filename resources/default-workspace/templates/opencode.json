@@ -184,7 +184,8 @@
     "task": "allow",
     "execute": "ask",
     "skill": {
-      "*": "allow"
+      "*": "allow",
+      "*@sha256:*": "ask"
     },
     "bash": {
       "*": "ask",
@@ -2143,7 +2144,8 @@
         "task": "deny",
         "execute": "deny",
         "skill": {
-          "*": "allow"
+          "*": "allow",
+          "*@sha256:*": "ask"
         },
         "bash": "deny",
         "edit": "deny"

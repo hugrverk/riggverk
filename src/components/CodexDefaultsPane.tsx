@@ -9,6 +9,7 @@ import { Pane } from "../ui/Pane";
 import type { CodexConfigDefaultsPreview } from "../types";
 import { DiffView } from "./DiffView";
 import { ReviewFooter } from "./ReviewFooter";
+import { scrollReviewPaneBody } from "./reviewPaneScroll";
 import { ActivityLoader } from "./TerminalOutput";
 
 export const CODEX_DEFAULTS_PANE_ID = "codex-defaults";
@@ -28,12 +29,7 @@ const ERROR_HINT = {
   apply: "The backend refused this change before it ran. Nothing was written; preview again to review the config as it is now.",
 } as const;
 
-function scrollBody(to: "top" | "bottom" | number) {
-  const body = document.querySelector<HTMLElement>(`[data-pane-id="${CODEX_DEFAULTS_PANE_ID}"] .pane-body`);
-  if (!body) return;
-  if (typeof to === "number") body.scrollBy?.({ top: to });
-  else body.scrollTo?.({ top: to === "top" ? 0 : body.scrollHeight });
-}
+const scrollBody = (to: "top" | "bottom" | number) => scrollReviewPaneBody(CODEX_DEFAULTS_PANE_ID, to);
 
 function PreviewBody({ preview }: { preview: CodexConfigDefaultsPreview }) {
   const items: KvItem[] = [

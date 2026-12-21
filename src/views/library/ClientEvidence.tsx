@@ -48,6 +48,7 @@ function Comparison({ agent, harness, selected }: ClientEvidenceProps) {
         setResult({ scan: harness, result: compareClientEvidence(event.clipboardData.getData("text/plain"), harness, selected) });
       }} />
     <p>Installed counts global files by name. Discovered counts names in your list.
+      {(agent === "claude" || agent === "opencode") && " MCP servers can supply skills outside the scanned folders. A matching name alone cannot identify its source."}
       {" "}{diagnostic ? "Verified counts those with a diagnostic row in your excerpt." : "Name lists cannot verify diagnostic entries."}
       {" "}Riggverk cannot confirm which copy ran or whether a skill ran at all.</p>
     <div role="status" aria-atomic="true">

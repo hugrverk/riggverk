@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { version as APP_VERSION } from "../package.json";
 import { invokeOpen } from "./lib/invokeOpen";
 import { useConfirm } from "./components/ConfirmDialog";
+import { ApplyProgressProvider } from "./components/run/ApplyProgressContext";
 import { RunPanel } from "./components/run/RunPanel";
 import { useFocusRunOnNewTransaction } from "./components/run/useFocusRunOnNewTransaction";
 import { useCloseGuard } from "./hooks/useCloseGuard";
@@ -14,7 +15,6 @@ import { useUninstallRecovery } from "./lib/useUninstallRecovery";
 import { useWorkspaceActions } from "./lib/useWorkspaceActions";
 import { useWorkspaceGeneration } from "./lib/useWorkspaceGeneration";
 import { useAppSettingsController } from "./hooks/useAppSettingsController";
-import { useApplyProgress } from "./hooks/useApplyProgress";
 import { useCheckedAt } from "./hooks/useCheckedAt";
 import { useWhatsNewOnUpgrade } from "./hooks/useWhatsNewOnUpgrade";
 import { useAppUpdate } from "./hooks/useAppUpdate";
@@ -27,13 +27,13 @@ import { useRollbackRequest } from "./hooks/useRollbackRequest";
 import { useLandingView } from "./hooks/useLandingView";
 import { BUNDLED_CONFIG_TARGET_IDS, useLibraryController } from "./hooks/useLibraryController";
 import { useWorkspaceHealthController } from "./hooks/useWorkspaceHealthController";
-import { CodexView } from "./views/CodexView";
-import { CursorView } from "./views/CursorView";
-import { ClaudeView } from "./views/ClaudeView";
-import { LightHarnessView } from "./views/LightHarnessView";
-import { OpenCodeView } from "./views/OpenCodeView";
-import { HistoryView } from "./views/HistoryView";
 import { OverviewView } from "./views/OverviewView";
+const CodexView = lazy(() => import("./views/CodexView").then(m => ({ default: m.CodexView })));
+const CursorView = lazy(() => import("./views/CursorView").then(m => ({ default: m.CursorView })));
+const ClaudeView = lazy(() => import("./views/ClaudeView").then(m => ({ default: m.ClaudeView })));
+const LightHarnessView = lazy(() => import("./views/LightHarnessView").then(m => ({ default: m.LightHarnessView })));
+const OpenCodeView = lazy(() => import("./views/OpenCodeView").then(m => ({ default: m.OpenCodeView })));
+const HistoryView = lazy(() => import("./views/HistoryView").then(m => ({ default: m.HistoryView })));
 const LibraryView = lazy(() => import("./views/LibraryView").then(m => ({ default: m.LibraryView })));
 const SettingsView = lazy(() => import("./views/SettingsView").then(m => ({ default: m.SettingsView })));
 import { harnessForView } from "./lib/harnessInstallation";
@@ -76,6 +76,7 @@ function AppShell() {
     workspaceDiagnostics,
     workspaceDiagnosticsFailed,
     opencodeRuntimeHealth,
+    opencodeRuntimeHealthSettled,
     codexRuntimeHealth,
     cursorProfileHealth,
     claudeRuntimeHealth,
@@ -256,7 +257,6 @@ function AppShell() {
     resetTerminalOutput,
   } = useWorkspaceActions({ setError });
 
-  const wsProgress = useApplyProgress(wsRunning);
   // A finished apply or uninstall leaves a transaction: the run panel takes focus unless the user put it elsewhere.
   useFocusRunOnNewTransaction(rollbackTransactionId);
 
@@ -650,6 +650,7 @@ function AppShell() {
   const skillLoads = useEffectiveSkillLoads({
     dataFolderOk,
     opencodeMajor: opencodeRuntimeHealth?.cli?.major,
+    opencodeReady: opencodeRuntimeHealthSettled,
     busy: wsRunning !== null,
     enabledHarnessIds: savedSelection?.harnessIds ?? [],
     refreshKey: overviewRefreshKey,
@@ -699,7 +700,6 @@ function AppShell() {
   const pageProps = {
     wsLogCompletedAt,
     wsRunning,
-    wsProgress,
     dataFolderOk,
     dataFolderVerdict,
     overview,
@@ -783,6 +783,7 @@ function AppShell() {
   });
 
   return (
+      <ApplyProgressProvider running={wsRunning}>
       <AppFrame
         view={view}
         onSwitchView={switchView}
@@ -806,7 +807,6 @@ function AppShell() {
         dock={
           <RunPanel
             wsRunning={wsRunning}
-            progress={wsProgress}
             wsLog={wsLog}
             wsLogCompletedAt={wsLogCompletedAt}
             onClear={resetTerminalOutput}
@@ -854,10 +854,13 @@ function AppShell() {
         )}
 
         {view === "codex" && enabledHarnessIds.includes("codex") && (
+          <Suspense fallback={<div className="view-loading">loading…</div>}>
           <CodexView {...harnessPageProps} runtimeHealth={codexRuntimeHealth} />
+          </Suspense>
         )}
 
         {view === "opencode" && enabledHarnessIds.includes("opencode") && (
+          <Suspense fallback={<div className="view-loading">loading…</div>}>
           <OpenCodeView
             {...harnessPageProps}
             runtimeHealth={opencodeRuntimeHealth}
@@ -866,28 +869,35 @@ function AppShell() {
               setOverviewRefreshKey(key => key + 1);
             }}
           />
+          </Suspense>
         )}
 
         {view === "cursor" && enabledHarnessIds.includes("cursor") && (
+          <Suspense fallback={<div className="view-loading">loading…</div>}>
           <CursorView {...harnessPageProps} runtimeHealth={cursorProfileHealth} />
+          </Suspense>
         )}
 
         {view === "claude" && enabledHarnessIds.includes("claude") && (
+          <Suspense fallback={<div className="view-loading">loading…</div>}>
           <ClaudeView {...harnessPageProps} runtimeHealth={claudeRuntimeHealth} />
+          </Suspense>
         )}
 
         {LIGHT_AGENTS.map(harness =>
           view === harness && enabledHarnessIds.includes(harness) ? (
+            <Suspense key={harness} fallback={<div className="view-loading">loading…</div>}>
             <LightHarnessView
-              key={harness}
               {...harnessPageProps}
               harness={harness}
               runtimeHealth={lightRuntimeHealth[harness] ?? null}
             />
+            </Suspense>
           ) : null,
         )}
 
         {view === "history" && (
+          <Suspense fallback={<div className="view-loading">loading…</div>}>
           <HistoryView
             dataFolderOk={dataFolderOk}
             dataFolderVerdict={dataFolderVerdict}
@@ -896,6 +906,7 @@ function AppShell() {
             wsLogCompletedAt={wsLogCompletedAt}
             onUndo={transactionId => void requestRollback(transactionId)}
           />
+          </Suspense>
         )}
 
         {view === "library" && (
@@ -1034,6 +1045,7 @@ function AppShell() {
           </Suspense>
         )}
       </AppFrame>
+      </ApplyProgressProvider>
   );
 }
 

@@ -8,6 +8,7 @@ import { WorkspaceFolderCell } from "../components/overview/WorkspaceFolderCell"
 import { WorthALookCell } from "../components/overview/WorthALookCell";
 import { useFlowRoom } from "../components/overview/useFlowRoom";
 import { InstallPlanPane } from "../components/InstallPlanPane";
+import { useCurrentApplyProgress } from "../components/run/ApplyProgressContext";
 import { useFlowSources } from "../hooks/useFlowSources";
 import { packPresets } from "../lib/builtInPacks";
 import { bundledToggle } from "../lib/bundledSkills";
@@ -180,7 +181,8 @@ export function OverviewView({
     return found;
   }, [agentTargets]);
   const waiting = useMemo(() => summary.cards.filter(card => card.badge?.state === "ready").map(card => card.harness), [summary.cards]);
-  const { trace, startAgents } = useRunTrace(wsRunning, wsProgress, homes, waiting);
+  const effectiveProgress = useCurrentApplyProgress(wsProgress);
+  const { trace, startAgents } = useRunTrace(wsRunning, effectiveProgress, homes, waiting);
   const [project, setProject] = useState(false);
   // The global workspace cell consumes the command palette's uninstall preview.
   useEffect(() => {
@@ -265,7 +267,7 @@ export function OverviewView({
           done={install.done}
           onDismiss={install.dismiss}
           onUndo={onUndo}
-          progress={wsProgress}
+          progress={effectiveProgress}
           trace={trace}
           flowBase={built}
           onOpenAgent={onNavigate}
@@ -316,7 +318,7 @@ export function OverviewView({
             fixes={fixesOf(summary.cards)}
             lastUpdate={lastUpdate}
             backupCount={backupCount}
-            run={busy ? { label: wsRunning, progress: wsProgress, trace, startAgents } : null}
+            run={busy ? { label: wsRunning, progress: effectiveProgress, trace, startAgents } : null}
             codexOverride={codexOverride}
             installDisabled={updateDisabled}
             onInstall={() => void install.open("all", { scope: "start" })}

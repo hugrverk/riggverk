@@ -10,12 +10,16 @@
 //! unavailable until the user fixes or removes it, and nothing here overwrites it.
 
 use std::collections::BTreeSet;
+#[cfg(test)]
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::artifact_registry::SkillName;
+use crate::state_json::{self, Stored};
 
 /// File name inside the state folder (see `workspace_layout::state_file`).
 pub const DISABLED_SKILLS_FILE: &str = "disabled-skills.json";
@@ -37,41 +41,24 @@ struct DisabledDocument {
     disabled: Vec<String>,
 }
 
-/// What `disabled-skills.json` holds.
-enum Stored {
-    Absent,
-    Usable(BTreeSet<String>),
-    /// Valid JSON of another schema version: written by another version of the app.
-    Foreign,
-    /// Unreadable, oversized, not a regular file, behind a link, not JSON, too many entries or a
-    /// name that is no skill name.
-    Unusable,
-}
-
+#[cfg(test)]
 fn path_of(workspace_root: &Path) -> PathBuf {
-    crate::workspace_layout::state_file(workspace_root, DISABLED_SKILLS_FILE)
+    state_json::state_path(workspace_root, DISABLED_SKILLS_FILE)
 }
 
-fn read_stored(workspace_root: &Path) -> Stored {
-    let path = path_of(workspace_root);
-    if crate::path_safety::reject_symlink_parent_chain(&path, workspace_root, "disabled skills")
-        .is_err()
-        || crate::path_safety::reject_symlink(&path, "disabled skills").is_err()
-    {
-        return Stored::Unusable;
-    }
-    let meta = match fs::metadata(&path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Stored::Absent,
-        Err(_) => return Stored::Unusable,
+fn read_stored(workspace_root: &Path) -> Stored<BTreeSet<String>> {
+    let raw = match state_json::read_text(
+        workspace_root,
+        DISABLED_SKILLS_FILE,
+        "disabled skills",
+        MAX_FILE_BYTES,
+    ) {
+        Stored::Usable(raw) => raw,
+        Stored::Absent => return Stored::Absent,
+        Stored::Foreign => return Stored::Foreign,
+        Stored::Unusable => return Stored::Unusable,
     };
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-        return Stored::Unusable;
-    }
-    let Some(document) = fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<DisabledDocument>(&raw).ok())
-    else {
+    let Ok(document) = serde_json::from_str::<DisabledDocument>(&raw) else {
         return Stored::Unusable;
     };
     if document.schema_version != SCHEMA_VERSION {
@@ -183,18 +170,18 @@ pub(crate) fn change(
         schema_version: SCHEMA_VERSION,
         disabled: after.into_iter().collect(),
     };
-    let raw = serde_json::to_vec_pretty(&document)
-        .map_err(|error| format!("serialize disabled skills: {error}"))?;
-    // The reader refuses a bigger file, and a file it refuses cannot be changed here again.
-    if raw.len() as u64 > MAX_FILE_BYTES {
-        return Err(format!(
-            "the disabled skills would not fit in {} KiB; enable some first",
-            MAX_FILE_BYTES / 1024
-        ));
-    }
+    let overflow = format!(
+        "the disabled skills would not fit in {} KiB; enable some first",
+        MAX_FILE_BYTES / 1024
+    );
+    let raw = state_json::serialize_json(
+        "disabled skills",
+        &document,
+        Some((MAX_FILE_BYTES, &overflow)),
+    )?;
     crate::managed_state::ensure_data_folder(workspace_root)?;
     crate::safe_filesystem::write_regular_file_atomic(
-        &path_of(workspace_root),
+        &state_json::state_path(workspace_root, DISABLED_SKILLS_FILE),
         &raw,
         workspace_root,
     )

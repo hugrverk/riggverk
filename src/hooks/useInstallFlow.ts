@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { surfacesNeedingApply } from "../lib/harnessInstallation";
+import { errorMessage } from "../lib/workspaceErrors";
 import type { PlannedOperation, SetupPlan, SetupResult, SetupSurfaceId } from "../types";
 
 /**
@@ -112,12 +113,6 @@ type FlowState =
 
 const IDLE: FlowState = { status: "idle" };
 
-function errorText(e: unknown): string {
-  if (typeof e === "string") return e;
-  if (e instanceof Error) return e.message;
-  return String(e);
-}
-
 /** Maps a backend rejection of `apply_setup` to `stale` / `expired` when it asks for a new preview. */
 export function classifyApplyError(message: string): InstallFlowErrorKind {
   if (/expired|already used/i.test(message)) return "expired";
@@ -215,7 +210,7 @@ export function useInstallFlow(workspacePath: string | null = null): InstallFlow
       commit({
         status: "error",
         request,
-        error: { kind: "preview_failed", message: errorText(e), canRepreview: true },
+        error: { kind: "preview_failed", message: errorMessage(e), canRepreview: true },
       });
       return null;
     }
@@ -264,7 +259,7 @@ export function useInstallFlow(workspacePath: string | null = null): InstallFlow
       return result;
     } catch (e) {
       if (id !== requestIdRef.current) return null;
-      const message = errorText(e);
+      const message = errorMessage(e);
       const kind = classifyApplyError(message);
       commit({ status: "error", request, error: { kind, message, canRepreview: true } });
       return null;

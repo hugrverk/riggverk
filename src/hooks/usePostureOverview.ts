@@ -29,19 +29,40 @@ export function usePostureOverview(harnesses: readonly InstallAgent[], refreshKe
     if (previous && previous.harnessKey === harnessKey && previous.refreshKey === 0 && refreshKey !== 0) return;
     const generation = ++generationRef.current;
     const ids = harnessKey ? (harnessKey.split(",") as InstallAgent[]) : [];
-    void Promise.all(
-      ids.map(async (harness): Promise<[InstallAgent, SecurityPosture | null]> => {
-        try {
-          const posture = await invoke<SecurityPosture>("get_security_posture", { harness });
-          return [harness, isPosture(posture) && posture.harness === harness ? posture : null];
-        } catch {
-          return [harness, null];
+    if (ids.length === 0) {
+      setPostures({});
+      return;
+    }
+    const fetchAll = async (): Promise<PostureOverview> => {
+      try {
+        const list = await invoke<SecurityPosture[]>("get_security_posture_overview", { harnesses: ids });
+        if (Array.isArray(list)) {
+          const allowed = new Set(ids);
+          const next: PostureOverview = {};
+          for (const item of list) {
+            if (isPosture(item) && allowed.has(item.harness)) next[item.harness] = item;
+          }
+          return next;
         }
-      }),
-    ).then(results => {
-      if (generation !== generationRef.current) return;
+      } catch {
+        // Fall back to per-harness reads so one failing harness or older mock stays isolated.
+      }
+      const results = await Promise.all(
+        ids.map(async (harness): Promise<[InstallAgent, SecurityPosture | null]> => {
+          try {
+            const posture = await invoke<SecurityPosture>("get_security_posture", { harness });
+            return [harness, isPosture(posture) && posture.harness === harness ? posture : null];
+          } catch {
+            return [harness, null];
+          }
+        }),
+      );
       const next: PostureOverview = {};
       for (const [harness, posture] of results) if (posture) next[harness] = posture;
+      return next;
+    };
+    void fetchAll().then(next => {
+      if (generation !== generationRef.current) return;
       setPostures(next);
     });
   }, [harnessKey, refreshKey]);

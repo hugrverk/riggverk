@@ -160,7 +160,7 @@ pub(crate) fn discover_skills(root: &Path) -> Result<Vec<SkillSummary>, String> 
 }
 
 /// The skills bundled with the app, read from the bundle (never from a copy in the workspace).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_skills() -> Result<Vec<SkillSummary>, String> {
     discover_skills(&bundled_library_root()?)
 }
@@ -466,7 +466,7 @@ pub fn set_skills_enabled(names: Vec<String>, enabled: bool) -> Result<(), Strin
     crate::disabled_skills::set(&workspace_root, &names, enabled)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_skill(id: String) -> Result<DocumentContent, String> {
     if id.starts_with("pack:") {
         return super::packs::read_pack_skill(id);

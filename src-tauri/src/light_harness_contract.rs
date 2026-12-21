@@ -3676,10 +3676,8 @@ mod tests {
                 crate::settings::save_with_revision_check(settings, None).unwrap();
                 let none = env.health_mcp();
                 assert_eq!(none.rules.status, "none");
-                assert!(none
-                    .rules
-                    .detail
-                    .starts_with("No rules are installed for Grok"));
+                assert!(none.rules.detail.contains("manages no rules for Grok"));
+                assert!(none.rules.detail.contains("~/.grok/"));
 
                 std::env::set_var("GROK_HOME", env.base.join("elsewhere"));
                 let moved = env.health_mcp();

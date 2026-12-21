@@ -359,7 +359,7 @@ fn compute_health_with_bundle(
 /// listing counts.  Does not read auth state, tokens,
 /// trust databases, caches, session state, settings file contents,
 /// MCP credentials, or private environment values.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_claude_runtime_health() -> Result<ClaudeRuntimeHealth, String> {
     let home_path = agent_targets::home_dir()?;
     // The data folder only adds the packs' skills to what the install is compared with.

@@ -10,6 +10,7 @@ import { Pane } from "../ui/Pane";
 import type { RulesConversionPreview } from "../types";
 import { DiffView } from "./DiffView";
 import { ReviewFooter } from "./ReviewFooter";
+import { scrollReviewPaneBody } from "./reviewPaneScroll";
 import { ActivityLoader } from "./TerminalOutput";
 
 export const RULES_PANE_ID = "rules";
@@ -36,12 +37,7 @@ const ORIGIN_TEXT = {
   edited_block: "a managed base block that was edited",
 } as const;
 
-function scrollBody(to: "top" | "bottom" | number) {
-  const body = document.querySelector<HTMLElement>(`[data-pane-id="${RULES_PANE_ID}"] .pane-body`);
-  if (!body) return;
-  if (typeof to === "number") body.scrollBy?.({ top: to });
-  else body.scrollTo?.({ top: to === "top" ? 0 : body.scrollHeight });
-}
+const scrollBody = (to: "top" | "bottom" | number) => scrollReviewPaneBody(RULES_PANE_ID, to);
 
 function shortDigest(digest: string | null): string {
   return digest ? digest.slice(0, 19) : "unknown";

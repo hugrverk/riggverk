@@ -11,10 +11,15 @@
 //! applies only while the artifact still resolves to the recorded destination.
 
 use std::collections::BTreeMap;
+#[cfg(test)]
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+use crate::state_json::{self, Stored};
 
 /// File name inside the state folder (see `workspace_layout::state_file`).
 pub const CONFIG_PREFERENCES_FILE: &str = "config-preferences.json";
@@ -50,38 +55,22 @@ struct PreferencesDocument {
     codex_config: Option<CodexConfigChoice>,
 }
 
-/// What `config-preferences.json` holds.
-enum Stored {
-    Absent,
-    Usable(PreferencesDocument),
-    /// Valid JSON of another schema version: written by another version of the app.
-    Foreign,
-    /// Unreadable, oversized, not a regular file, behind a link, or not the expected JSON.
-    Unusable,
-}
-
+#[cfg(test)]
 fn path_of(workspace_root: &Path) -> PathBuf {
-    crate::workspace_layout::state_file(workspace_root, CONFIG_PREFERENCES_FILE)
+    state_json::state_path(workspace_root, CONFIG_PREFERENCES_FILE)
 }
 
-fn read_stored(workspace_root: &Path) -> Stored {
-    let path = path_of(workspace_root);
-    if crate::path_safety::reject_symlink_parent_chain(&path, workspace_root, "config preferences")
-        .is_err()
-        || crate::path_safety::reject_symlink(&path, "config preferences").is_err()
-    {
-        return Stored::Unusable;
-    }
-    let meta = match fs::metadata(&path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Stored::Absent,
-        Err(_) => return Stored::Unusable,
-    };
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-        return Stored::Unusable;
-    }
-    let Some(raw) = fs::read_to_string(&path).ok() else {
-        return Stored::Unusable;
+fn read_stored(workspace_root: &Path) -> Stored<PreferencesDocument> {
+    let raw = match state_json::read_text(
+        workspace_root,
+        CONFIG_PREFERENCES_FILE,
+        "config preferences",
+        MAX_FILE_BYTES,
+    ) {
+        Stored::Usable(raw) => raw,
+        Stored::Absent => return Stored::Absent,
+        Stored::Foreign => return Stored::Foreign,
+        Stored::Unusable => return Stored::Unusable,
     };
     // The version is read on its own first: a file of another version may have another shape.
     let Some(version) = serde_json::from_str::<serde_json::Value>(&raw)
@@ -160,15 +149,13 @@ pub fn set_codex_config(
         schema_version: SCHEMA_VERSION,
         codex_config: choice,
     };
-    let raw = serde_json::to_vec_pretty(&document)
-        .map_err(|error| format!("serialize config preferences: {error}"))?;
-    crate::managed_state::ensure_data_folder(workspace_root)?;
-    crate::safe_filesystem::write_regular_file_atomic(
-        &path_of(workspace_root),
-        &raw,
+    state_json::write_json(
         workspace_root,
+        CONFIG_PREFERENCES_FILE,
+        "config preferences",
+        &document,
+        None,
     )
-    .map_err(|error| format!("write config preferences: {error}"))
 }
 
 #[cfg(test)]

@@ -19,6 +19,7 @@ import {
   renamedSkillMd,
 } from "./skillImport";
 import { unifiedLineDiff } from "../../lib/lineDiff";
+import { errorMessage } from "../../lib/workspaceErrors";
 
 /** Paths dropped onto the window; `seq` tells two drops of the same paths apart. */
 export interface DroppedPaths {
@@ -43,10 +44,6 @@ interface ImportSkillDialogProps {
   onCommit: (token: string, selection: string[], renames: Record<string, string>, routing: ImportRouting) => Promise<SkillImportResult>;
   onDone: (result: SkillImportResult) => void;
   onClose: () => void;
-}
-
-function errorText(error: unknown): string {
-  return String(error instanceof Error ? error.message : error);
 }
 
 function renameNote(candidate: ImportCandidate, name: string, shadowed: boolean, bundledDisabled: boolean): string {
@@ -104,7 +101,7 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
       setRouting({});
       setRenames({});
     } catch (e) {
-      if (request === requestRef.current) setError(errorText(e));
+      if (request === requestRef.current) setError(errorMessage(e));
     } finally {
       if (request === requestRef.current) setBusy(null);
     }
@@ -181,7 +178,7 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
       // The token is spent either way: a new preview is needed. A refusal that names skills as imported came after
       // they were published; the Library already lists them.
       setPreview(current => (current ? { ...current, token: null } : current));
-      const message = errorText(e);
+      const message = errorMessage(e);
       setError(/\bimported\b/.test(message) ? `${message} The Library lists what is in.` : `${message} Preview again to import.`);
     }
   };

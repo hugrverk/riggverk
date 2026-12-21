@@ -584,42 +584,59 @@ pub fn set_rules_user_managed(surface: String, user_managed: bool) -> Result<(),
     crate::rules_preferences::set_user_managed(&ws_root, &artifact, user_managed)
 }
 
-// ── Comment policy ──
+// ── Level preferences (comment policy, answer style, decision style) ──
 
-/// The comment policy for the Library: the level, or why `comment-policy.json` cannot be used.
+/// A single-level rules preference for the Library: the level, or why its file cannot be used.
 #[derive(Debug, Serialize)]
-pub struct CommentPolicyChoice {
+pub struct LevelChoice<T> {
     /// `None` while the file cannot be used.
-    pub(crate) level: Option<crate::comment_policy::CommentPolicy>,
-    /// Why `comment-policy.json` cannot be used; set, no level can be chosen.
+    pub(crate) level: Option<T>,
+    /// Why the preference file cannot be used; set, no level can be chosen.
     pub(crate) problem: Option<String>,
 }
 
-/// How much agents comment code, for every harness. Read-only.
-#[tauri::command(async)]
-pub fn get_comment_policy() -> Result<CommentPolicyChoice, String> {
+pub type CommentPolicyChoice = LevelChoice<crate::comment_policy::CommentPolicy>;
+pub type AnswerStyleChoice = LevelChoice<crate::answer_style::AnswerStyle>;
+pub type DecisionStyleChoice = LevelChoice<crate::decision_style::DecisionStyle>;
+
+fn load_level_choice<T>(
+    loader: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<LevelChoice<T>, String> {
     let ws_root = setup_workspace_target_path()?;
-    Ok(match crate::comment_policy::load(&ws_root) {
-        Ok(level) => CommentPolicyChoice {
+    Ok(match loader(&ws_root) {
+        Ok(level) => LevelChoice {
             level: Some(level),
             problem: None,
         },
-        Err(problem) => CommentPolicyChoice {
+        Err(problem) => LevelChoice {
             level: None,
             problem: Some(problem),
         },
     })
 }
 
-/// Chooses how much agents comment code, for every harness. Writes only `comment-policy.json`; the
-/// next Update changes the rules block, with a diff and undo.
-#[tauri::command(async)]
-pub fn set_comment_policy(level: crate::comment_policy::CommentPolicy) -> Result<(), String> {
+fn save_level_choice<T>(
+    level: T,
+    setter: impl FnOnce(&Path, T) -> Result<(), String>,
+) -> Result<(), String> {
     // Changes what an apply plans: wait for a running mutation instead of interleaving with it.
     let _mutation = crate::mutation_lock::acquire()?;
     let _guard = crate::setup_mutation_guard::try_acquire_setup_mutation_guard()?;
     let ws_root = workspace_target_for_write()?;
-    crate::comment_policy::set(&ws_root, level)
+    setter(&ws_root, level)
+}
+
+/// How much agents comment code, for every harness. Read-only.
+#[tauri::command(async)]
+pub fn get_comment_policy() -> Result<CommentPolicyChoice, String> {
+    load_level_choice(crate::comment_policy::load)
+}
+
+/// Chooses how much agents comment code, for every harness. Writes only `comment-policy.json`; the
+/// next Update changes the rules block, with a diff and undo.
+#[tauri::command(async)]
+pub fn set_comment_policy(level: crate::comment_policy::CommentPolicy) -> Result<(), String> {
+    save_level_choice(level, crate::comment_policy::set)
 }
 
 // ── Own rules ──
@@ -675,87 +692,33 @@ pub fn get_own_rules() -> Result<OwnRulesChoice, String> {
 /// `own-rules.json`; the next Update changes the rules blocks, with a diff and undo.
 #[tauri::command(async)]
 pub fn set_own_rules(source: Option<crate::agent_targets::HarnessId>) -> Result<(), String> {
-    // Changes what an apply plans: wait for a running mutation instead of interleaving with it.
-    let _mutation = crate::mutation_lock::acquire()?;
-    let _guard = crate::setup_mutation_guard::try_acquire_setup_mutation_guard()?;
-    let ws_root = workspace_target_for_write()?;
-    crate::own_rules::set(&ws_root, source)
-}
-
-// ── Answer style ──
-
-/// The answer style for the Library: the level, or why `answer-style.json` cannot be used.
-#[derive(Debug, Serialize)]
-pub struct AnswerStyleChoice {
-    /// `None` while the file cannot be used.
-    pub(crate) level: Option<crate::answer_style::AnswerStyle>,
-    /// Why `answer-style.json` cannot be used; set, no level can be chosen.
-    pub(crate) problem: Option<String>,
+    save_level_choice(source, crate::own_rules::set)
 }
 
 /// How agents word their answers, for every harness. Read-only.
 #[tauri::command(async)]
 pub fn get_answer_style() -> Result<AnswerStyleChoice, String> {
-    let ws_root = setup_workspace_target_path()?;
-    Ok(match crate::answer_style::load(&ws_root) {
-        Ok(level) => AnswerStyleChoice {
-            level: Some(level),
-            problem: None,
-        },
-        Err(problem) => AnswerStyleChoice {
-            level: None,
-            problem: Some(problem),
-        },
-    })
+    load_level_choice(crate::answer_style::load)
 }
 
 /// Chooses how agents word their answers, for every harness. Writes only `answer-style.json`; the
 /// next Update changes the rules block, with a diff and undo.
 #[tauri::command(async)]
 pub fn set_answer_style(level: crate::answer_style::AnswerStyle) -> Result<(), String> {
-    // Changes what an apply plans: wait for a running mutation instead of interleaving with it.
-    let _mutation = crate::mutation_lock::acquire()?;
-    let _guard = crate::setup_mutation_guard::try_acquire_setup_mutation_guard()?;
-    let ws_root = workspace_target_for_write()?;
-    crate::answer_style::set(&ws_root, level)
-}
-
-// ── Decision style ──
-
-/// The decision style for the Library: the level, or why `decision-style.json` cannot be used.
-#[derive(Debug, Serialize)]
-pub struct DecisionStyleChoice {
-    /// `None` while the file cannot be used.
-    pub(crate) level: Option<crate::decision_style::DecisionStyle>,
-    /// Why `decision-style.json` cannot be used; set, no level can be chosen.
-    pub(crate) problem: Option<String>,
+    save_level_choice(level, crate::answer_style::set)
 }
 
 /// How agents put the user's decisions, for every harness. Read-only.
 #[tauri::command(async)]
 pub fn get_decision_style() -> Result<DecisionStyleChoice, String> {
-    let ws_root = setup_workspace_target_path()?;
-    Ok(match crate::decision_style::load(&ws_root) {
-        Ok(level) => DecisionStyleChoice {
-            level: Some(level),
-            problem: None,
-        },
-        Err(problem) => DecisionStyleChoice {
-            level: None,
-            problem: Some(problem),
-        },
-    })
+    load_level_choice(crate::decision_style::load)
 }
 
 /// Chooses how agents put the user's decisions, for every harness. Writes only
 /// `decision-style.json`; the next Update changes the rules block, with a diff and undo.
 #[tauri::command(async)]
 pub fn set_decision_style(level: crate::decision_style::DecisionStyle) -> Result<(), String> {
-    // Changes what an apply plans: wait for a running mutation instead of interleaving with it.
-    let _mutation = crate::mutation_lock::acquire()?;
-    let _guard = crate::setup_mutation_guard::try_acquire_setup_mutation_guard()?;
-    let ws_root = workspace_target_for_write()?;
-    crate::decision_style::set(&ws_root, level)
+    save_level_choice(level, crate::decision_style::set)
 }
 
 #[cfg(test)]

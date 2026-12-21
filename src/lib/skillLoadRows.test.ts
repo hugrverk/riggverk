@@ -236,6 +236,14 @@ describe("skillLoadRows", () => {
       .toMatchObject({ value: "Partial check · 1 name found", tone: "dim" });
   });
 
+  it.each(["claude", "opencode"] as const)("distinguishes %s global folders from MCP sources", agent => {
+    const view = loadsOf([harnessOf(agent, ["claude"], [single("example", "claude")])]);
+    const rows = skillReadsRows(view, agent);
+    expect(rows[0]?.value).toBe("~/.claude/skills");
+    expect(rows[1]).toMatchObject({ label: "scope", tone: "dim", value: expect.stringContaining("MCP") });
+    expect(skillReadsRows({ loads: null, error: null }, agent)).toEqual([]);
+  });
+
   it("names the folders a harness reads, the missing ones and the ones read only in part", () => {
     const harness = harnessOf("codex", CODEX_FOLDERS, [], ["codex_home"]);
     harness.folders[0] = { ...harness.folders[0]!, note: "1 not read (a link outside your home folder)" };

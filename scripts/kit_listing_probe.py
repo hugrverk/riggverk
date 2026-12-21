@@ -54,9 +54,10 @@ TIMEOUT_SECONDS = 120
 PLACEHOLDER_KEY = "placeholder-not-a-key"
 DEAD_BASE_URL = "http://127.0.0.1:9"
 
-# Model name and the context window it must report. A retired or mistyped name still answers, with
-# another window and every description gone, so the window tells that apart from a kit problem.
-CLAUDE_DEFAULT_MODELS = {"claude-opus-5-5": "1m", "claude-sonnet-5-5": "1m"}
+# /context can report the auto-compact window on native 1M models. A retired model
+# can also answer with a different window, so keep the accepted values explicit.
+CLAUDE_DEFAULT_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5")
+CLAUDE_DEFAULT_WINDOWS = ("400k", "1m")
 # Claude Code's skill listing budget is 1% of the window, shared with its built-in skills, so on
 # these most descriptions drop. Reported as a known limit (docs/TROUBLESHOOTING.md).
 CLAUDE_SMALL_WINDOW_MODELS = {"claude-sonnet-4-6": "200k", "claude-haiku-4-5": "200k"}
@@ -330,28 +331,28 @@ def probe_claude(binary: str, base: Path, skills_dir: Path, kit: dict[str, Skill
     kit_box = Sandbox(base, "claude-kit", True, skills_dir, rules)
     empty_box = Sandbox(base, "claude-empty", False, skills_dir, rules)
 
-    def context(box: Sandbox, model: str, window: str, extra: dict[str, str] | None = None) -> Listing:
+    def context(box: Sandbox, model: str, windows: tuple[str, ...], extra: dict[str, str] | None = None) -> Listing:
         listing = parse_claude_context(box.run([binary, "-p", "/context", "--output-format", "json", "--model", model], extra), catalog)
         if box is kit_box:
             check_preset(listing, "claude", kit, report, control=bool(extra))
-        if listing.window != window:
-            raise ProbeError(f"claude: {model} reports a {listing.window} window, expected {window}; if it was retired or changed, update the models in this script")
+        if listing.window not in windows:
+            raise ProbeError(f"claude: {model} reports a {listing.window} window, expected {' or '.join(windows)}; if it was retired or changed, update the models in this script")
         return listing
 
-    first_model, first_window = next(iter(CLAUDE_DEFAULT_MODELS.items()))
-    empty = context(empty_box, first_model, first_window)
+    first_model = CLAUDE_DEFAULT_MODELS[0]
+    empty = context(empty_box, first_model, CLAUDE_DEFAULT_WINDOWS)
     require_empty(empty, "claude")
-    require_shortened(context(kit_box, first_model, first_window, {"SLASH_COMMAND_TOOL_CHAR_BUDGET": "100"}), "claude")
+    require_shortened(context(kit_box, first_model, (empty.window,), {"SLASH_COMMAND_TOOL_CHAR_BUDGET": "100"}), "claude")
 
-    for model, window in CLAUDE_DEFAULT_MODELS.items():
-        listing = context(kit_box, model, window)
+    for model in CLAUDE_DEFAULT_MODELS:
+        listing = context(kit_box, model, (empty.window,) if model == first_model else CLAUDE_DEFAULT_WINDOWS)
         require_kit_visible(listing, "claude")
-        report.record(model, listing)
+        report.record(f"{model} ({listing.window} window)", listing)
         report.failures += [f"claude {model}: {problem}" for problem in not_listed_in_full(kit, listing.statuses, honors_user_only=True)]
         if model == first_model:
             report.record_size("tokens for skills and rules, estimated", listing, empty)
     for model, window in CLAUDE_SMALL_WINDOW_MODELS.items():
-        listing = context(kit_box, model, window)
+        listing = context(kit_box, model, (window,))
         require_kit_visible(listing, "claude")
         report.record(f"{model} (known limit, {window} window)", listing)
 

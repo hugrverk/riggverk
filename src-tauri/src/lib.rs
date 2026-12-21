@@ -63,6 +63,7 @@ mod skill_sources;
 #[cfg(test)]
 mod skills_install;
 mod stable_digest;
+mod state_json;
 mod window_placement;
 mod workspace_layout;
 
@@ -133,9 +134,9 @@ use commands::{
     get_cursor_profile_health, get_decision_style, get_effective_skill_loads,
     get_installation_overview, get_installation_status, get_light_runtime_health,
     get_opencode_runtime_health, get_own_rules, get_project_health, get_security_posture,
-    get_settings, get_workspace_diagnostics, list_agent_metadata, list_available_opencode_models,
-    list_backups, list_docs, list_opencode_config_editor_sources, list_rules_files,
-    list_setup_history, list_skill_choices, list_skills, open_backups_folder,
+    get_security_posture_overview, get_settings, get_workspace_diagnostics, list_agent_metadata,
+    list_available_opencode_models, list_backups, list_docs, list_opencode_config_editor_sources,
+    list_rules_files, list_setup_history, list_skill_choices, list_skills, open_backups_folder,
     open_default_workspace_folder, open_doc, open_rules_file, preview_codex_config_defaults,
     preview_file_diff, preview_rules_conversion, preview_rules_diff, preview_setup,
     preview_take_bundled, preview_uninstall, read_agent_source, read_agent_template,
@@ -267,6 +268,7 @@ pub fn run() {
             preview_take_bundled,
             apply_take_bundled,
             get_security_posture,
+            get_security_posture_overview,
             list_pack_skills,
             forget_pack,
             prefer_pack_skill,

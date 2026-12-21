@@ -2,6 +2,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SETTINGS_CONFLICT_ERROR } from "../lib/appSettingsMutation";
 import { useAppSettingsController } from "./useAppSettingsController";
+import { useEffectiveSkillLoads } from "./useEffectiveSkillLoads";
+import { useWorkspaceHealthController } from "./useWorkspaceHealthController";
 import type { AppSettings } from "../types";
 
 const invoke = vi.fn();
@@ -272,6 +274,47 @@ describe("useAppSettingsController autosave", () => {
     expect(updates).toHaveLength(1);
     expect(updates[0][1].settings.app_font_size).toBe("large");
     expect(result.current.settingsSaveStatus).toBe("saved");
+  });
+
+  it("keeps the saved skill selection readable if disabling OpenCode fails to autosave", async () => {
+    const deps = createDeps();
+    mockInitialLoad({ ...baseSettings, enabled_harness_ids: ["opencode"] });
+    const { result } = renderHook(() => {
+      const settings = useAppSettingsController(deps);
+      const health = useWorkspaceHealthController(deps);
+      const skills = useEffectiveSkillLoads({
+        dataFolderOk: true,
+        busy: false,
+        enabledHarnessIds: settings.savedSelection?.harnessIds ?? [],
+        opencodeReady: health.opencodeRuntimeHealthSettled,
+        opencodeMajor: health.opencodeRuntimeHealth?.cli?.major,
+      });
+      return { settings, health, skills };
+    });
+    await act(async () => { await result.current.settings.loadSettings(); });
+    const loads = { harnesses: [], foreign_duplicates: [] };
+    let finish!: () => void;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_opencode_runtime_health") return new Promise(resolve => {
+        finish = () => resolve({ cli: { major: 2 } });
+      });
+      if (cmd === "get_effective_skill_loads") return loads;
+      if (cmd === "update_settings") throw new Error("write failed");
+      throw new Error(`unexpected invoke: ${cmd}`);
+    });
+    await act(async () => { void result.current.health.loadOpenCodeRuntimeHealth(); });
+    await act(async () => {
+      result.current.settings.toggleHarness("opencode");
+      result.current.health.clearHarnessHealth("opencode");
+    });
+    await advance(1000);
+    expect(result.current.settings.settingsSaveStatus).toBe("error");
+    expect(result.current.settings.savedSelection?.harnessIds).toEqual(["opencode"]);
+    await act(async () => finish());
+    expect(result.current.health.opencodeRuntimeHealth).toBeNull();
+    expect(result.current.skills.loads).toEqual(loads);
+    await act(async () => result.current.skills.refresh());
+    expect(result.current.skills.loading).toBe(false);
   });
 
   it("flushSettings says no when the write fails", async () => {

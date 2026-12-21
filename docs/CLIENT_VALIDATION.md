@@ -1,5 +1,25 @@
 # Client validation
 
+## Observed on Apple silicon, 2026-12-21
+
+The probes ran with temporary homes, outside projects, with external network traffic blocked and loopback available. Codex was installed locally. The other binaries came from checksum-verified release archives in temporary storage. These checks cover discovery and local diagnostics. They do not prove which skill a model invokes.
+
+| Client | Check | Result |
+| --- | --- | --- |
+| Claude Code 2.1.353 | Local `/context`, zero turns and zero charge | Opus and Sonnet 5.5 reported 400k. All 32 descriptions were estimated full, as were all 25 in Standard and all 9 in Base. Sonnet 4.6 and Haiku 4.5 reported 200k. They showed 7 full and 25 names for All, 8 full and 17 names for Standard, and 9 full for Base. |
+| Codex 0.179.0 | `debug prompt-input`, gpt-6.1-terra | 30 names by default, 30 full with descriptions enabled and 30 shortened in the small-budget control. Both explicit-only skills stayed out. |
+| OpenCode 2.6.6 | Local server skill list and `debug agents --standalone` | 32 full descriptions and the folder priority control passed. All 1,218 modelled decisions matched the resolved rules. This includes local and versioned MCP skill IDs for six bundled roles and three built-ins. No live MCP skill was executed. |
+| Antigravity CLI 1.6.1 | Version and `mcp list` | No home entries after the version check. Both the empty profile and a disabled synthetic MCP server passed. Keep the existing skill path baseline until discovery is checked in the interactive clients. |
+| GitHub Copilot CLI 1.0.129 | `copilot skill list` | The personal and shared agents folders were visible. The Claude folder was absent. The personal copy won a name collision. |
+| Pi 1.10.0 | `get_commands` in RPC mode with extensions, MCP and session persistence off | The Pi and shared agents folders were visible. The Claude folder was absent. The Pi copy won a name collision. |
+| Kilo 7.10.0 | `kilo debug skill` | 32 full descriptions. For matching names, Kilo won over both shared folders and agents won over Claude. Disabling Claude skills excluded Claude. Disabling external skills excluded both shared folders. Organization policy enforcement was outside this check. |
+
+[Claude's auto-compact window](https://code.claude.com/docs/en/model-config#compaction-near-400k-on-a-1m-model) can differ from a model's native capacity. The probe accepts 400k and 1m for the tested 5.5 models and compares the same window across its empty, shortened and populated controls.
+
+To repeat the three light-client checks, give each run a fresh home and empty working directory. Put a synthetic skill with a distinct ID and description marker in each of the client's own, `~/.agents/skills` and `~/.claude/skills` folders. Repeat with one shared ID and distinct description markers. For Kilo, repeat without the private copy and then with each compatibility switch separately. Keep only the marker results. Never paste resolved client configuration into reports.
+
+Grok Build Desktop and CLI were not available for local verification. The [terminal rules](https://docs.grok.com/build/features/project-rules) and [desktop skills](https://docs.grok.com/build/agents-window/skills) describe different sources. Keep Grok's native rules outside Riggverk's write targets until the interaction with Claude compatibility has been verified.
+
 ## Observed on macOS, 2026-12-15
 
 The runs below used throwaway homes and empty working directories. A separate macOS sandbox denied external network connections and access to the user's home outside the checkout. The scripts themselves do **not** enforce network isolation. Run only trusted client binaries in a disposable environment. Allow loopback for OpenCode 2.

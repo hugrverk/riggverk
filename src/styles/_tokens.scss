@@ -35,13 +35,11 @@
   --accent-rgb: 184, 188, 196;
   --accent: #b8bcc4;
   --active-bg: rgba(var(--accent-rgb), 0.10);
-  --active-border: rgba(var(--accent-rgb), 0.24);
   --sel: rgba(var(--accent-rgb), 0.16);
   --focus-ring: var(--accent);
   --inv-bg: var(--accent);
   --inv-fg: #1e1e20;
   --ok: #86b48f;
-  --ok-bg: rgba(134, 180, 143, 0.12);
   --ready: var(--accent);
   --yours: #b0a4d6;
   --fail: #cf8e85;
@@ -66,7 +64,6 @@
   --sp-3: 12px;
   --sp-4: 16px;
   --sp-5: 24px;
-  --sp-6: 32px;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --font-ui: var(--font-sans);
@@ -76,7 +73,6 @@
   --fs-sm: max(12px, calc(var(--fs) - 1px));
   --lh: calc(var(--fs) * 1.54);
   --font-size-heading: 1rem;
-  --traffic-light-reserve: 80px;
   /* On a large window a page's content stops growing at --page-max and stays centred: its side padding is
      --page-inline, the gutter or half of what is left over. Lists of rows read best narrower: --list-max. */
   --page-gutter: 28px;
@@ -106,7 +102,6 @@
   --sel: rgba(var(--accent-rgb), 0.14);
   --inv-fg: #ffffff;
   --ok: #2f7a47;
-  --ok-bg: rgba(47, 122, 71, 0.10);
   --yours: #6a5a9e;
   --fail: #b0493e;
   --fail-bg: rgba(176, 73, 62, 0.10);
@@ -138,7 +133,6 @@
     --sel: rgba(var(--accent-rgb), 0.14);
     --inv-fg: #ffffff;
     --ok: #2f7a47;
-    --ok-bg: rgba(47, 122, 71, 0.10);
     --yours: #6a5a9e;
     --fail: #b0493e;
     --fail-bg: rgba(176, 73, 62, 0.10);

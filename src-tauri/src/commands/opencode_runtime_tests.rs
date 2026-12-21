@@ -3708,7 +3708,7 @@ fn test_a_2x_default_agent_missing_from_debug_agents_warns() {
     assert!(after
         .cli
         .as_ref()
-        .is_some_and(|cli| cli.detail.contains("tested with 2.5.1")));
+        .is_some_and(|cli| cli.detail.contains("tested with 2.6.6")));
     let agent = check_of(&after, "default_agent_resolves");
     assert_eq!(agent.status, "fail");
     assert_eq!(after.warnings.len(), 1, "{:?}", after.warnings);
@@ -4509,4 +4509,48 @@ fn test_probes_check_the_critic_model_independently() {
             assert!(health.warnings[0].starts_with("critic_model strong/critic is not listed"));
         }
     }
+}
+
+#[test]
+fn test_generator_check_cache_invalidates_when_inputs_change() {
+    let dir = temp_root("gen-cache-invalidate");
+    let templates = dir.join("templates");
+    fs::create_dir_all(&templates).unwrap();
+    let script = dir.join("fake_gen.py");
+    let counter_file = dir.join("runs.txt");
+    fs::write(
+        &script,
+        format!(
+            "import pathlib, sys\np = pathlib.Path({:?})\np.write_text((p.read_text() if p.exists() else '') + 'x')\nsys.exit(0)\n",
+            counter_file.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    fs::write(templates.join("opencode.base.json"), "{}\n").unwrap();
+    fs::write(templates.join("opencode.policy.json"), "{}\n").unwrap();
+    fs::write(templates.join("opencode.json"), "{}\n").unwrap();
+
+    let first = run_generator_check_with_timeout(&script, &dir, Duration::from_secs(10));
+    if first.is_none() {
+        cleanup(&dir);
+        return;
+    }
+    assert_eq!(
+        first,
+        Some(("current".to_string(), "snapshot is current".to_string()))
+    );
+    assert_eq!(fs::read_to_string(&counter_file).unwrap().len(), 1);
+
+    // Second call with unchanged files hits cache without spawning python3 again.
+    let second = run_generator_check_with_timeout(&script, &dir, Duration::from_secs(10));
+    assert_eq!(second, first);
+    assert_eq!(fs::read_to_string(&counter_file).unwrap().len(), 1);
+
+    // Modifying one input invalidates the cache and re-runs the generator check.
+    fs::write(templates.join("opencode.json"), "{\"changed\": true}\n").unwrap();
+    let third = run_generator_check_with_timeout(&script, &dir, Duration::from_secs(10));
+    assert_eq!(third, first);
+    assert_eq!(fs::read_to_string(&counter_file).unwrap().len(), 2);
+
+    cleanup(&dir);
 }

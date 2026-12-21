@@ -226,8 +226,8 @@ impl ReadFolder {
 /// for Codex but still read (`.system` below it is Codex's own and never touched).
 ///
 /// For Copilot, Pi, Kilo and Grok the order is their precedence for one skill name, highest first:
-/// the first folder holding a name wins and hides the others (checked against Copilot CLI 1.0.98,
-/// Pi 1.3.0 and Kilo 7.8.12). Grok Build's user guide (`08-skills`) documents a dedupe by name
+/// the first folder holding a name wins and hides the others (checked against Copilot CLI 1.0.129,
+/// Pi 1.10.0 and Kilo 7.10.0). Grok Build's user guide (`08-skills`) documents a dedupe by name
 /// with a priority; its order here, own folder first, is not checked against a Grok build. The
 /// other harnesses' order carries no such meaning.
 ///
@@ -636,11 +636,11 @@ mod tests {
 
     #[test]
     fn the_light_harnesses_read_what_their_clis_were_seen_to_read() {
-        // Copilot CLI 1.0.98: ~/.agents/skills and ~/.copilot/skills; ~/.claude/skills is not read.
+        // Copilot CLI 1.0.129: ~/.agents/skills and ~/.copilot/skills; ~/.claude/skills is not read.
         assert_eq!(readers(P), &[ReadFolder::Copilot, ReadFolder::Agents]);
-        // Pi 1.3.0: ~/.agents/skills and <agent dir>/skills; ~/.claude/skills is not read.
+        // Pi 1.10.0: ~/.agents/skills and <agent dir>/skills; ~/.claude/skills is not read.
         assert_eq!(readers(I), &[ReadFolder::PiAgent, ReadFolder::Agents]);
-        // Kilo 7.8.12 reads ~/.claude/skills and ~/.agents/skills by default (no toggle needed).
+        // Kilo 7.10.0 reads ~/.claude/skills and ~/.agents/skills by default (no toggle needed).
         assert_eq!(
             readers(K),
             &[ReadFolder::Kilo, ReadFolder::Agents, ReadFolder::Claude]

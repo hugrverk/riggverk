@@ -11,7 +11,7 @@ export interface PageOutputProps {
   /** Label of the workspace task in flight, or null. */
   wsRunning: string | null;
   /** What the backend last reported for that task (backup/apply counts, current file), or null. */
-  wsProgress: ApplyProgress | null;
+  wsProgress?: ApplyProgress | null;
   dataFolderOk: boolean;
   /** Why `dataFolderOk` is false. Without it, a false `dataFolderOk` means unusable. */
   dataFolderVerdict?: DataFolderVerdict;

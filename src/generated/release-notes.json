@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "2026.12.9",
+      "sections": [
+        {
+          "title": "Security",
+          "items": [
+            "On OpenCode 2.x starting with 2.6, Riggverk’s updated policy asks before loading a new version of a skill from an MCP server. Review the change in the OpenCode update preview. Local skills keep their existing permissions."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Library keeps your saved document on screen even if an earlier read finishes late or fails.",
+            "Other agents’ skill checks can finish while OpenCode is still starting. If turning off OpenCode fails to save, the skill check no longer stays stuck."
+          ]
+        },
+        {
+          "title": "Other",
+          "items": [
+            "Riggverk loads agent pages and History when you open them. More file checks run in the background, and Overview collects security results in one request.",
+            "Agent pages and Library → Packs explain which skills the global scan can see. A matching name alone cannot tell you whether the client used a local copy or one supplied by an MCP server."
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.12.8",
       "sections": [
         {

@@ -660,7 +660,7 @@ fn manifest_status(root: &Path, warnings: &mut Vec<String>) -> String {
 
 /// Installed Cursor files compared with the app's bundle, the source every install copies from;
 /// the workspace folder plays no part.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_cursor_profile_health() -> Result<CursorProfileHealth, String> {
     let root = crate::setup_roots::bundled_root()?;
     // The data folder only adds the packs' skills to what the install is compared with.

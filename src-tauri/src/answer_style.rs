@@ -11,20 +11,32 @@
 //! and cannot be used fails closed: the rules plans that read it are unavailable until the user fixes
 //! or removes it, and nothing here overwrites it.
 
+#[cfg(test)]
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::state_json::{self, LevelStoreSpec};
+
 /// File name inside the state folder (see `workspace_layout::state_file`).
 pub const ANSWER_STYLE_FILE: &str = "answer-style.json";
-const SCHEMA_VERSION: u32 = 1;
-const MAX_FILE_BYTES: u64 = 4 * 1024;
+#[cfg(test)]
+const MAX_FILE_BYTES: u64 = state_json::LEVEL_MAX_FILE_BYTES;
 
 /// Why an `answer-style.json` that is in the way cannot be used.
 pub const UNUSABLE: &str = "answer-style.json cannot be read; fix or remove it";
 pub const FOREIGN: &str =
     "answer-style.json was written by another version of Riggverk; update the app or move the file away";
+
+const STORE: LevelStoreSpec = LevelStoreSpec {
+    file: ANSWER_STYLE_FILE,
+    label: "answer style",
+    unusable: UNUSABLE,
+    foreign: FOREIGN,
+};
 
 /// Heading of the section `plain` adds to the rules block.
 pub const SECTION_HEADING: &str = "## Answer style";
@@ -89,87 +101,27 @@ pub fn is_app_section(text: &str) -> bool {
         .any(|section| section.trim_end() == text.trim_end())
 }
 
-/// Both fields are required: a file without the level must not read as harness default, or a plan
-/// would take the user's section out of the rules.
-#[derive(Debug, Serialize, Deserialize)]
-struct StyleDocument {
-    schema_version: u32,
-    level: serde_json::Value,
-}
-
-/// What `answer-style.json` holds.
-enum Stored {
-    Absent,
-    Usable(AnswerStyle),
-    /// Valid JSON of another schema version: written by another version of the app.
-    Foreign,
-    /// Unreadable, oversized, not a regular file, behind a link, not JSON or an unknown level.
-    Unusable,
-}
-
+#[cfg(test)]
 fn path_of(workspace_root: &Path) -> PathBuf {
-    crate::workspace_layout::state_file(workspace_root, ANSWER_STYLE_FILE)
-}
-
-fn read_stored(workspace_root: &Path) -> Stored {
-    let path = path_of(workspace_root);
-    if crate::path_safety::reject_symlink_parent_chain(&path, workspace_root, "answer style")
-        .is_err()
-        || crate::path_safety::reject_symlink(&path, "answer style").is_err()
-    {
-        return Stored::Unusable;
-    }
-    let meta = match fs::metadata(&path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Stored::Absent,
-        Err(_) => return Stored::Unusable,
-    };
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-        return Stored::Unusable;
-    }
-    let Some(document) = fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<StyleDocument>(&raw).ok())
-    else {
-        return Stored::Unusable;
-    };
-    if document.schema_version != SCHEMA_VERSION {
-        return Stored::Foreign;
-    }
-    match serde_json::from_value::<AnswerStyle>(document.level) {
-        Ok(level) => Stored::Usable(level),
-        Err(_) => Stored::Unusable,
-    }
+    state_json::state_path(workspace_root, ANSWER_STYLE_FILE)
 }
 
 /// The chosen level. No file is harness default; a file that cannot be used is an error with a
 /// fixed phrase that quotes nothing of it.
 pub fn load(workspace_root: &Path) -> Result<AnswerStyle, String> {
-    match read_stored(workspace_root) {
-        Stored::Absent => Ok(AnswerStyle::HarnessDefault),
-        Stored::Usable(level) => Ok(level),
-        Stored::Foreign => Err(FOREIGN.to_string()),
-        Stored::Unusable => Err(UNUSABLE.to_string()),
-    }
+    state_json::load_level(workspace_root, &STORE)
 }
 
 /// Chooses `level`. Writes only `answer-style.json`, and nothing when the level would not change
 /// (harness default with no file included). Refuses a file it cannot use, so a choice it cannot
 /// read is never overwritten.
 pub fn set(workspace_root: &Path, level: AnswerStyle) -> Result<(), String> {
-    if load(workspace_root)? == level {
+    let Some(raw) = state_json::prepare_level_write(workspace_root, &STORE, level)? else {
         return Ok(());
-    }
-    let document = StyleDocument {
-        schema_version: SCHEMA_VERSION,
-        level: serde_json::to_value(level)
-            .map_err(|error| format!("serialize answer style: {error}"))?,
     };
-    let raw = serde_json::to_vec_pretty(&document)
-        .map_err(|error| format!("serialize answer style: {error}"))?;
     crate::managed_state::ensure_data_folder(workspace_root)?;
     crate::safe_filesystem::write_regular_file_atomic(
-        &path_of(workspace_root),
+        &state_json::state_path(workspace_root, ANSWER_STYLE_FILE),
         &raw,
         workspace_root,
     )

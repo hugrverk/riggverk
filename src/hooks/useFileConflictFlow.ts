@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ActionResult, FileDiffView, FilesSurfaceId, SetupResult, TakeBundledPreview, TakeBundledUnit } from "../types";
+import { useCallback } from "react";
+import type { FileDiffView, FilesSurfaceId, SetupResult, TakeBundledPreview, TakeBundledUnit } from "../types";
 import type { RunWorkspaceTask } from "./useInstallScreen";
 import { formatReceipt } from "../lib/installPlan";
 import { plural } from "../lib/plural";
+import { useReviewFlowBase } from "./useReviewFlow";
 
 /**
  * The conflict review as a sub-state of a harness page:
@@ -62,12 +63,6 @@ export interface FileConflictFlow {
   retry: () => Promise<void>;
 }
 
-function errorText(e: unknown): string {
-  if (typeof e === "string") return e;
-  if (e instanceof Error) return e.message;
-  return String(e);
-}
-
 /** "tdd", "tdd (2 files)": what a take bundled replaces, for the output and the review. */
 export function takeBundledTitle(unit: TakeBundledUnit): string {
   const files = unit.files.length + unit.more_files;
@@ -86,113 +81,60 @@ export function formatTakeBundledOutput(preview: TakeBundledPreview, result: Set
 }
 
 export function useFileConflictFlow({ runWorkspaceTask, refresh, onApplied }: UseFileConflictFlowOptions): FileConflictFlow {
-  const [state, setState] = useState<FileReviewState>(IDLE);
-  // The ref is the source of truth for gating: two keypresses can land before React re-renders.
-  const stateRef = useRef<FileReviewState>(IDLE);
-  const requestRef = useRef(0);
-  const applyingRef = useRef(false);
-
-  const commit = useCallback((next: FileReviewState) => {
-    stateRef.current = next;
-    setState(next);
-  }, []);
-
-  useEffect(
-    () => () => {
-      // A preview that resolves after unmount must not update state.
-      requestRef.current += 1;
-    },
-    [],
-  );
-
-  const applying = () => stateRef.current.status === "applying";
+  const { state, stateRef, runLoad, close, runApply } = useReviewFlowBase<FileReviewState>({
+    idle: IDLE,
+    runWorkspaceTask,
+    refresh,
+    onApplied,
+  });
 
   const openDiff = useCallback(
-    async (surface: FilesSurfaceId, unit: string) => {
-      if (applying()) return;
-      const id = ++requestRef.current;
-      commit({ status: "loading", surface, unit, what: "diff" });
-      try {
-        const diff = await invoke<FileDiffView>("preview_file_diff", { surface, unit });
-        if (id === requestRef.current) commit({ status: "diff", surface, unit, diff });
-      } catch (e) {
-        if (id === requestRef.current) commit({ status: "error", surface, unit, what: "diff", message: errorText(e) });
-      }
-    },
-    [commit],
+    (surface: FilesSurfaceId, unit: string) =>
+      runLoad({
+        loadingState: { status: "loading", surface, unit, what: "diff" },
+        load: () => invoke<FileDiffView>("preview_file_diff", { surface, unit }),
+        onSuccess: diff => ({ status: "diff", surface, unit, diff }),
+        onError: message => ({ status: "error", surface, unit, what: "diff", message }),
+      }),
+    [runLoad],
   );
 
   const openBundled = useCallback(
-    async (surface: FilesSurfaceId, unit: string) => {
-      if (applying()) return;
-      const id = ++requestRef.current;
-      commit({ status: "loading", surface, unit, what: "bundled" });
-      try {
-        const preview = await invoke<TakeBundledPreview>("preview_take_bundled", { surface, units: [unit] });
-        if (id === requestRef.current) commit({ status: "bundled", surface, unit, preview });
-      } catch (e) {
-        if (id === requestRef.current) commit({ status: "error", surface, unit, what: "bundled", message: errorText(e) });
-      }
-    },
-    [commit],
+    (surface: FilesSurfaceId, unit: string) =>
+      runLoad({
+        loadingState: { status: "loading", surface, unit, what: "bundled" },
+        load: () => invoke<TakeBundledPreview>("preview_take_bundled", { surface, units: [unit] }),
+        onSuccess: preview => ({ status: "bundled", surface, unit, preview }),
+        onError: message => ({ status: "error", surface, unit, what: "bundled", message }),
+      }),
+    [runLoad],
   );
-
-  const close = useCallback(() => {
-    if (stateRef.current.status === "idle" || stateRef.current.status === "applying") return;
-    requestRef.current += 1;
-    commit(IDLE);
-  }, [commit]);
 
   const apply = useCallback(() => {
     const current = stateRef.current;
-    if (current.status !== "bundled" || applyingRef.current) return;
+    if (current.status !== "bundled") return;
     const { surface, unit, preview } = current;
     if (!preview.plan_fingerprint || !preview.preview_token) return;
     const { plan_fingerprint: planFingerprint, preview_token: previewToken } = preview;
     const title = preview.units.map(candidate => candidate.name).join(", ");
-    applyingRef.current = true;
-    commit({ status: "applying", surface, unit, preview });
-    type Outcome = { result: SetupResult; message?: undefined } | { result: null; message: string };
-    void runWorkspaceTask<Outcome>({
+    runApply({
       label: `take bundled ${title}`,
       action: "apply_take_bundled",
-      task: async (): Promise<Outcome> => {
-        try {
-          return { result: await invoke<SetupResult>("apply_take_bundled", { surface, units: [unit], planFingerprint, previewToken }) };
-        } catch (e) {
-          return { result: null, message: errorText(e) };
-        }
-      },
-      toActionResult: (outcome): ActionResult => {
-        const action = `apply_take_bundled ${title}`;
-        // The backend rejects a stale fingerprint or an expired token before anything runs; the review keeps the message.
-        if (!outcome.result) return { success: false, action, stdout: "", stderr: outcome.message, exit_code: null };
-        return { success: outcome.result.success, action, ...formatTakeBundledOutput(preview, outcome.result), exit_code: outcome.result.success ? 0 : 1 };
-      },
-      refresh,
-    })
-      .then(outcome => {
-        if (!outcome) {
-          // The task runner was busy or superseded: nothing ran, the review stays as it was.
-          commit({ status: "bundled", surface, unit, preview });
-        } else if (!outcome.result) {
-          commit({ status: "error", surface, unit, what: "apply", message: outcome.message });
-        } else {
-          commit(IDLE);
-          if (outcome.result.success) onApplied(outcome.result);
-        }
-      })
-      .finally(() => {
-        applyingRef.current = false;
-      });
-  }, [commit, runWorkspaceTask, refresh, onApplied]);
+      actionLabel: `apply_take_bundled ${title}`,
+      applyingState: { status: "applying", surface, unit, preview },
+      restoreState: { status: "bundled", surface, unit, preview },
+      errorState: message => ({ status: "error", surface, unit, what: "apply", message }),
+      invokeApply: () => invoke<SetupResult>("apply_take_bundled", { surface, units: [unit], planFingerprint, previewToken }),
+      formatOutput: result => formatTakeBundledOutput(preview, result),
+    });
+  }, [runApply, stateRef]);
 
   const retry = useCallback(async () => {
     const current = stateRef.current;
     if (current.status !== "error") return;
     if (current.what === "diff") await openDiff(current.surface, current.unit);
     else await openBundled(current.surface, current.unit);
-  }, [openDiff, openBundled]);
+  }, [openDiff, openBundled, stateRef]);
 
   const open = state.status !== "idle";
   const inline = isInlineFileState(state);

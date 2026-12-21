@@ -616,7 +616,7 @@ export interface OpenCodeAgentMismatch {
 
 /** The installed `opencode` CLI, from `opencode --version`. */
 export interface OpenCodeCliHealth {
-  /** `supported` (1.x), `compatible` (2.x, tested with 2.5.1), `unsupported` (another major), `unknown` (found, no readable version) or `missing`. */
+  /** `supported` (1.x), `compatible` (2.x, tested with 2.6.6), `unsupported` (another major), `unknown` (found, no readable version) or `missing`. */
   status: string;
   version: string | null;
   major: number | null;

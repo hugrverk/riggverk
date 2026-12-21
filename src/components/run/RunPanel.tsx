@@ -9,6 +9,7 @@ import { TButton } from "../../ui/TButton";
 import { cx } from "../../ui/tone";
 import type { ActionResult, ApplyProgress } from "../../types";
 import { Elapsed } from "../TerminalOutput";
+import { useCurrentApplyProgress } from "./ApplyProgressContext";
 import { RunDetails } from "./RunDetails";
 
 export interface RunPanelProps {
@@ -84,6 +85,7 @@ export function RunPanel({
   onRollback,
   receiptOwnsActions = false,
 }: RunPanelProps) {
+  const effectiveProgress = useCurrentApplyProgress(progress);
   const detailsId = useId();
   const [expanded, setExpanded] = useState(() => wsLog !== null && !wsLog.success);
   // A new result starts closed, a failed one open. Done while rendering, from the log last seen, so it never paints
@@ -164,7 +166,7 @@ export function RunPanel({
             <span className="run-lbl" role="status">
               Running · <span className="run-cmd">{wsRunning}</span>
             </span>
-            <RunProgress progress={progress} />
+            <RunProgress progress={effectiveProgress} />
             <Elapsed />
           </>
         ) : (
@@ -203,7 +205,7 @@ export function RunPanel({
         )}
       </div>
       <div id={detailsId} hidden={!(finished && expanded)}>
-        {finished && expanded && <RunDetails wsRunning={wsRunning} progress={progress} wsLog={wsLog} wsLogCompletedAt={wsLogCompletedAt} />}
+        {finished && expanded && <RunDetails wsRunning={wsRunning} progress={effectiveProgress} wsLog={wsLog} wsLogCompletedAt={wsLogCompletedAt} />}
       </div>
     </section>
   );
