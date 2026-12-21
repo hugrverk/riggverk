@@ -132,13 +132,27 @@ describe("useEffectiveSkillLoads", () => {
     expect(result.current.loading).toBe(false);
   });
 
-  it("waits for the initial OpenCode CLI probe when opencodeReady is false, avoiding a duplicate scan", async () => {
+  it("shows other harnesses during a slow OpenCode check and rescans when the version arrives", async () => {
     const { result, rerender } = renderHook((props: UseEffectiveSkillLoadsOptions) => useEffectiveSkillLoads(props), {
       initialProps: options({ opencodeReady: false }),
     });
+    expect(invokeMock).toHaveBeenCalledWith("get_effective_skill_loads", { opencodeMajor: null });
+    await waitFor(() => expect(result.current.loads).toEqual(LOADS));
+    expect(result.current.loading).toBe(false);
+    rerender(options({ opencodeReady: true, opencodeMajor: 2 }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenLastCalledWith("get_effective_skill_loads", { opencodeMajor: 2 });
+  });
+
+  it("avoids a duplicate startup scan when only OpenCode is enabled", async () => {
+    const onlyOpenCode = options({ enabledHarnessIds: ["opencode"] });
+    const { result, rerender } = renderHook((props: UseEffectiveSkillLoadsOptions) => useEffectiveSkillLoads(props), {
+      initialProps: { ...onlyOpenCode, opencodeReady: false },
+    });
     expect(invokeMock).not.toHaveBeenCalled();
     expect(result.current.loading).toBe(true);
-    rerender(options({ opencodeReady: true, opencodeMajor: 2 }));
+    rerender({ ...onlyOpenCode, opencodeReady: true, opencodeMajor: 2 });
     await waitFor(() => expect(result.current.loads).toEqual(LOADS));
     expect(invokeMock).toHaveBeenCalledTimes(1);
     expect(invokeMock).toHaveBeenCalledWith("get_effective_skill_loads", { opencodeMajor: 2 });

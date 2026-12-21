@@ -20,7 +20,7 @@ export interface UseEffectiveSkillLoadsOptions {
   enabledHarnessIds: readonly InstallAgent[];
   /** Reuse the CLI probe. A missing version cannot prove which duplicate OpenCode reads. */
   opencodeMajor?: number | null;
-  /** False while the initial OpenCode CLI probe is still in flight; avoids a duplicate scan on startup. */
+  /** Only an OpenCode-only selection waits for the initial runtime check. */
   opencodeReady?: boolean;
   /** Bump to force a read (shared with the installation overview). */
   refreshKey?: number;
@@ -46,7 +46,8 @@ export function useEffectiveSkillLoads({
   // A string key keeps `refresh` stable while the set is unchanged (the array identity changes every render).
   const harnessKey = HARNESS_NAV_ORDER.filter((harness) => enabledHarnessIds.includes(harness)).join(",");
   const opencodeEnabled = enabledHarnessIds.includes("opencode");
-  const waitingForOpenCode = dataFolderOk && opencodeEnabled && !opencodeReady;
+  // Other harnesses can report immediately. A later CLI version refines OpenCode's folder order.
+  const waitingForOpenCode = dataFolderOk && harnessKey === "opencode" && !opencodeReady;
   const major = opencodeEnabled ? opencodeMajor ?? null : null;
 
   const refresh = useCallback(async () => {
