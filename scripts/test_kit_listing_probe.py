@@ -185,7 +185,7 @@ kit_skills = os.path.isdir(os.path.join(home, ".agents/skills"))
 """
 CLAUDE_BODY = """
 model = sys.argv[sys.argv.index("--model") + 1]
-window = "1m" if "5-5" in model else "200k"
+window = {window!r} if "5-5" in model else "200k"
 rules = os.path.exists(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "CLAUDE.md"))
 rows = {kit_rows!r} if kit_skills else ""
 if os.environ.get("SLASH_COMMAND_TOOL_CHAR_BUDGET"):
@@ -293,8 +293,8 @@ class FakeHarnessTest(unittest.TestCase):
         path.write_text(PRELUDE.format(python=sys.executable, seen=str(self.seen)) + body, encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def install_claude(self, kit_rows: str = "| alpha | User | ~80 |\n", tiny_rows: str = "| alpha | User | < 20 |\n") -> None:
-        self.install("claude", CLAUDE_BODY.format(kit_rows=kit_rows, tiny_rows=tiny_rows))
+    def install_claude(self, kit_rows: str = "| alpha | User | ~80 |\n", tiny_rows: str = "| alpha | User | < 20 |\n", window: str = "1m") -> None:
+        self.install("claude", CLAUDE_BODY.format(kit_rows=kit_rows, tiny_rows=tiny_rows, window=window))
 
     def install_codex(self, kit_lines: list[str] | None = None, short_lines: list[str] | None = None, default_rows: list[str] | None = None) -> None:
         full = [f"- {name}: {description} (file: r0/{name}/SKILL.md)" for name, description in self.SMALL_KIT.items()]
@@ -349,7 +349,16 @@ class FakeHarnessTest(unittest.TestCase):
         code, out, _ = self.main("claude")
         self.assertEqual(code, 0)
         self.assertIn("1,000 without the kit, 6,000 with it (+5,000)", out)
+        self.assertIn("claude-opus-5-5 (1m window): 1 full", out)
         self.assertIn("claude-sonnet-4-6 (known limit, 200k window): 1 full", out)
+
+    def test_claude_reports_the_auto_compact_window_and_still_checks_descriptions(self) -> None:
+        self.install_claude(window="400k")
+        code, out, err = self.main("claude")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("claude-sonnet-5-5 (400k window): 1 full", out)
+        self.install_claude(window="400k", kit_rows="| alpha | User | < 20 |\n")
+        self.assertEqual(self.main("claude")[0], 1)
 
     def test_claude_default_model_losing_a_description_exits_1(self) -> None:
         self.install_claude(kit_rows="| alpha | User | < 20 |\n")
@@ -388,7 +397,7 @@ class FakeHarnessTest(unittest.TestCase):
 
     def test_claude_retired_default_model_exits_2_not_1(self) -> None:
         self.install_claude()
-        with mock.patch.object(probe, "CLAUDE_DEFAULT_MODELS", {"claude-retired-4-0": "1m"}):
+        with mock.patch.object(probe, "CLAUDE_DEFAULT_MODELS", ("claude-retired-4-0",)):
             code, _, err = self.main("claude")
         self.assertEqual(code, 2)
         self.assertIn("update the models", err)
