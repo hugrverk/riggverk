@@ -242,6 +242,7 @@ class Sandbox:
         self.cwd.mkdir()
         (self.home / ".codex").mkdir()
         (self.home / ".claude").mkdir()
+        (self.home / "tmp").mkdir()
         if with_kit:
             for folder in (".claude/skills", ".agents/skills"):
                 shutil.copytree(skills_dir, self.home / folder)
@@ -251,6 +252,8 @@ class Sandbox:
     def env(self) -> dict[str, str]:
         return {
             "HOME": str(self.home),
+            "TMPDIR": str(self.home / "tmp"),
+            "CLAUDE_CODE_TMPDIR": str(self.home / "tmp"),
             "PATH": os.environ.get("PATH", ""),
             "XDG_CONFIG_HOME": str(self.home / ".config"),
             "XDG_DATA_HOME": str(self.home / ".local/share"),

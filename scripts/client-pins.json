@@ -1,0 +1,31 @@
+{
+  "claude": {
+    "version": "2.1.357",
+    "sha256": "57ada6909b0334688d5d4539716ff90c34cccccd048873b12735a1f090c30348"
+  },
+  "codex": {
+    "version": "0.180.0",
+    "sha256": "831d567bcae971710c6f8ea876dc25c386d25b1f4c9149fad421e506ab5ade8a"
+  },
+  "opencode": {
+    "version": "2.6.7",
+    "sha256": "d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51"
+  },
+  "copilot": {
+    "version": "1.0.129",
+    "sha256": "27bfe735803d9b3aabfe1d56a56467e25b651314219c57f7c4657742d6cf1397"
+  },
+  "pi": {
+    "version": "1.11.0",
+    "sha256": "44628583b354ea6ed3652befc8fbedffdea637086cd845d2e10e8347f2436621"
+  },
+  "kilo": {
+    "version": "7.11.2",
+    "sha256": "32487e09aa79a8f3b64ea96d2cc63b88c4d7e32479d0f61dc5594bbfb0549793"
+  },
+  "antigravity": {
+    "version": "1.6.3",
+    "build": "6436761342181376",
+    "sha256": "fd90cfb16d0d9b8a5c30941f87bbcab8abe88435bc020593df910b56254d785e"
+  }
+}

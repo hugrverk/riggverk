@@ -1,5 +1,62 @@
 # Client validation
 
+## Automated compatibility matrix
+
+The [Client compatibility workflow](../.github/workflows/client-compatibility.yml) runs only on request. The weekly schedule is paused. Choose **Actions → Client compatibility → Run workflow** and select `main`. A manual run on another ref skips the job. The job uses a fresh Apple silicon macOS runner with read-only repository access. Checkout credentials are not persisted.
+
+Open the run summary for the matrix. Review each **Latest** value against **Pin** even on a green run. A new upstream release alone does not fail the job or change the tested binary. A failed or incomplete probe fails the job. If the offline controls fail, the workflow stops before downloading clients. This workflow runs separately from pull requests and the release gate.
+
+Use Python 3.11 or newer from the repository root. The default report compares Riggverk's checked versions against [public GitHub releases](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) and the [Homebrew Antigravity CLI cask](https://formulae.brew.sh/cask/antigravity-cli). It runs no client. Use `--client codex` to select one or repeat the option. Use `--json` for machine-readable results.
+
+```sh
+python3 scripts/client_compatibility.py
+python3 scripts/client_compatibility.py --offline --json
+```
+
+**Live probes download and execute third-party binaries.** Use a disposable Apple silicon Mac or runner, a trusted checkout and Python installed outside the user home. Review the pins first. The complete set of downloads is about 820 MiB.
+
+```sh
+python3 scripts/client_compatibility.py --probe
+python3 scripts/client_compatibility.py --probe --client opencode
+```
+
+The runner constructs release URLs from fixed upstream repositories and [reviewed pins](../scripts/client-pins.json). It verifies each archive's SHA-256 before copying only the expected files into a temporary directory. The macOS sandbox blocks external client connections and restricts writes to disposable folders. OpenCode uses loopback for its local skills server. The worker starts with a minimal environment, has no access to the real home outside its read-only probe inputs, and returns fixed status labels only. No model calls, sign-ins, local installations or automatic changes to Riggverk's baselines are part of the check. If isolation is unavailable, the runner reports an incomplete check.
+
+To repeat a run with no downloads, pass `--offline --probe --archives DIR`. Name the original archives by client ID without extensions, e.g. `DIR/codex`. Checksums are still mandatory. The version lookup and the probes are independent.
+
+| Column | Meaning |
+| --- | --- |
+| Checked | Riggverk's recorded baseline from `metadata/harness-versions.json`. OpenCode 2 uses `TESTED_V2_VERSION` in `opencode_cli.rs`. |
+| Latest / Release | Public stable version compared numerically with the baseline. A newer release needs review. |
+| Pin / Version | Reviewed archive version and whether the binary reported it. A mismatch stops that client's checks. |
+| Listing | Bundled skill discovery or prompt coverage, including the empty and budget controls where supported. |
+| Folders | Duplicate-name priority in synthetic folders. OpenCode also tests nested projects. Kilo covers both compatibility switches. |
+| Rules | Codex nested overrides and Claude Code fallback, replacement and explicit import in an isolated project. |
+| Permissions | OpenCode 2 resolved permissions against the decision matrix. Shell resource shapes still use the recorded scanner fixture. |
+| MCP | Antigravity CLI discovery of a disabled synthetic entry. This does not verify its skill folders. |
+
+An empty cell (—) means untested. Grok Build desktop (`cursor`), Grok Build CLI and the separate OpenCode 1 branch need manual validation. No live result proves automatic skill invocation. Project settings, organization policies and other platforms may change behavior.
+
+- Exit 0 means the requested automated checks completed successfully. Check the Release column even when all probes passed. Results apply only to the pin.
+- Exit 1 indicates an observed difference, or a release version difference with `--strict`.
+- Exit 2 means the report is incomplete, including failed lookups, invalid controls, missing files, digest errors and unavailable isolation. Inspect every row because a failure can coexist with an incomplete check.
+
+To update a pin, verify the upstream stable tag, exact macOS arm64 asset name and published digest. Use the cask version, build and SHA-256 for Antigravity. Update only that pin, run the focused probe, then record what was tested. Review any behavior differences and remaining manual checks before changing a product baseline. Never turn a pin update into an automatic product compatibility claim.
+
+### Automated run on Apple silicon, 2026-12-23
+
+`python3 -B scripts/client_compatibility.py --probe` completed with exit 0. All seven pins matched the upstream version lookup on this run. The two Grok clients and OpenCode 1 were manual rows. The checked versions in the app remain unchanged.
+
+| Client | Passing controls in addition to version |
+| --- | --- |
+| Claude Code 2.1.357 | Kit listing, nested AGENTS fallback, Claude replacement and sibling import |
+| Codex CLI 0.180.0 | Kit listing, explicit-only exclusions, nested instructions and override order |
+| OpenCode 2.6.7 | Kit listing, global and project folder priority, resolved permission decisions |
+| Copilot CLI 1.0.129 | Personal and shared folder discovery and duplicate priority |
+| Pi 1.11.0 | Personal and shared folder discovery and duplicate priority |
+| Kilo 7.11.2 | Kit listing, folder priority and compatibility switches |
+| Antigravity CLI 1.6.3 | Empty MCP inventory and disabled synthetic entry |
+
 ## Observed on Apple silicon, 2026-12-21
 
 The probes ran with temporary homes, outside projects, with external network traffic blocked and loopback available. Codex was installed locally. The other binaries came from checksum-verified release archives in temporary storage. These checks cover discovery and local diagnostics. They do not prove which skill a model invokes.

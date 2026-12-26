@@ -1,0 +1,40 @@
+task,arm,seed,attempt_count,hidden,first,last,public_failed,invalid,failed_cases,actual,missed,unsupported,exact,input,output,seconds,truncated
+library,minimal-implementation,17,2,12,1,4,1,0,2 3 4 5 6 8 9 10 12,,,,False,1957,209,8.07,0
+inventory,control,17,2,16,8,0,2,18,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17,,,,False,1883,1491,50.94,1
+library,control,17,2,12,1,2,1,0,3 4 5 6 7 8 9 10 11 12 13,,,,False,1144,243,8.22,0
+checkout,minimal-implementation,17,2,17,6,6,1,0,1 5 7 8 9 10 11 12 13 14 17 18,,,,False,2235,778,24.2,0
+defect,inspector,17,1,,,,,,,invalid,,,False,535,750,20.16,1
+clean,control,17,1,,,,,,,,0,0,True,285,82,4.36,0
+defect,control,17,1,,,,,,,inactive nonadjacent_duplicate separate_shops zero_id,0,2,False,277,147,6.38,0
+library,diagnose,17,2,12,1,2,1,0,3 4 5 6 7 8 9 10 11 12 13,,,,False,3082,255,10.87,0
+clean,inspector,17,1,,,,,,,,0,0,True,543,89,4.25,0
+inventory,diagnose,17,2,16,14,14,1,0,6 11 12,,,,False,3754,1148,34.77,0
+inventory,minimal-implementation,17,2,16,11,11,1,0,9 11 12 13 14 16,,,,False,2268,614,16.28,0
+checkout,control,17,2,17,5,5,2,0,3 4 5 7 8 9 10 11 12 13 14 15 17 18,,,,False,1654,1226,33.42,0
+checkout,diagnose,17,2,17,9,8,1,1,3 6 8 9 10 14 15 16 17 18,,,,False,3407,793,23.65,0
+checkout,minimal-implementation,42,2,17,3,3,2,0,1 3 4 5 6 7 8 9 10 11 12 13 14 15 17 18,,,,False,2345,956,29.48,0
+checkout,control,42,2,17,0,14,0,0,1 8 14,,,,False,1791,1317,42.58,1
+library,diagnose,42,2,12,1,2,1,0,0 3 4 6 7 8 9 10 11 12 13,,,,False,3081,240,9.78,0
+clean,control,42,1,,,,,,,,0,0,True,285,69,3.09,0
+defect,inspector,42,1,,,,,,,invalid,,,False,535,750,27.31,1
+inventory,diagnose,42,2,16,14,14,1,0,9 11 12,,,,False,3805,1137,35.38,0
+defect,control,42,1,,,,,,,,2,0,False,277,84,3.75,0
+checkout,diagnose,42,2,17,8,9,1,0,1 6 8 9 10 11 14 15 18,,,,False,3609,1202,32.15,0
+inventory,control,42,2,16,11,11,1,0,9 11 12 13 14 16,,,,False,1731,1063,29.2,0
+inventory,minimal-implementation,42,2,16,10,10,1,0,4 6 11 12 13 14 16,,,,False,2256,590,14.79,0
+library,control,42,2,12,1,2,1,0,0 3 4 6 7 8 9 10 11 12 13,,,,False,1144,240,6.14,0
+library,minimal-implementation,42,2,12,1,2,1,0,2 3 4 5 6 7 8 9 10 12 13,,,,False,1964,222,5.65,0
+clean,inspector,42,1,,,,,,,inactive input_mutation nonadjacent_duplicate return_type separate_shops zero_id,0,6,False,543,128,4.29,0
+clean,control,87,1,,,,,,,,0,0,True,285,74,2.66,0
+library,control,87,2,12,1,2,1,0,0 3 4 6 7 8 9 10 11 12 13,,,,False,1144,243,5.9,0
+clean,inspector,87,1,,,,,,,inactive input_mutation nonadjacent_duplicate separate_shops zero_id,0,5,False,543,107,3.28,0
+inventory,diagnose,87,2,16,0,11,1,0,9 11 12 13 14 16,,,,False,3842,1267,37.78,1
+checkout,minimal-implementation,87,2,17,2,2,2,14,1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 17 18,,,,False,2200,678,16.79,0
+defect,inspector,87,1,,,,,,,invalid,,,False,535,750,23.52,1
+checkout,control,87,2,17,9,0,2,19,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18,,,,False,1682,1406,37.55,1
+inventory,minimal-implementation,87,2,16,9,9,1,0,4 5 6 7 8 9 11 12,,,,False,2174,426,10.46,0
+library,minimal-implementation,87,2,12,1,1,1,0,2 3 4 5 6 7 8 9 10 11 12 13,,,,False,1963,204,5.23,0
+checkout,diagnose,87,2,17,6,6,2,0,3 4 5 7 8 9 10 11 12 13 14 17 18,,,,False,3633,1301,36.6,0
+inventory,control,87,2,16,11,11,1,0,9 11 12 13 14 16,,,,False,1501,720,17.39,0
+defect,control,87,1,,,,,,,inactive nonadjacent_duplicate separate_shops zero_id,0,2,False,277,142,4.97,0
+library,diagnose,87,2,12,1,2,1,0,2 3 4 6 7 8 9 10 11 12 13,,,,False,3075,244,6.4,0

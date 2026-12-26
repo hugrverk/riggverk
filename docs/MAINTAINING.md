@@ -99,6 +99,10 @@ Keep the built-in membership in `src/lib/skillPackages.json`. Set `optional` on 
 
 The harness list lives in several places no compiler connects: `HarnessId` and the target registry in Rust (`src-tauri/src/agent_targets.rs`, `skill_roots.rs`, `skill_loads.rs`, `setup_lifecycle.rs`), `metadata/light-harnesses.json` and `metadata/rules-adapters.json` in the bundle, the rules and MCP templates, and the TypeScript tables (`src/types.ts`, `src/lib/harnessInstallation.ts`, `src/lib/rulesView.ts`, `src/shell/views.ts`, `src/App.tsx`), plus the skill target ids (`VALID_SKILL_AGENTS` in `agent_skill_targets.rs`, `ALL_HARNESSES` in `scripts/check-skill-routing.py` and `metadata.targets` of every bundled skill). `python3 scripts/check-harness-mirror.py` names the first mismatch of each kind; `check-managed-installation-contract.py` requires each harness view to render exactly one `HarnessPage`.
 
+### Compare client versions and behavior
+
+Run `python3 scripts/client_compatibility.py` for the public version report or add `--offline` to validate the local inventory without network access. The [compatibility matrix](CLIENT_VALIDATION.md#automated-compatibility-matrix) explains the checked versions, test pins, isolated client runs and exit codes. The release gate runs the offline unit tests. It never needs a live client or a vendor release endpoint.
+
 ### Check what the harnesses list
 
 Use `python3 scripts/kit_listing_probe.py --preset base`, then repeat with `standard` and `all` (the default).
@@ -128,6 +132,8 @@ The routing checker reports the largest skill bodies in UTF-8 bytes, excluding f
 For selection experiments, use an empty working directory and separate temporary homes for the tool and its data, as in `Sandbox` in `scripts/kit_listing_probe.py`. Check that the empty control sees no bundled skills. Keep fixture runs separate from normal usage and compare correct selections, false activations and task outcomes on the same inputs.
 
 The [maintenance workflow comparison](WORKFLOW_BENCHMARKS.md) records the historical code tasks, controls and scores used to evaluate extra skill and reviewer instructions.
+
+The [desktop and instruction trials](benchmarks/2026-12-25/README.md) include native startup, memory and preview measurements, plus local skill selection, repair and review fixtures.
 
 See [client validation](CLIENT_VALIDATION.md) for the isolated Antigravity controls, [read-only workflow trials](WORKFLOW_TRIALS.md) for the model comparison and [performance checks](PERFORMANCE.md) for measured IPC and JavaScript size.
 

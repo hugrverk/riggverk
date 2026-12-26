@@ -1,0 +1,37 @@
+name: Client compatibility
+
+on:
+  workflow_dispatch:
+  # Weekly checks remain paused. To opt in on Mondays at 06:23 UTC:
+  # schedule:
+  #   - cron: "23 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-compatibility
+  cancel-in-progress: false
+
+jobs:
+  compatibility:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Verify the offline controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
+          python3 -B -m unittest scripts.test_client_compatibility scripts.test_antigravity_probe scripts.test_kit_listing_probe
+
+      - name: Check release metadata and pinned clients
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/client_compatibility.py --probe | tee -a "$GITHUB_STEP_SUMMARY"

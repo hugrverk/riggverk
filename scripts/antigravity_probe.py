@@ -77,10 +77,10 @@ def check(base: Path) -> None:
     print("MCP empty and disabled controls passed. Skills, rules and settings unverified.")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", action="store_true", help="leave a fresh synthetic tree without running agy")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         parent = Path(tempfile.gettempdir()).resolve()
         refuse_unsafe_base(parent / "rv-probe", Path.home().resolve())
