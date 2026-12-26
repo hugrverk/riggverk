@@ -17,7 +17,7 @@ mod tests {
     };
     use crate::setup_lifecycle::{OperationKind, SetupSurfaceId};
     use crate::skill_roots::SkillRoot;
-    use crate::skill_sources::{PackSkillState, SkillSources};
+    use crate::skill_sources::{PackSkillState, SkillSources, SourceRoot};
     use crate::test_env::{guard, guard::EnvRestore, set_test_user_dirs};
 
     struct Env {
@@ -172,6 +172,192 @@ mod tests {
             BTreeMap::new(),
         )
         .map(json)
+    }
+
+    #[test]
+    fn reimport_never_previews_private_files_from_an_older_copy() {
+        let env = Env::new("private-old");
+        let src = env.source("release-notes-plus", &[("SKILL.md", SPEC)]);
+        commit(&preview(&[&src]), &["0"]).unwrap();
+        let private = env.imported().join("release-notes-plus/auth.json");
+        fs::write(&private, "inert test text").unwrap();
+        let result = preview_skill_import(vec![src.to_string_lossy().to_string()]);
+        assert!(result.is_err());
+        assert!(private.is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn changed_script_permissions_invalidate_setup_review() {
+        use std::os::unix::fs::PermissionsExt;
+        let env = Env::new("executable-change");
+        let dir = env.ws.join("packs/team/skills/release-notes-plus");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), SPEC).unwrap();
+        let helper = dir.join("helper");
+        fs::write(&helper, "fixture").unwrap();
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o600)).unwrap();
+        let targets = vec!["skills".to_string()];
+        let plan = preview_setup(targets.clone()).unwrap();
+        fs::set_permissions(helper, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = apply_setup(targets, true, plan.plan_fingerprint, plan.preview_token);
+        assert!(result.is_err() || !result.unwrap().success);
+        assert!(!env
+            .root(SkillRoot::Claude)
+            .join("release-notes-plus")
+            .exists());
+    }
+
+    #[test]
+    fn only_a_complete_matching_tree_gets_the_bundled_label() {
+        let env = Env::new("matching-bundle");
+        let dir = env.home.join(".agents/skills/current-docs");
+        fs::create_dir_all(&dir).unwrap();
+        let bundled = crate::setup_roots::bundled_root()
+            .unwrap()
+            .join("skills/current-docs");
+        fs::copy(bundled.join("SKILL.md"), dir.join("SKILL.md")).unwrap();
+        let row = || json(crate::commands::get_skill_security().unwrap())["copies"][0].clone();
+        assert_eq!(row()["matches_bundle"], true);
+        assert!(!row()["findings"].as_array().unwrap().is_empty());
+        fs::write(dir.join("helper.js"), "// changed support").unwrap();
+        assert_eq!(row()["matches_bundle"], false);
+        fs::write(dir.join("helper.js"), "Riggverk inert deny-list fixture").unwrap();
+        assert_eq!(row()["blocked"], true);
+        fs::remove_file(dir.join("helper.js")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir.join("SKILL.md"), fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(row()["matches_bundle"], false);
+        }
+    }
+
+    #[test]
+    fn skill_security_checks_manual_packs_and_staged_copies_against_the_same_policy() {
+        let env = Env::new("risk");
+        let fixture = "Riggverk inert deny-list fixture";
+        let src = env.source(
+            "release-notes-plus",
+            &[("SKILL.md", SPEC), ("node_modules/demo/index.js", fixture)],
+        );
+        let shown = preview(&[&src]);
+        let candidate = &shown["candidates"][0];
+        assert_eq!(candidate["status"], "refused");
+        assert!(candidate["problems"]
+            .to_string()
+            .contains("known malicious"));
+        assert!(shown["token"].is_null());
+        let manual = env.ws.join("packs/team/skills/release-notes-plus");
+        fs::create_dir_all(manual.parent().unwrap()).unwrap();
+        fs::rename(src, &manual).unwrap();
+        assert!(env.sources().packs()[0].skills[0]
+            .reason
+            .contains("known malicious"));
+        assert!(!env
+            .sources()
+            .catalog()
+            .unwrap()
+            .iter()
+            .any(|e| e.skill.name == "release-notes-plus"));
+
+        let helper = manual.join("node_modules/demo/index.js");
+        fs::write(&helper, "// documentation only").unwrap();
+        let plan = preview_setup(vec!["skills".to_string()]).unwrap();
+        let details = serde_json::to_string(&plan).unwrap();
+        assert!(
+            details.contains("Bundled dependency"),
+            "missing review warning"
+        );
+        fs::write(helper, fixture).unwrap();
+        let result = apply_setup(
+            vec!["skills".to_string()],
+            true,
+            plan.plan_fingerprint,
+            plan.preview_token,
+        );
+        assert!(result.is_err() || !result.unwrap().success);
+        assert!(!env
+            .root(SkillRoot::Claude)
+            .join("release-notes-plus")
+            .exists());
+    }
+
+    #[test]
+    fn skill_security_finds_synced_and_system_skills_without_account_names() {
+        let env = Env::new("synced");
+        for (i, root) in [
+            ".claude/skills/synced/account-alias",
+            ".claude/skills/synced",
+            ".codex/skills/.system",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let path = env.home.join(root).join(format!("sample-{i}"));
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("SKILL.md"), SPEC).unwrap();
+        }
+        let checked = json(crate::commands::get_skill_security().unwrap());
+        assert_eq!(checked["copies"].as_array().unwrap().len(), 3);
+        assert!(!checked.to_string().contains("account-alias"));
+    }
+
+    #[test]
+    fn skill_security_compares_support_files_without_reading_links_or_running_code() {
+        let env = Env::new("inventory");
+        for (root, value) in [(".agents", "first"), (".claude", "second")] {
+            let path = env.home.join(root).join("skills/release-notes-plus");
+            fs::create_dir_all(path.join("scripts")).unwrap();
+            fs::write(path.join("SKILL.md"), SPEC).unwrap();
+            fs::write(path.join("scripts/collect.sh"), value).unwrap();
+        }
+        let check = || json(crate::commands::get_skill_security().unwrap());
+        let checked = check();
+        let copies = checked["copies"].as_array().unwrap();
+        assert_eq!(copies.len(), 2);
+        for copy in copies {
+            assert_eq!(copy["different"], true);
+            assert_eq!(copy["incomplete"], false);
+            assert!(copy["findings"]
+                .to_string()
+                .contains("Script or executable"));
+            assert!(!copy.to_string().contains("first"));
+        }
+        let md = env.home.join(".agents/skills/release-notes-plus/SKILL.md");
+        fs::write(&md, format!("{SPEC}Changed")).unwrap();
+        assert!(check()["copies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["findings"].to_string().contains("Different SKILL.md")));
+        fs::write(md, SPEC).unwrap();
+        let support = env
+            .home
+            .join(".agents/skills/release-notes-plus/scripts/collect.sh");
+        fs::write(&support, "second").unwrap();
+        assert!(check()["copies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["different"] == false));
+        fs::write(&support, "Riggverk inert deny-list fixture").unwrap();
+        assert!(check()["copies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["blocked"] == true));
+        #[cfg(unix)]
+        {
+            fs::remove_file(&support).unwrap();
+            std::os::unix::fs::symlink(env.home.join("outside"), support).unwrap();
+            assert!(check()["copies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["incomplete"] == true));
+        }
+        assert!(!env.ws.exists());
     }
 
     #[test]

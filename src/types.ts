@@ -1213,7 +1213,7 @@ export interface PackSkillCopy {
 }
 
 /** Where a skill to import was found: a skill folder, a loose `SKILL.md`, or a skill in a folder of skills. */
-export type ImportSourceKind = "folder" | "file" | "collection";
+export type ImportSourceKind = "folder" | "file" | "collection" | "github";
 
 /** Where an imported skill came from (`imported_at` in Unix seconds). */
 export interface ImportProvenance {
@@ -1242,7 +1242,7 @@ export interface ImportFile {
 
 /** Shown before an import, never refused: what makes an agent act without asking, or hides text. */
 export interface ImportFlag {
-  kind: "key" | "shell" | "openai" | "executable" | "binary" | "unicode";
+  kind: "risk" | "key" | "shell" | "openai" | "executable" | "binary" | "unicode";
   label: string;
   detail: string;
 }

@@ -55,10 +55,12 @@ mod setup_roots;
 mod setup_transaction;
 mod shell_runtime;
 mod shipped_digests;
+mod skill_definitions;
 mod skill_discovery;
 mod skill_health;
 mod skill_loads;
 mod skill_roots;
+mod skill_security;
 mod skill_sources;
 #[cfg(test)]
 mod skills_install;
@@ -148,9 +150,12 @@ use commands::{
     update_opencode_model_selection, update_settings,
 };
 use commands::{
-    commit_skill_import, copy_skill_to_pack, forget_pack, list_pack_skills, prefer_pack_skill,
-    preview_skill_import, remove_imported_skill, save_pack_skill, set_imported_skill_routing,
-    undo_last_import,
+    commit_skill_import, copy_skill_to_pack, forget_pack, get_skill_security, list_pack_skills,
+    prefer_pack_skill, preview_github_skill_import, preview_skill_import, remove_imported_skill,
+    save_pack_skill, set_imported_skill_routing, undo_last_import,
+};
+use skill_definitions::{
+    apply_skill_definitions, get_skill_definitions, preview_skill_definitions,
 };
 use tauri::Manager;
 
@@ -191,6 +196,7 @@ pub fn run() {
                 .resolve("default-workspace", tauri::path::BaseDirectory::Resource)
                 .map_err(|e| format!("resolve bundled workspace: {e}"))?;
             setup_roots::initialize(bundled)?;
+            skill_definitions::initialize(app.handle());
             // The normal settings UI reports an unwritable profile. Keep the app usable for recovery.
             if settings::initialize_skill_profile().is_err() {
                 eprintln!("Could not initialize the Standard skill selection. Check your settings before installing.");
@@ -273,6 +279,11 @@ pub fn run() {
             forget_pack,
             prefer_pack_skill,
             copy_skill_to_pack,
+            get_skill_definitions,
+            preview_skill_definitions,
+            apply_skill_definitions,
+            get_skill_security,
+            preview_github_skill_import,
             preview_skill_import,
             commit_skill_import,
             remove_imported_skill,

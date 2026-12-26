@@ -985,7 +985,7 @@ export function useLibraryController({
     if (pack !== null) {
       const ok = await confirm({
         title: `Use your ${name} from ${pack}?`,
-        message: `The next Update installs ${name} from the pack ${pack} in place of the bundled ${name}, in every agent, with a backup; z restores it. The bundled ${name} is not installed while this choice stands, and a disabled ${name} is enabled. Use bundled goes back.`,
+        message: `This selects ${name} from ${pack} and enables it. Update shows the folders that will change and backs up files it replaces. Your original stays in place. Choose Use bundled to switch back.`,
         confirmLabel: "Use mine",
       });
       if (!ok) return false;
@@ -1374,6 +1374,7 @@ export function useLibraryController({
     onResetSkill,
     copySkillToPack,
     previewSkillImport,
+    reloadChangedPacks,
     commitSkillImport,
     setImportedSkillRouting,
     removeImportedSkill,

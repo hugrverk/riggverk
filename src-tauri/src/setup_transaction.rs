@@ -317,6 +317,7 @@ pub enum PreviewPurpose {
     Apply,
     /// A skill import (`commands::skill_import`): the fingerprint is the staged copy's digest.
     SkillImport,
+    Definitions,
 }
 
 #[derive(Debug, Clone)]
@@ -931,6 +932,16 @@ pub fn compute_plan_fingerprint_with(
 ) -> Result<String, String> {
     let ws_key = workspace_key(workspace_root)?;
     let mut parts = vec![ws_key];
+    // A corrupt add-on list must never prevent removal of a skill.
+    if artifact_ops.iter().any(|op| {
+        op.artifact.is_skill_file()
+            && matches!(op.kind, OperationKind::Create | OperationKind::Update)
+    }) {
+        parts.push(format!(
+            "skill-definitions:{}",
+            sources.definitions.as_ref().map_err(Clone::clone)?.identity
+        ));
+    }
     let mut surface_ids: Vec<_> = surfaces.to_vec();
     surface_ids.sort_by_key(|s| format!("{s:?}"));
     for s in &surface_ids {
@@ -964,6 +975,36 @@ pub fn compute_plan_fingerprint_with(
             crate::setup_fingerprint::ABSENT_DIGEST.to_string()
         };
         parts.push(format!("source:{source_digest}"));
+        // Execute permissions affect the plan, but are not part of legacy ownership hashes.
+        if artifact.is_skill_file() && source_digest != crate::setup_fingerprint::ABSENT_DIGEST {
+            if let Some(source) = artifact.resolve_source(sources) {
+                let executable = crate::safe_filesystem::file_is_executable(&source)?;
+                if matches!(
+                    planned_kind,
+                    Some(OperationKind::Create | OperationKind::Update)
+                ) {
+                    sources
+                        .definitions
+                        .as_ref()
+                        .map_err(Clone::clone)?
+                        .check(&source_digest)?;
+                }
+                if let Some(file) = artifact.as_skill_file() {
+                    if let Some((digest, mode)) = sources.checked_file(&file)? {
+                        if digest != &source_digest || executable != *mode {
+                            return Err(
+                                "Skill source changed during inspection. Preview again.".into()
+                            );
+                        }
+                        parts.push(format!(
+                            "skill-pack:{:?}",
+                            sources.pack_of(file.skill.as_str())
+                        ));
+                    }
+                }
+                parts.push(format!("skill-executable:{executable}"));
+            }
+        }
         // An old workspace copy left in place is never written, and may be a link the digest
         // refuses to follow. Its kind is fingerprinted: a copy that turns removable changes it.
         // So is an OpenCode file the removal of the app's values leaves because the app does not
@@ -3919,6 +3960,7 @@ fn keep_users_skills_whole(
 /// A pack skill whose `SKILL.md` sets keys the harness acts on by itself, for the review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlaggedSkill {
+    pub review: Vec<String>,
     pub pack: String,
     pub keys: Vec<crate::skill_discovery::PrivilegedKey>,
 }
@@ -3936,7 +3978,9 @@ pub fn flagged_pack_skills<R: SourceRoot + ?Sized>(
         .filter_map(|entry| {
             let pack = entry.pack?;
             let keys = crate::skill_discovery::read_privileged_keys(&entry.skill.skill_md_path);
-            (!keys.is_empty()).then_some((entry.skill.name, FlaggedSkill { pack, keys }))
+            let review = entry.security.notes();
+            (!keys.is_empty() || !review.is_empty())
+                .then_some((entry.skill.name, FlaggedSkill { pack, keys, review }))
         })
         .collect()
 }
@@ -3961,6 +4005,7 @@ const REVIEW_KEY_VALUE_CHARS: usize = 200;
 /// access without asking]; model: opus`.
 pub(crate) fn flagged_note(flagged: &FlaggedSkill) -> String {
     let mut parts = vec![format!("pack {}", flagged.pack)];
+    parts.extend(flagged.review.iter().cloned());
     for key in &flagged.keys {
         let mut value: String = key.value.chars().take(REVIEW_KEY_VALUE_CHARS).collect();
         if value.len() < key.value.len() {
@@ -5407,6 +5452,34 @@ fn automatic_restore_mode(
     }
 }
 
+/// Explicit undo is another way a skill can reach a client. Automatic recovery
+/// must still be able to put the exact pre-transaction state back after failure.
+pub(crate) fn checked_skill_backup(
+    op: &ArtifactManifestOperation,
+    backup_dir: &Path,
+    workspace_root: &Path,
+) -> Result<Option<(Vec<u8>, bool)>, String> {
+    if op.rollback_action != RollbackAction::RestoreFile || !op.artifact.is_skill_file() {
+        return Ok(None);
+    }
+    validate_backup_for_rollback(op, backup_dir)?;
+    let path = backup_dir.join(op.backup_rel.as_ref().ok_or("Missing skill backup.")?);
+    use std::io::Read;
+    let cap = crate::skill_discovery::MAX_SUPPORT_FILE_BYTES;
+    let mut bytes = Vec::new();
+    fs::File::open(&path)
+        .and_then(|f| f.take(cap + 1).read_to_end(&mut bytes))
+        .map_err(|_| "Cannot check the skill backup.")?;
+    if bytes.len() as u64 > cap {
+        return Err("Cannot review an oversized skill backup.".into());
+    }
+    let executable = crate::safe_filesystem::file_is_executable(&path)?;
+    let mut report = crate::skill_security::Report::default();
+    report.check("backup", &bytes, executable)?;
+    crate::skill_definitions::load(workspace_root)?.check_report(&report)?;
+    Ok(Some((bytes, executable)))
+}
+
 pub fn restore_artifact_from_backup_for_explicit_rollback(
     op: &ArtifactManifestOperation,
     backup_dir: &Path,
@@ -5414,6 +5487,11 @@ pub fn restore_artifact_from_backup_for_explicit_rollback(
     workspace_root: &Path,
 ) -> Result<(), String> {
     let mode = rollback_restore_mode(op, workspace_root, home)?;
+    if let Some((bytes, executable)) = checked_skill_backup(op, backup_dir, workspace_root)? {
+        let (dest, root) = validate_artifact_dest(&op.artifact, workspace_root, home)?;
+        crate::safe_filesystem::write_regular_file_atomic(&dest, &bytes, &root)?;
+        return crate::safe_filesystem::set_file_executable(&dest, executable, false);
+    }
     restore_artifact_from_backup_with_mode(op, backup_dir, home, mode, Some(workspace_root))
 }
 

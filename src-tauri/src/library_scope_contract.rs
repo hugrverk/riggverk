@@ -31,7 +31,9 @@ mod tests {
     /// `commit_skill_import`, `remove_imported_skill` and `undo_last_import` only inside
     /// `<data>/packs/imported/` and the backups. `preview_skill_import` reads the source and writes
     /// only its private staging copy in the state folder.
-    const WRITE_COMMANDS: [&str; 30] = [
+    /// Only verified definition data goes into the workspace state folder.
+    const WRITE_COMMANDS: [&str; 31] = [
+        "apply_skill_definitions",
         "save_doc",
         "create_doc",
         "save_rules_refinements",

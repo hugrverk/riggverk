@@ -19,6 +19,20 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod github;
+mod installed;
+
+/// Explicit, read-only scan of known client roots. The renderer cannot supply paths.
+#[tauri::command(async)]
+pub fn get_skill_security() -> Result<installed::Inventory, String> {
+    let home = crate::agent_targets::home_dir()?;
+    Ok(installed::scan(
+        &home,
+        &crate::skill_loads::FolderPaths::resolve(&home),
+        &crate::skill_definitions::load(&super::workspace::setup_workspace_target_path()?)?,
+    ))
+}
+
 use super::workspace::workspace_target_for_write;
 use crate::artifact_registry::{SkillName, SkillRelPath};
 use crate::setup_transaction::PreviewPurpose;
@@ -60,6 +74,7 @@ pub enum SourceKind {
     File,
     /// A skill found in a folder of skills (`<name>/` or `skills/<name>/`).
     Collection,
+    Github,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -307,7 +322,7 @@ fn regular(handle: fs::File) -> Result<(fs::File, fs::Metadata), String> {
     Ok((handle, meta))
 }
 
-fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>, String> {
+pub(super) fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     open_regular(path)
         .map_err(|_| "a file of the skill is not a regular file".to_string())?
@@ -322,6 +337,7 @@ fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>, String> {
 }
 
 /// The files of a skill folder and which of them carry an execute bit.
+#[derive(Default)]
 struct SkillTree {
     files: BTreeMap<String, Vec<u8>>,
     executables: BTreeSet<String>,
@@ -336,6 +352,12 @@ fn tree_files(dir: &Path) -> Result<SkillTree, String> {
         read_capped(&dir.join("SKILL.md"), MAX_SKILL_MD_BYTES)?,
     );
     for rel in crate::skill_discovery::skill_support_files(dir)? {
+        if skill_security::private_path(&rel) {
+            return Err(
+                "The existing skill contains a private file type. Review it outside Riggverk."
+                    .into(),
+            );
+        }
         let bytes = read_capped(&dir.join(&rel), MAX_SUPPORT_FILE_BYTES)?;
         files.insert(rel, bytes);
     }
@@ -367,9 +389,7 @@ fn tree_digest(tree: &SkillTree) -> String {
     crate::stable_digest::bytes(listing.as_bytes())
 }
 
-fn is_binary(bytes: &[u8]) -> bool {
-    bytes.contains(&0) || std::str::from_utf8(bytes).is_err()
-}
+use crate::skill_security::{self, binary as is_binary};
 
 fn line_list(lines: &BTreeSet<usize>) -> String {
     let shown: Vec<String> = lines
@@ -887,6 +907,7 @@ enum Origin {
     Path(PathBuf),
     /// A file in a folder of the source, by its name there.
     In(Location, String),
+    Download(Vec<u8>),
 }
 
 #[derive(Default)]
@@ -1040,6 +1061,11 @@ fn scan_dir(dir: &SourceDir, at: &Location, prefix: &str, level: usize, scan: &m
 }
 
 fn add_file(scan: &mut Scan, rel: &str, origin: Origin, meta: &EntryMeta) {
+    if skill_security::private_path(rel) {
+        scan.problems
+            .push("A private file type cannot be imported".into());
+        return;
+    }
     if meta.links > 1 {
         scan.problems.push(format!(
             "{rel}: is a hard link; it shares its bytes with another file"
@@ -1083,6 +1109,7 @@ fn read_source(file: &SourceFile) -> Result<Vec<u8>, String> {
     let changed = || format!("{}: changed while it was read; import again", file.rel);
     // A link, a pipe or another file swapped in since the scan is refused on the opened handle.
     let (handle, meta) = match &file.origin {
+        Origin::Download(bytes) => return Ok(bytes.clone()),
         Origin::Path(path) => open_regular(path),
         // A folder on the way that changed since the scan is refused while walking down to it.
         Origin::In(at, name) => at.open().map_err(|_| changed())?.open_file(name),
@@ -1186,10 +1213,27 @@ fn inspect(
         Ok(Some(flag)) => out.flags.push(flag),
         Ok(None) => {}
     }
+    let mut report = skill_security::Report::default();
     for (rel, bytes) in files {
+        if let Err(problem) = report.check(rel, bytes, executables.contains(rel)) {
+            out.problems.push(problem);
+        }
         if rel != "SKILL.md" && crate::skill_discovery::file_hides_or_reorders_text(bytes) {
             out.problems
                 .push(crate::skill_discovery::support_file_hides_text(rel));
+        }
+    }
+    for (rule, file) in report.review {
+        // The richer file lists below carry these three findings.
+        if !matches!(
+            rule,
+            skill_security::SCRIPT | skill_security::BINARY | skill_security::POLICY
+        ) {
+            out.flags.push(ImportFlag {
+                kind: "risk".into(),
+                label: rule.into(),
+                detail: file,
+            });
         }
     }
     match crate::skill_discovery::skill_fields(text) {
@@ -1268,9 +1312,7 @@ fn inspect(
     }
     let runnable: Vec<&str> = files
         .iter()
-        .filter(|(rel, bytes)| {
-            executables.contains(*rel) || rel.starts_with("scripts/") || bytes.starts_with(b"#!")
-        })
+        .filter(|(rel, bytes)| skill_security::script(rel, bytes, executables.contains(*rel)))
         .map(|(rel, _)| rel.as_str())
         .collect();
     if !runnable.is_empty() {
@@ -1532,6 +1574,31 @@ fn create_private_dir(dir: &Path) -> Result<(), String> {
         .map_err(|_| "cannot create a private staging folder".to_string())
 }
 
+// Do not let an older download prune a more recent local preview.
+static PREVIEW_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// User-initiated network operation, outside the mutation lock. The response is
+/// staged under the same one-time manifest as a local source.
+#[tauri::command(async)]
+pub fn preview_github_skill_import(url: String) -> Result<SkillImportPreview, String> {
+    static FETCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _fetch = FETCH
+        .try_lock()
+        .map_err(|_| "A GitHub preview is already running.")?;
+    let request = PREVIEW_SEQUENCE
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        .wrapping_add(1);
+    let inputs = github::download(url.trim())?;
+    let _mutation = crate::mutation_lock::acquire()?;
+    if PREVIEW_SEQUENCE.load(std::sync::atomic::Ordering::SeqCst) != request {
+        return Err("Another skill preview took its place.".into());
+    }
+    let root = workspace_target_for_write().map_err(|_| "Data folder unavailable.")?;
+    let home = crate::agent_targets::home_dir()?;
+    let names = taken_names(&sources_for(&root)?)?;
+    stage_preview(root, home, names, inputs, Vec::new())
+}
+
 /// Copies the source into private staging, validates the copy and lists what it holds, with a
 /// one-time token for [`commit_skill_import`]. Nothing is published; nothing of the source is
 /// followed through a link, run or changed.
@@ -1540,11 +1607,15 @@ pub fn preview_skill_import(paths: Vec<String>) -> Result<SkillImportPreview, St
     if paths.is_empty() || paths.len() > MAX_SOURCE_PATHS {
         return Err(format!("give 1 to {MAX_SOURCE_PATHS} paths"));
     }
+    if paths.iter().any(|p| p.contains("://")) {
+        return Err("Use the GitHub option for a public repository URL.".into());
+    }
     let _mutation = crate::mutation_lock::acquire()?;
     let root = workspace_target_for_write()
         .map_err(|_| "data folder is unavailable or unsafe".to_string())?;
     let home =
         crate::agent_targets::home_dir().map_err(|_| "home folder is unavailable".to_string())?;
+    PREVIEW_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let sources = sources_for(&root)?;
     let names = taken_names(&sources)?;
     let shown_home = home.canonicalize().unwrap_or_else(|_| home.clone());
@@ -1608,6 +1679,44 @@ pub fn preview_skill_import(paths: Vec<String>) -> Result<SkillImportPreview, St
         return Err(format!("more than {MAX_CANDIDATES} skills at once"));
     }
 
+    let inputs = local_inputs(found, &shown_home);
+    stage_preview(root, home, names, inputs, problems)
+}
+
+fn local_inputs(found: Vec<Found>, shown_home: &Path) -> Vec<Input> {
+    found
+        .into_iter()
+        .map(|item| Input {
+            kind: item.kind,
+            source: crate::skill_loads::display_path(&item.path, shown_home),
+            folder: if item.kind == SourceKind::File {
+                None
+            } else {
+                item.path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_owned)
+            },
+            scan: scan_skill(&item),
+        })
+        .collect()
+}
+
+struct Input {
+    kind: SourceKind,
+    source: String,
+    folder: Option<String>,
+    scan: Scan,
+}
+
+fn stage_preview(
+    root: PathBuf,
+    home: PathBuf,
+    names: Names,
+    found: Vec<Input>,
+    problems: Vec<String>,
+) -> Result<SkillImportPreview, String> {
+    let definitions = crate::skill_definitions::load(&root)?;
     crate::safe_filesystem::create_private_root_directory_all_no_symlinks(&root)
         .map_err(|_| "cannot create the data folder safely".to_string())?;
     let staging = staging_root(&root);
@@ -1617,7 +1726,7 @@ pub fn preview_skill_import(paths: Vec<String>) -> Result<SkillImportPreview, St
     let stage = staging.join(format!(".new-{}", nonce()?));
     create_private_dir(&stage)?;
 
-    let result = stage_candidates(&root, &shown_home, &names, &found, &stage);
+    let result = stage_candidates(&root, &names, &found, &stage, &definitions);
     let (candidates, staged) = match result {
         Ok(done) => done,
         Err(error) => {
@@ -1649,7 +1758,7 @@ pub fn preview_skill_import(paths: Vec<String>) -> Result<SkillImportPreview, St
         .map_err(|_| "cannot record the staged skills".to_string())?;
         let token = crate::setup_transaction::issue_preview_token(
             &root,
-            &fingerprint(&manifest)?,
+            &fingerprint(&manifest, &definitions)?,
             PreviewPurpose::SkillImport,
             &[],
         )?;
@@ -1671,31 +1780,34 @@ pub fn preview_skill_import(paths: Vec<String>) -> Result<SkillImportPreview, St
     }
 }
 
-fn fingerprint(manifest: &[u8]) -> Result<String, String> {
-    crate::setup_transaction::stable_fingerprint(&[crate::stable_digest::bytes(manifest)])
+fn fingerprint(
+    manifest: &[u8],
+    definitions: &crate::skill_definitions::Definitions,
+) -> Result<String, String> {
+    crate::setup_transaction::stable_fingerprint(&[
+        crate::stable_digest::bytes(manifest),
+        definitions.identity.clone(),
+    ])
 }
 
 fn stage_candidates(
     root: &Path,
-    home: &Path,
     names: &Names,
-    found: &[Found],
+    found: &[Input],
     stage: &Path,
+    definitions: &crate::skill_definitions::Definitions,
 ) -> Result<(Vec<ImportCandidate>, Vec<StagedCandidate>), String> {
     let mut candidates = Vec::new();
     let mut staged = Vec::new();
     let mut claimed: BTreeMap<String, usize> = BTreeMap::new();
     for (index, item) in found.iter().enumerate() {
         let key = index.to_string();
-        let scan = scan_skill(item);
-        let folder = match item.kind {
-            SourceKind::File => None,
-            _ => item.path.file_name().and_then(|name| name.to_str()),
-        };
+        let scan = &item.scan;
+        let folder = item.folder.as_deref();
         let mut candidate = ImportCandidate {
             key: key.clone(),
             kind: item.kind,
-            source: crate::skill_loads::display_path(&item.path, home),
+            source: item.source.clone(),
             name: folder.unwrap_or_default().to_string(),
             description: String::new(),
             license: String::new(),
@@ -1780,6 +1892,12 @@ fn stage_candidates(
         candidate.skill_md = inspected.skill_md;
         let tree = SkillTree { files, executables };
         candidate.digest = tree_digest(&tree);
+        for bytes in tree.files.values() {
+            if let Err(problem) = definitions.check(&crate::stable_digest::bytes(bytes)) {
+                candidate.problems.push(problem);
+                break;
+            }
+        }
         if candidate.problems.is_empty() {
             // The checks the pack reader applies, on the copy itself.
             if let Err(error) = crate::skill_discovery::skill_support_files(&dir) {
@@ -2064,6 +2182,7 @@ pub(crate) fn import_origins(root: &Path) -> Result<Vec<(String, String, bool)>,
             None => source.to_string(),
         },
         SourceKind::Folder | SourceKind::Collection => source.to_string(),
+        SourceKind::Github => String::new(),
     };
     // Oldest first: the kept origins, then the events in order, then the imports in place.
     let in_order: Vec<(String, String)> = document
@@ -2080,6 +2199,11 @@ pub(crate) fn import_origins(root: &Path) -> Result<Vec<(String, String, bool)>,
                 .iter()
                 .map(|(name, record)| (folder(&record.source, record.kind), name.clone())),
         )
+        .collect();
+    // A GitHub revision can never release a user-owned local original.
+    let in_order: Vec<_> = in_order
+        .into_iter()
+        .filter(|(path, _)| !path.is_empty() && !path.contains("://"))
         .collect();
     let latest: BTreeMap<&str, &str> = in_order
         .iter()
@@ -2297,10 +2421,11 @@ fn commit_staged(
         .map_err(|_| "invalid or expired preview token".to_string())?;
     let manifest = read_capped(&stage.join(MANIFEST_FILE), MAX_RECORD_BYTES)
         .map_err(|_| "invalid or expired preview token".to_string())?;
+    let definitions = crate::skill_definitions::load(root)?;
     crate::setup_transaction::validate_preview_token(
         token,
         root,
-        &fingerprint(&manifest)?,
+        &fingerprint(&manifest, &definitions)?,
         PreviewPurpose::SkillImport,
         &[],
     )?;
@@ -2402,6 +2527,12 @@ fn commit_staged(
                 .files
                 .insert("SKILL.md".to_string(), renamed.into_bytes());
         }
+        // Apply policy to exactly what will be published, including any renamed SKILL.md.
+        let mut report = skill_security::Report::default();
+        for (rel, bytes) in &files.files {
+            report.check(rel, bytes, files.executables.contains(rel))?;
+        }
+        definitions.check_report(&report)?;
         plan.push((
             candidate,
             final_name,
@@ -2673,6 +2804,11 @@ pub fn undo_last_import() -> Result<String, String> {
             if recorded != Some(&tree_digest(&files)) {
                 return Err("the backup of this import is not the copy it recorded".to_string());
             }
+            let mut report = skill_security::Report::default();
+            for (file, bytes) in &files.files {
+                report.check(file, bytes, files.executables.contains(file))?;
+            }
+            crate::skill_definitions::load(&root)?.check_report(&report)?;
             Some(files)
         }
         EventAction::Undo => return Err("there is no import to undo".to_string()),
@@ -2981,7 +3117,13 @@ mod tests {
             bundled: BTreeSet::new(),
             other_packs: BTreeMap::new(),
         };
-        let result = stage_candidates(&root, &base, &names, &found, &stage);
+        let result = stage_candidates(
+            &root,
+            &names,
+            &local_inputs(found, &base),
+            &stage,
+            &Default::default(),
+        );
         set_after_dir_check(None);
         let (candidates, staged) = result.expect("staged");
         assert_eq!(candidates.len(), 1);

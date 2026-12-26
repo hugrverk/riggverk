@@ -155,7 +155,7 @@ fn setup_target(settings: &settings::AppSettings) -> Result<(PathBuf, DataFolder
 
 /// The data folder a setup reads. Reads only: on an install made under the earlier names this is
 /// the earlier folder, in place.
-pub(super) fn setup_workspace_target_path() -> Result<PathBuf, String> {
+pub(crate) fn setup_workspace_target_path() -> Result<PathBuf, String> {
     setup_target(&settings::load()).map(|(path, _)| path)
 }
 
@@ -164,7 +164,7 @@ pub(super) fn setup_workspace_target_path() -> Result<PathBuf, String> {
 /// and the earlier state folder inside it too. Call it right after taking the mutation lock and
 /// before any write. A step that cannot be taken leaves the earlier layout in use and is reported
 /// in the diagnostics.
-pub(super) fn workspace_target_for_write() -> Result<PathBuf, String> {
+pub(crate) fn workspace_target_for_write() -> Result<PathBuf, String> {
     let (mut path, origin) = setup_target(&settings::load())?;
     // The bundle is read-only. A data folder that is the bundle (or inside it) is never renamed
     // into; the install refuses it later, as it always did.

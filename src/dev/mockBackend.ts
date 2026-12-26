@@ -2502,6 +2502,23 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         skipped: path.includes("partial") ? [".agents/rules"] : [], more_matches: false,
       };
     }
+    case "get_skill_definitions":
+      return { builtin: 9, additional: 0, revision: 0, verification_available: false };
+    case "preview_skill_definitions":
+      if (!arg<string>(args, "document")) throw new Error("Missing definition list.");
+      throw new Error("Signature verification requires the desktop app.");
+    case "apply_skill_definitions":
+      if (!arg<string>(args, "document") || !arg<string>(args, "token")) throw new Error("Missing definition review.");
+      throw new Error("Signature verification requires the desktop app.");
+    case "get_skill_security":
+      await delay(240);
+      return scenario === "error" ? unavailable() : {
+        skipped: 0,
+        copies: [
+          { path: "~/.agents/skills/diagnose", matches_bundle: true, blocked: false, different: false, incomplete: false, findings: [] },
+          { path: "~/.claude/skills/git-context", matches_bundle: false, blocked: false, different: false, incomplete: false, findings: ["Script or executable · scripts/collect.sh"] },
+        ],
+      };
     case "get_effective_skill_loads":
       await delay(120);
       return scenario === "error" ? unavailable() : effectiveSkillLoads(arg<number | null>(args, "opencodeMajor"));
@@ -2896,6 +2913,19 @@ function mockCommitImport(token: string, selection: string[], renames: Record<st
 
 async function handleSkillImport(cmd: string, args: Args): Promise<unknown> {
   switch (cmd) {
+    case "preview_github_skill_import": {
+      await delay(350);
+      const url = arg<string>(args, "url");
+      const match = /^https:\/\/github\.com\/([a-z0-9_-]+\/[a-z0-9_.-]+)(?:\/tree\/[a-z0-9_.-]+\/(?:skills\/)?([a-z0-9_-]+))?\/?$/i.exec(url);
+      if (!match) throw new Error("Use a public GitHub repository or skill folder URL.");
+      const name = match[2] ?? "review-helper";
+      const result = mockImportPreview([`~/Downloads/${name}`]);
+      for (const candidate of result.candidates) {
+        candidate.kind = "github";
+        candidate.source = `https://github.com/${match[1]}/tree/${"a".repeat(40)}/skills/${name}`;
+      }
+      return result;
+    }
     case "preview_skill_import":
       if (!workspaceIsValid()) return unavailable();
       await delay(350);

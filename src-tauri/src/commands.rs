@@ -93,8 +93,8 @@ pub(crate) use skill_import::import_origins;
 #[cfg(test)]
 pub(crate) use skill_import::renamed_skill_md;
 pub use skill_import::{
-    commit_skill_import, preview_skill_import, remove_imported_skill, set_imported_skill_routing,
-    undo_last_import,
+    commit_skill_import, get_skill_security, preview_github_skill_import, preview_skill_import,
+    remove_imported_skill, set_imported_skill_routing, undo_last_import,
 };
 pub use skills::{
     get_effective_skill_loads, list_skill_choices, list_skills, read_skill, set_bundled_selection,
@@ -103,3 +103,4 @@ pub use skills::{
 pub use workspace::{
     get_workspace_diagnostics, open_default_workspace_folder, reset_active_workspace_path,
 };
+pub(crate) use workspace::{setup_workspace_target_path, workspace_target_for_write};

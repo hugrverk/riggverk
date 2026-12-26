@@ -397,6 +397,7 @@ fn a_flagged_pack_skill_gets_its_own_review_line_naming_its_keys() {
     let flagged = std::collections::BTreeMap::from([(
         "deploy".to_string(),
         FlaggedSkill {
+            review: Vec::new(),
             pack: "team".to_string(),
             keys: vec![
                 PrivilegedKey {
@@ -598,6 +599,11 @@ fn restoring_a_skill_file_from_its_backup_restores_the_execute_bit() {
             "{rel}: {restored:o}"
         );
         assert_eq!(restored & 0o022, 0, "{rel}: never group or world writable");
+        fs::write(&backed_up, "Riggverk inert deny-list fixture").unwrap();
+        assert!(checked_skill_backup(&op, &backup_dir, &ws)
+            .unwrap_err()
+            .contains("known malicious"));
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "before");
     }
     let _ = fs::remove_dir_all(&base);
 }

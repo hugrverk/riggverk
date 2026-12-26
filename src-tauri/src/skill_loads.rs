@@ -80,7 +80,7 @@ pub enum SkillLoadFlag {
     WinnerNondeterministic,
     /// There is no single verified order across versions or clients.
     PrecedenceUnknown,
-    /// OpenCode, Copilot, Pi or Kilo with several byte-identical copies: noisy in a log or a
+    /// OpenCode, Copilot, Pi or Kilo with several matching SKILL.md files: noisy in a log or a
     /// diagnostic at most, harmless, so information only and no warning
     DuplicateIdentical,
     /// Cursor may list every copy; not verified for every Cursor version
@@ -192,7 +192,7 @@ impl FolderPaths {
         )
     }
 
-    fn get(&self, folder: ReadFolder) -> Option<&Path> {
+    pub(crate) fn get(&self, folder: ReadFolder) -> Option<&Path> {
         self.0.get(&folder).map(PathBuf::as_path)
     }
 }

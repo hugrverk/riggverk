@@ -642,7 +642,44 @@
 
 dialog.app-modal.lib-import { width: min(760px, calc(100vw - 32px)); }
 
-.lib-import-body { display: grid; gap: var(--sp-2); }
+.lib-import-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+.lib-security-summary { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.lib-import-picked { margin-right: auto; }
+.lib-import .tbtn[aria-pressed="true"] {
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--text-muted);
+  font-weight: 600;
+}
+.lib-import-candidate .lib-row-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  user-select: text;
+}
+.lib-import-candidate .lib-row-path strong { display: block; font-family: var(--font-sans); }
+.lib-definitions .tbtn-row { flex-wrap: wrap; }
+.lib-definitions .tbtn-row:not(:empty) { margin: var(--sp-2) 0; }
+.lib-review-level { font-size: var(--fs-sm); margin-left: auto; }
+.lib-review-level[data-level="blocked"], .lib-security-warning { color: var(--fix); }
+.lib-review-level[data-level="review"] { color: var(--text-heading); }
+.lib-import-name { overflow-wrap: anywhere; min-width: 0; }
+.lib-import :is(input[type="checkbox"], summary):focus-visible, .lib-skill-security summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.lib-import :is(summary, .lib-import-name), .lib-skill-security summary { cursor: pointer; min-height: 24px; }
+.lib-skill-security {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--sp-3);
+  margin-bottom: var(--sp-3);
+  overflow-wrap: anywhere;
+
+  summary { padding: var(--sp-1) 0; color: var(--text-heading); }
+  ul { margin: 0; padding: 0; list-style: none; }
+  li { display: grid; gap: var(--sp-1); padding: var(--sp-2); border-top: 1px solid var(--border); }
+  code { font-size: var(--fs-sm); }
+}
+
 .app-modal-body.lib-import-body p { margin: 0; }
 
 .lib-import-drop {

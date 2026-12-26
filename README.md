@@ -238,7 +238,9 @@ Overrides are honored in release builds too. Use them with a temporary `HOME` wh
 - Config and rules merges preserve user-owned content or refuse unsafe writes with zero mutation.
 - Credential-bearing files and unrelated personal files are outside the workspace contract.
 - Python generators and merge scripts run from the bundled copy, never from the workspace.
-- The app itself makes network requests only for app updates: the check runs only after you turned on "Check daily" or chose Check for Updates, and a download starts only after you reviewed the new version and pressed Download and restart. Updates must carry the release key's signature. The agents' own tools, such as the Playwright MCP entry that runs `npx`, use the network on their own terms.
+- Library → Packs → Import skills… accepts a local folder or a public GitHub URL. Preview from GitHub uses anonymous HTTPS to api.github.com, pins the commit and checks each file before import. Confirm the owner and revision yourself. Select remote skills explicitly, then review the separate Update plan. No cloning, login or execution of downloaded scripts.
+- Built-in file blocks can be extended with a signed, local list under Library → Packs → Signed skill definitions. This is a skill installation check, not a general malware scan. See [Skill security](docs/SECURITY_MODEL.md#local-skill-security).
+- For app updates the check runs only after you turned on "Check daily" or chose Check for Updates, and a download starts only after you reviewed the new version and pressed Download and restart. Updates must carry the release key's signature. The agents' own tools, such as the Playwright MCP entry that runs `npx`, use the network on their own terms.
 - Each harness page has a read-only `security` group: it reads named permission and sandbox keys of that harness's global config in memory, shows no values, and never reports a setup as secure. What Riggverk enforces per harness and what stays up to you is in the bundled Security Baseline (Library, Docs; `resources/default-workspace/docs/SECURITY_BASELINE.md`).
 
 See `docs/SECURITY_MODEL.md` for the full boundaries.

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { DiffView } from "../../components/DiffView";
 import { StateMark } from "../../ui/StatePill";
 import { TButton } from "../../ui/TButton";
@@ -8,7 +9,8 @@ import { RoutingField, type RoutingValue } from "./RoutingField";
 import {
   canImport,
   changeDiff,
-  cloneCommand,
+  reviewLabels,
+  reviewState,
   formatSize,
   IMPORT_DESTINATION,
   importNameProblem,
@@ -36,8 +38,6 @@ interface ImportSkillDialogProps {
   skills: readonly SkillSummary[];
   /** Disabled skills, so a collision with a disabled bundled skill explains its reserved name instead of calling it active. */
   skillChoices?: SkillChoices | null;
-  /** The packs folder, as `~/...`, for the `git clone` hint. */
-  packsFolder: string;
   /** The imported pack's routing lines, so an import in place starts from the skill's current line. */
   routingLines?: readonly string[];
   onPreview: (paths: string[]) => Promise<SkillImportPreview>;
@@ -66,11 +66,12 @@ function renameNote(candidate: ImportCandidate, name: string, shadowed: boolean,
  * rendered) and, for an import in place, the diff. Import publishes exactly that copy into pack:imported; nothing
  * reaches an agent before the next Update. A modal `<dialog>` like "Edit as my copy".
  */
-export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = null, packsFolder, routingLines = [], onPreview, onCommit, onDone, onClose }: ImportSkillDialogProps) {
+export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = null, routingLines = [], onPreview, onCommit, onDone, onClose }: ImportSkillDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const headingId = useId();
   const statusId = useId();
+  const [github, setGithub] = useState(false);
   const [path, setPath] = useState("");
   const [preview, setPreview] = useState<SkillImportPreview | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -86,17 +87,28 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
     inputRef.current?.focus();
   }, []);
 
-  const runPreview = async (paths: string[]) => {
+  function changeSource(remote: boolean, value: string) {
+    requestRef.current++;
+    setBusy(null);
+    setPreview(null);
+    setError(null);
+    setGithub(remote);
+    setPath(value);
+  }
+
+  const runPreview = async (paths: string[], remote = github) => {
     if (paths.length === 0 || busy === "import") return;
     const request = ++requestRef.current;
     setBusy("preview");
     setError(null);
     setPreview(null);
     try {
-      const shown = await onPreview(paths);
+      const shown = remote
+        ? await invoke<SkillImportPreview>("preview_github_skill_import", { url: paths[0] })
+        : await onPreview(paths);
       if (request !== requestRef.current) return;
       setPreview(shown);
-      const importable = shown.candidates.filter(canImport);
+      const importable = shown.candidates.filter(candidate => reviewState(candidate) === "clear");
       setSelected(new Set(importable.map(candidate => candidate.key)));
       setRouting({});
       setRenames({});
@@ -110,8 +122,12 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
   // A drop previews what was dropped; the path field shows it when it was one item.
   useEffect(() => {
     if (!dropped || dropped.paths.length === 0) return;
-    setPath(dropped.paths.length === 1 ? dropped.paths[0]! : "");
-    void runPreview(dropped.paths);
+    if (busy === "import") return;
+    const value = dropped.paths.length === 1 ? dropped.paths[0]! : "";
+    const remote = value.startsWith("https://github.com/");
+    changeSource(remote, value);
+    // Re-importing a saved URL needs an explicit network action, too.
+    if (!remote) void runPreview(dropped.paths, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dropped?.seq]);
 
@@ -126,6 +142,9 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
   };
 
   const candidates = preview?.candidates ?? [];
+  const levels = Object.keys(reviewLabels) as (keyof typeof reviewLabels)[];
+  const grouped = levels.map(level => ({ level, items: candidates.filter(c => reviewState(c) === level) }));
+  const summary = grouped.filter(g => g.items.length).map(g => `${g.items.length} ${reviewLabels[g.level].toLowerCase()}`).join(" · ");
   const nameOf = (candidate: ImportCandidate) => renames[candidate.key] ?? candidate.name;
   const problemOf = (candidate: ImportCandidate) => {
     if (candidate.collision !== "bundled" && renames[candidate.key] === undefined) return "";
@@ -141,11 +160,11 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
     !skills.some(skill => skill.packState === "active" && skill.name === name);
   // Under a bundled skill's name the import stays behind it until "Use mine…", so it takes no "Use when" line yet.
   const shadowed = (candidate: ImportCandidate) => isBundledName(nameOf(candidate), skills) && !importInUse(nameOf(candidate), skills);
-  // Until the field is touched, a skill keeps the line it has, or starts from the suggestion in its description.
+  // Until the field is touched, a skill keeps the line it has, with new suggestions always off.
   const routingOf = (candidate: ImportCandidate): RoutingValue => {
     const own = ownWhen(routingLines, nameOf(candidate));
     const suggestion = suggestWhen(candidate.description, nameOf(candidate));
-    return routing[candidate.key] ?? { checked: own !== null || suggestion !== "", when: own ?? suggestion };
+    return routing[candidate.key] ?? { checked: own !== null, when: own ?? suggestion };
   };
   const routingProblem = (candidate: ImportCandidate) => {
     const value = routingOf(candidate);
@@ -192,7 +211,7 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
     });
 
   const statusText =
-    busy === "preview" ? "Reading and copying the skill…" : busy === "import" ? "Importing…" : preview ? `${candidates.length === 1 ? "1 skill" : `${candidates.length} skills`} found.` : "";
+    busy === "preview" ? (github ? "Reading the public revision from GitHub…" : "Checking files locally…") : busy === "import" ? "Importing…" : preview ? `${candidates.length === 1 ? "1 skill" : `${candidates.length} skills`} found.` : "";
 
   return (
     <dialog
@@ -208,13 +227,19 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
     >
       <form onSubmit={event => void submit(event)}>
         <div className="app-modal-header">
-          <h2 id={headingId} className="app-modal-title">Import skill</h2>
+          <h2 id={headingId} className="app-modal-title">{preview ? "Review skills" : "Import skills"}</h2>
         </div>
         <div className="app-modal-body lib-import-body">
-          <div className={`lib-import-drop${dragging ? " is-over" : ""}`}>
-            {dragging ? "Release to preview" : "Drop a skill folder, a SKILL.md or a folder of skills onto this window."}
+          <div className="tbtn-row" role="group" aria-label="Import source">
+            <TButton keys={[]} pressed={!github} disabled={busy !== null} onClick={() => github && changeSource(false, "")}>Local files</TButton>
+            <TButton keys={[]} pressed={github} disabled={busy !== null} onClick={() => !github && changeSource(true, "")}>GitHub</TButton>
           </div>
-          <label className="lib-label" htmlFor={`${headingId}-path`}>Or give its path</label>
+          {github && <p className="lib-dim">Public repositories only. Preview sends the repository and revision to GitHub. No sign-in, cloning or script execution.</p>}
+          {!github && !preview && <div className={`lib-import-drop${dragging ? " is-over" : ""}`}>
+            {dragging ? "Release to preview" : "Drop a skill folder, a SKILL.md or a folder of skills onto this window."}
+            <p className="lib-dim">Files stay on this device. Nothing in the pack runs during inspection.</p>
+          </div>}
+          <label className="lib-label" htmlFor={`${headingId}-path`}>{github ? "GitHub repository or skill folder URL" : preview ? "Source path" : "Or give its path"}</label>
           <div className="lib-import-path">
             <input
               id={`${headingId}-path`}
@@ -222,10 +247,11 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
               className="lib-input lib-mono"
               type="text"
               value={path}
-              placeholder="~/Downloads/my-skill"
+              placeholder={github ? "https://github.com/owner/repo/tree/main/skills/name" : "~/Downloads/my-skill"}
               autoComplete="off"
               spellCheck={false}
-              onChange={event => setPath(event.target.value)}
+              disabled={busy === "import"}
+              onChange={event => changeSource(github, event.target.value)}
               onKeyDown={event => {
                 if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
                 event.preventDefault();
@@ -233,10 +259,14 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
               }}
             />
             <TButton keys={[]} onClick={() => void runPreview([path.trim()].filter(Boolean))} disabled={path.trim() === "" ? "give a path first" : busy !== null}>
-              Preview
+              {github ? "Preview from GitHub" : "Preview"}
             </TButton>
           </div>
-          <p id={statusId} className="lib-dim" role="status">{statusText}</p>
+          <div id={statusId} className="lib-security-summary" role="status" aria-atomic="true">
+            {statusText && <strong>{statusText}</strong>}
+            {summary && <span>{summary}</span>}
+          </div>
+          {candidates.length > 0 && <p className="lib-dim">Local checks cover known file hashes, scripts and instruction patterns. They can miss threats. Review the source before importing.</p>}
           {error && <p className="lib-newdoc-error" role="alert">{error}</p>}
           {preview && preview.problems.length > 0 && (
             <ul className="lib-import-problems" aria-label="Not imported">
@@ -246,7 +276,7 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
           {candidates.length > 0 && (
             <fieldset className="lib-import-candidates">
               <legend className="lib-label">Skills found</legend>
-              {candidates.map(candidate => (
+              {grouped.flatMap(group => group.items).map(candidate => (
                 <CandidateView
                   key={candidate.key}
                   candidate={candidate}
@@ -267,12 +297,10 @@ export function ImportSkillDialog({ dropped, dragging, skills, skillChoices = nu
             </fieldset>
           )}
           <p className="lib-import-dest">{IMPORT_DESTINATION}</p>
-          <p className="lib-dim">
-            From GitHub: the app fetches nothing. Clone the repository into your packs folder in a terminal, and its skills
-            show up as a pack: <code className="lib-mono">{cloneCommand(packsFolder)}</code>
-          </p>
+          {github && !preview && <p className="lib-dim">Use a full commit ID in place of the branch to review a specific revision. Never paste access tokens.</p>}
         </div>
         <div className="app-modal-footer">
+          <span className="lib-import-picked" role="status">{preview && (picked.length ? `${picked.length} selected` : "No skills selected")}</span>
           <span className="tbtn-row">
             <TButton keys={[]} onClick={close} disabled={busy === "import" ? "importing" : false}>Cancel</TButton>
             <button type="submit" className="tbtn tbtn-primary" aria-disabled={!ready || undefined}>
@@ -309,6 +337,7 @@ function CandidateView({ candidate, open, checked, name, nameProblem, shadowed, 
   const id = useId();
   const importable = canImport(candidate);
   const flags = orderedFlags(candidate.flags);
+  const level = reviewState(candidate);
   const renaming = candidate.collision === "bundled";
   const statusLabel =
     candidate.status === "new" && candidate.collision === "bundled" && candidateBundledDisabled
@@ -325,13 +354,14 @@ function CandidateView({ candidate, open, checked, name, nameProblem, shadowed, 
           type="checkbox"
           checked={checked && importable}
           disabled={!importable || disabled}
-          aria-describedby={`${id}-status`}
+          aria-describedby={`${id}-level ${id}-status`}
           onChange={event => onToggle(event.target.checked)}
         />
         <label htmlFor={`${id}-check`} id={`${id}-name`} className="lib-import-name">{candidate.name || candidate.source}</label>
+        <strong className="lib-review-level" data-level={level} id={`${id}-level`}>{reviewLabels[level]}</strong>
         <span id={`${id}-status`} className="lib-tag">{statusLabel}</span>
       </div>
-      <div className="lib-row-path">{candidate.source}</div>
+      <div className="lib-row-path">{candidate.kind === "github" && <strong>Verify the owner and pinned commit</strong>}{candidate.source}</div>
       {candidate.description && <p className="lib-import-desc">{candidate.description}</p>}
       {candidate.problems.length > 0 && (
         <ul className="lib-import-problems" aria-label={`Why ${candidate.name || "it"} cannot be imported`}>
@@ -339,7 +369,7 @@ function CandidateView({ candidate, open, checked, name, nameProblem, shadowed, 
         </ul>
       )}
       {flags.length > 0 && (
-        <ul className="lib-import-flags" aria-label={`What ${candidate.name} does without asking`}>
+        <ul className="lib-import-flags" aria-label={`Review findings for ${candidate.name}`}>
           {flags.map(flag => (
             <li key={`${flag.kind}:${flag.label}`}>
               <StateMark state="fix" />
@@ -375,7 +405,10 @@ function CandidateView({ candidate, open, checked, name, nameProblem, shadowed, 
         <p className="lib-dim">A Use when line can be added after you pick Use mine… on its row.</p>
       )}
       {checked && importable && !shadowed && (
-        <RoutingField name={name} suggestion={suggestWhen(candidate.description, name)} value={routing} onChange={onRouting} disabled={disabled} />
+        <div>
+          <RoutingField name={name} suggestion={suggestWhen(candidate.description, name)} value={routing} onChange={onRouting} disabled={disabled} />
+          {routing.checked && <p className="lib-dim">The next Update proposes this instruction in every enabled agent’s rules.</p>}
+        </div>
       )}
       {candidate.files.length > 0 && (
         <details className="lib-import-details" open={open}>

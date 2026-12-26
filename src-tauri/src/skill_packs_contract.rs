@@ -1574,8 +1574,8 @@ mod tests {
         assert!(!plan.operations.is_empty());
         assert_eq!(reads, 1, "a preview read the catalog {reads} times");
 
-        // An apply reads once per stage (the fingerprint check, the plan it applies, the run with
-        // its preflight), however many artifacts there are.
+        // The fingerprint check, plan and writes share one inspected catalog. Replanning
+        // from the live pack could introduce a file the user never reviewed.
         let before = crate::skill_sources::reads::total();
         let result = apply_setup(
             vec![surface_name(SetupSurfaceId::Skills)],
@@ -1586,7 +1586,7 @@ mod tests {
         .expect("apply_setup");
         let reads = crate::skill_sources::reads::total() - before;
         assert!(result.success, "install: {}", result.message);
-        assert_eq!(reads, 3, "an apply read the catalog {reads} times");
+        assert_eq!(reads, 1, "an apply read the catalog {reads} times");
     }
 
     #[test]
@@ -3158,6 +3158,23 @@ mod tests {
         );
         assert_eq!(env.pending(), vec![], "nothing writes over the pack's copy");
         assert_eq!(installed_tdd(&env), packs_copy);
+    }
+
+    #[test]
+    fn corrupt_skill_definitions_never_prevent_removal() {
+        let env = bundle_installed_beside_a_pack_tdd("definitions-uninstall");
+        prefer_pack_skill(CHOSEN.into(), Some("mine".into())).unwrap();
+        assert!(env.apply().success);
+        let path = crate::workspace_layout::state_file(&env.ws, "skill-definitions.json");
+        fs::write(&path, "invalid").unwrap();
+        assert!(crate::skill_definitions::load(&env.ws).is_err());
+        let plan = preview_uninstall().unwrap();
+        let result = apply_uninstall(plan.plan_fingerprint, plan.preview_token).unwrap();
+        assert!(result.success, "{}", result.message);
+        assert!(!env
+            .path(&file_of(SkillRoot::Claude, CHOSEN, "SKILL.md"))
+            .exists());
+        assert_eq!(fs::read_to_string(path).unwrap(), "invalid");
     }
 
     #[test]

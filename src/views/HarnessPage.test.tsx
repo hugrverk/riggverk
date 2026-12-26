@@ -1172,8 +1172,8 @@ describe("HarnessPage skill loads", () => {
     const rows = labels(runtime(opencode));
     expect(rows).not.toContain("skills");
     expect(rows.indexOf("skill loads")).toBe(rows.indexOf("agents") + 1);
-    // Identical copies are information: not a warning.
-    expect(facts(runtime(opencode))["skill loads"]).toBe("1 skill · 1 with identical copies");
+    // Matching SKILL.md files are information: not a warning.
+    expect(facts(runtime(opencode))["skill loads"]).toBe("1 skill · 1 with matching SKILL.md files");
     expect(valueOf("skill loads", runtime(opencode)).className).not.toContain("c-warn");
   });
 });
