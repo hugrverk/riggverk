@@ -2,9 +2,9 @@
 
 ## Project inspection
 
-Project health is opt-in. The renderer supplies an absolute folder path or a path under the home directory. The read-only command accepts no list of arbitrary files. It checks fixed rule names and bounded skill and rule folders. Only relative names, sizes, line references and diagnostic flags return to the window. It does not evaluate configuration, load plugins, follow imports, modify ownership records or run a harness. The app keeps no project history. See [Project health](PROJECT_HEALTH.md) for limits and default paths.
+Project health is opt-in. The renderer supplies an absolute folder path or a path under the home directory. An optional relative working folder selects a chain inside that root. The command opens each component through the existing guarded directory reader before scanning. It accepts no list of arbitrary files. It checks fixed rule names and bounded skill and rule folders. Only relative names, sizes, line references and diagnostic flags return to the window. It does not evaluate configuration, load plugins, follow imports, modify ownership records or run a harness. The app keeps no project history. See [Project health](PROJECT_HEALTH.md) for limits and default paths.
 
-Client evidence compares a pasted excerpt in the webview. No command reads the clipboard. The paste handler prevents insertion, accepts at most 256 lines and 65,536 characters, and keeps only known names and counts in the current comparison. Results are derived from supplied data. They are never used as proof of file ownership or authority to write.
+Client evidence compares a pasted excerpt in the webview. No command reads the clipboard. The paste handler prevents insertion, accepts at most 256 lines and 65,536 characters, and keeps only known names, fixed source and coverage labels, and counts in the current comparison. Pasted paths, descriptions, unknown names and unrecognized source labels are discarded. Results are derived from supplied data. They are never used as proof of file ownership or authority to write.
 
 ## Core principles
 

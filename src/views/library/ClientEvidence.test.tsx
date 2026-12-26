@@ -13,14 +13,22 @@ it("prevents paste insertion, replaces results and clears the local comparison",
   expect(paste("### Available skills\n- diagnose: omitted (file: r0/diagnose/SKILL.md)\n- other: (file: r1/other/SKILL.md)")).toBe(false);
   expect(field).toHaveValue("");
   const status = screen.getByRole("status");
-  expect(status).toHaveTextContent("Installed 0 · Discovered 1 · Verified 1");
+  expect(status).toHaveTextContent("Installed 0 · Matched 1 · Global matches 0");
+  expect(status).toHaveTextContent("Source unknown for 1");
   expect(screen.getByText("No global copy observed · diagnose")).toBeVisible();
   expect(document.body).not.toHaveTextContent(/omitted|r0|other/);
+  paste("not-in-catalog");
+  expect(status).toHaveTextContent("Matched 0");
+  expect(screen.getByText(/1 unique name hidden/)).toBeVisible();
+  expect(document.body).not.toHaveTextContent("not-in-catalog");
   paste("unrelated prose");
   expect(status).toHaveTextContent("Unrecognized excerpt");
+  expect(field).toBeInvalid();
+  expect(field).toHaveAccessibleDescription(/Unrecognized excerpt/);
   expect(document.body).not.toHaveTextContent(/diagnose|unrelated prose/);
   fireEvent.click(screen.getByRole("button", { name: "Clear comparison" }));
   expect(status).toBeEmptyDOMElement();
+  expect(field).toBeValid();
   expect(field).toHaveFocus();
 });
 
@@ -34,7 +42,7 @@ it("keeps the matching name visible and groups a long list of unreported names",
   }} />);
   fireEvent.click(screen.getByText("Client evidence"));
   fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { getData: () => "diagnose" } });
-  expect(screen.getByText("In both · diagnose")).toBeVisible();
+  expect(screen.getByText("diagnose")).toBeVisible();
   const summary = screen.getByText("On disk, absent from excerpt · 4");
   expect(screen.getByRole("status")).not.toContainElement(summary);
   expect(summary.closest("details")).not.toHaveAttribute("open");

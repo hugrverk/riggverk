@@ -143,7 +143,7 @@ export function SkillPacks({ editor, choices, packs }: { editor: PackEditor; cho
             <ContextHealth agent={agent.id} catalog={catalog} selection={selection} draft={!!draft}
               budget={budgets[agent.id] ?? ""} onBudget={value => setBudgets(previous => ({ ...previous, [agent.id]: value }))} />
             {evidence && evidence.folders.length > 0 && evidence.folders.every(folder => !folder.note) &&
-              <ClientEvidence key={revision} agent={agent.id} harness={evidence} selected={selection.effective} />}
+              <ClientEvidence key={revision} agent={agent.id} harness={evidence} selected={selection.effective} catalog={catalog} />}
           </AgentSkills> : <>
             <div className="pack-heading"><h3>{source.label}</h3>
               {builtIn && !filter.trim() && names.length > 0 && <TButton keys={[]} disabled={busy} onClick={() => toggle(names)}>

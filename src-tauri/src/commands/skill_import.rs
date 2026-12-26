@@ -435,11 +435,24 @@ impl EntryMeta {
     }
 }
 
+// A Windows directory junction can redirect a child lookup without being a symlink.
+fn is_link_or_reparse_point(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
 impl EntryMeta {
     fn from_metadata(meta: &fs::Metadata) -> Self {
         let kind = meta.file_type();
         Self {
-            kind: if kind.is_symlink() {
+            kind: if is_link_or_reparse_point(meta) {
                 EntryKind::Link
             } else if kind.is_dir() {
                 EntryKind::Dir
@@ -470,7 +483,7 @@ pub(super) struct SourceDir {
 impl SourceDir {
     pub(super) fn inspect(path: &Path) -> std::io::Result<Self> {
         let meta = fs::symlink_metadata(path)?;
-        if !meta.is_dir() || meta.file_type().is_symlink() {
+        if !meta.is_dir() || is_link_or_reparse_point(&meta) {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
         Self::open_root(path, identity(&meta))
@@ -661,7 +674,7 @@ impl SourceDir {
 impl SourceDir {
     fn open_root(path: &Path, _seen: Identity) -> std::io::Result<Self> {
         let meta = fs::symlink_metadata(path)?;
-        if !meta.is_dir() || meta.file_type().is_symlink() {
+        if !meta.is_dir() || is_link_or_reparse_point(&meta) {
             return Err(std::io::Error::other("not a folder"));
         }
         Ok(Self {

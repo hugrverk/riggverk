@@ -2475,20 +2475,30 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "get_project_health": {
       const path = arg<string>(args, "path");
+      const working = arg<string | undefined>(args, "workingDir") ?? "";
+      const folders = ["", ...working.split("/").filter(Boolean).map((_, i, parts) => parts.slice(0, i + 1).join("/"))];
       await delay(110);
-      if (!path || path.includes("missing")) throw new Error("Cannot inspect folder");
-      if (path.includes("empty")) return { rules: [], skills: [], matches: [], skipped: [], more_matches: false };
+      if (!path || path.includes("missing") || working.includes("missing")) throw new Error("Cannot inspect folder");
+      if (path.includes("empty")) return { folders, rules: [], skills: [], matches: [], skipped: [], more_matches: false };
+      const match = { left_path: "AGENTS.md", right_path: "CLAUDE.md" };
       return {
+        folders,
         rules: [
           { path: "AGENTS.md", characters: 2120, bytes: 2140, lines: 38, imports_agents: false },
           { path: "CLAUDE.md", characters: 831, bytes: 834, lines: 16, imports_agents: false },
           { path: ".claude/rules/style.md", characters: 355, bytes: 355, lines: 7, imports_agents: false },
-        ],
+          ...(working ? [
+            { path: working + "/AGENTS.md", characters: 270, bytes: 270, lines: 6, imports_agents: false },
+            { path: working + "/AGENTS.override.md", characters: 144, bytes: 144, lines: 3, imports_agents: false },
+          ] : []),
+        ].map(rule => ({ ...rule, nonempty: true })),
         skills: [
           { path: ".agents/skills/diagnose/SKILL.md", name: "diagnose", characters: 142 },
           { path: ".claude/skills/check-build/SKILL.md", name: "check-build", characters: 96 },
+          ...(working ? [{ path: working + "/.agents/skills/diagnose/SKILL.md", name: "diagnose", characters: 72 }] : []),
         ],
-        matches: [{ left: 7, right: 3, opposite: false }, { left: 14, right: 9, opposite: true }],
+        matches: [{ ...match, left: 7, right: 3, opposite: false }, { ...match, left: 14, right: 9, opposite: true },
+          ...(working ? [{ ...match, right_path: working + "/AGENTS.override.md", left: 14, right: 2, opposite: true }] : [])],
         skipped: path.includes("partial") ? [".agents/rules"] : [], more_matches: false,
       };
     }
