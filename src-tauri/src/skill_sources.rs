@@ -67,6 +67,7 @@ pub fn valid_pack_name(name: &str) -> bool {
 /// One skill of the merged catalog and the pack it comes from (`None`: the bundle).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogSkill {
+    pub(crate) security: crate::skill_security::Report,
     pub skill: DiscoveredSkill,
     pub pack: Option<String>,
 }
@@ -141,7 +142,11 @@ impl SourceRoot for BundleOnly<'_> {
             .map(|skills| {
                 skills
                     .into_iter()
-                    .map(|skill| CatalogSkill { skill, pack: None })
+                    .map(|skill| CatalogSkill {
+                        skill,
+                        pack: None,
+                        security: Default::default(),
+                    })
                     .collect()
             })
             .map_err(|error| error.message().to_string())
@@ -201,6 +206,7 @@ pub enum PackSkillState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackSkillReport {
+    pub(crate) security: crate::skill_security::Report,
     pub name: String,
     /// Name of the skill's directory, which may differ from `name`.
     pub folder: String,
@@ -258,6 +264,7 @@ pub enum HeldState {
 /// The bundle and the packs of one data folder, read once.
 #[derive(Debug, Clone)]
 pub struct SkillSources {
+    pub(crate) definitions: Result<crate::skill_definitions::Definitions, String>,
     bundled: PathBuf,
     workspace_root: PathBuf,
     catalog: Result<Vec<CatalogSkill>, String>,
@@ -375,6 +382,7 @@ impl SkillSources {
         let catalog = BundleOnly(&bundled).catalog();
         let by_name = index_by_name(&catalog);
         Self {
+            definitions: Ok(Default::default()),
             workspace_root: bundled.clone(),
             bundled,
             catalog,
@@ -418,7 +426,8 @@ impl SkillSources {
         let preferred = crate::preferred_pack_skills::load(workspace_root);
         let no_choice = BTreeMap::new();
         let chosen = preferred.as_ref().unwrap_or(&no_choice);
-        let (packs, ignored) = scan_packs(workspace_root, &bundle_names, chosen);
+        let definitions = crate::skill_definitions::load(workspace_root);
+        let (packs, ignored) = scan_packs(workspace_root, &bundle_names, chosen, &definitions);
         // A chosen name whose pack skill is active.
         let active_choice = |name: &str| {
             chosen.get(name).filter(|pack| {
@@ -438,7 +447,11 @@ impl SkillSources {
                     skills
                         .into_iter()
                         .filter(|skill| !out.contains_key(&skill.name))
-                        .map(|skill| CatalogSkill { skill, pack: None })
+                        .map(|skill| CatalogSkill {
+                            skill,
+                            pack: None,
+                            security: Default::default(),
+                        })
                         .collect::<Vec<_>>()
                 })
                 .map_err(|error| error.message().to_string());
@@ -450,6 +463,7 @@ impl SkillSources {
                         }
                         if let Some(discovered) = &skill.discovered {
                             skills.push(CatalogSkill {
+                                security: skill.security.clone(),
                                 skill: discovered.clone(),
                                 pack: Some(pack.name.clone()),
                             });
@@ -524,6 +538,7 @@ impl SkillSources {
         let own_rules = crate::own_rules::load(workspace_root, home.as_deref());
         Self {
             bundled,
+            definitions,
             workspace_root: workspace_root.to_path_buf(),
             catalog,
             by_name,
@@ -623,6 +638,25 @@ impl SkillSources {
     /// Names of the held skills: not to be planned for removal.
     pub fn held_names(&self) -> HashSet<&str> {
         self.held.iter().map(|held| held.name.as_str()).collect()
+    }
+
+    /// Digest and mode of the same pack file that produced the security review.
+    pub(crate) fn checked_file(
+        &self,
+        file: &crate::artifact_registry::SkillFileRef,
+    ) -> Result<Option<&(String, bool)>, String> {
+        let Some(entry) = self
+            .find(file.skill.as_str())
+            .filter(|entry| entry.pack.is_some())
+        else {
+            return Ok(None);
+        };
+        entry
+            .security
+            .files
+            .get(file.rel.as_str())
+            .map(Some)
+            .ok_or_else(|| "The pack changed during review. Preview again.".into())
     }
 
     /// The pack the catalog takes the skill `name` from; `None` for a bundled skill.
@@ -759,6 +793,7 @@ pub(crate) mod failing_writes {
 
 /// A skill found in a pack before name conflicts are decided.
 struct Candidate {
+    security: crate::skill_security::Report,
     /// Directory name.
     label: String,
     /// The `name` the skill declares, when it could be read, valid or not.
@@ -770,6 +805,7 @@ fn scan_packs(
     workspace_root: &Path,
     bundle_names: &HashSet<String>,
     chosen: &BTreeMap<String, String>,
+    definitions: &Result<crate::skill_definitions::Definitions, String>,
 ) -> (Vec<PackReport>, Vec<(String, String)>) {
     let dir = packs_dir(workspace_root);
     let mut ignored = Vec::new();
@@ -828,7 +864,15 @@ fn scan_packs(
             ignored.push((name, format!("more than {MAX_PACKS} packs")));
             continue;
         }
-        let outcome = scan_pack(&dir.join(&name), workspace_root);
+        let outcome = definitions.as_ref().map_err(Clone::clone).and_then(|list| {
+            let mut candidates = scan_pack(&dir.join(&name), workspace_root)?;
+            for item in &mut candidates {
+                if let Err(problem) = list.check_report(&item.security) {
+                    item.outcome = Err(problem);
+                }
+            }
+            Ok(candidates)
+        });
         pending.push((name, outcome));
     }
 
@@ -923,6 +967,7 @@ fn report_candidate(
                 .declared_name
                 .unwrap_or_else(|| candidate.label.clone());
             return PackSkillReport {
+                security: candidate.security,
                 bundled_name: bundle_names.contains(&name),
                 name,
                 folder: candidate.label,
@@ -967,6 +1012,7 @@ fn report_candidate(
         }
     };
     PackSkillReport {
+        security: candidate.security,
         name: skill.name.clone(),
         folder: candidate.label,
         description: skill.description.clone(),
@@ -1095,6 +1141,7 @@ fn scan_pack(pack_dir: &Path, trusted_root: &Path) -> Result<Vec<Candidate>, Str
         }
         let Ok(subs) = sorted_dirs(&entry_path) else {
             candidates.push(Candidate {
+                security: Default::default(),
                 label: entry_name,
                 declared_name: None,
                 outcome: Err("cannot read the group folder".to_string()),
@@ -1117,6 +1164,7 @@ fn scan_pack(pack_dir: &Path, trusted_root: &Path) -> Result<Vec<Candidate>, Str
                 ));
             } else if crate::skill_discovery::has_deeper_skill_md(&sub_path) {
                 candidates.push(Candidate {
+                    security: Default::default(),
                     label: sub_name,
                     declared_name: None,
                     outcome: Err(
@@ -1206,6 +1254,7 @@ fn candidate(
     group: &str,
     check_nesting: bool,
 ) -> Candidate {
+    let mut security = crate::skill_security::Report::default();
     let mut declared_name = None;
     let outcome = (|| {
         if check_nesting && crate::skill_discovery::has_deeper_skill_md(skill_dir) {
@@ -1220,6 +1269,11 @@ fn candidate(
         let (name, description, mut targets) = metadata?;
         // As in Import skill: a pack is often a repository cloned from elsewhere.
         let text = crate::skill_discovery::read_skill_md_capped(skill_md)?;
+        security.check(
+            "SKILL.md",
+            text.as_bytes(),
+            crate::safe_filesystem::file_is_executable(skill_md)?,
+        )?;
         if text.contains(crate::skill_discovery::hides_or_reorders_text) {
             return Err(
                 "SKILL.md holds hidden Unicode tag or bidi override characters, which can hide or \
@@ -1258,8 +1312,16 @@ fn candidate(
                     "a supporting file the installer cannot represent: {rel}"
                 ));
             }
+            if crate::skill_security::private_path(&rel) {
+                return Err("A private file type cannot be installed".into());
+            }
             let bytes =
                 fs::read(skill_dir.join(&rel)).map_err(|e| format!("cannot read {rel}: {e}"))?;
+            security.check(
+                &rel,
+                &bytes,
+                crate::safe_filesystem::file_is_executable(&skill_dir.join(&rel))?,
+            )?;
             if crate::skill_discovery::file_hides_or_reorders_text(&bytes) {
                 return Err(crate::skill_discovery::support_file_hides_text(&rel));
             }
@@ -1270,6 +1332,7 @@ fn candidate(
     let declared_name =
         declared_name.or_else(|| crate::skill_discovery::declared_skill_name(skill_md));
     Candidate {
+        security,
         label: fallback_name.to_string(),
         declared_name,
         outcome,

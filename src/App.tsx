@@ -133,6 +133,7 @@ function AppShell() {
     onResetSkill,
     copySkillToPack,
     previewSkillImport,
+    reloadChangedPacks,
     commitSkillImport,
     setImportedSkillRouting,
     removeImportedSkill,
@@ -991,6 +992,7 @@ function AppShell() {
             onSetDecisionStyle={setDecisionStyle}
             ownRules={ownRules}
             onSetOwnRules={setOwnRules}
+            onDefinitionsChanged={reloadChangedPacks}
             onPreviewImport={previewSkillImport}
             onCommitImport={commitSkillImport}
             onSetImportedRouting={setImportedSkillRouting}

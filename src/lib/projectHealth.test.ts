@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { projectFlow, projectProfiles, type ProjectScan } from "./projectHealth";
 import { PRIMARY_AGENTS, type EffectiveSkillLoads } from "../types";
 
-const rule = (path: string) => ({ path, bytes: 42, characters: 41, lines: 4, imports_agents: false });
+const rule = (path: string) => ({ path, bytes: 42, characters: 41, lines: 4, nonempty: true, imports_agents: false });
 const scan: ProjectScan = {
+  folders: [""],
   rules: ["AGENTS.override.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".claude/rules/a.md"].map(rule),
   skills: [
     { path: ".agents/skills/alpha/SKILL.md", name: "diagnose", characters: 36 },
@@ -23,6 +24,34 @@ const loads: EffectiveSkillLoads = {
 };
 
 describe("project sources", () => {
+  it("uses the nearest override in its own folder and the full chain for Claude fallback", () => {
+    const nested = {
+      ...scan, folders: ["", "apps", "apps/web"],
+      rules: ["AGENTS.md", "apps/AGENTS.md", "apps/AGENTS.override.md", "apps/web/CLAUDE.md", "apps/web/AGENTS.md"].map(rule),
+      skills: [...scan.skills, { path: "apps/web/.agents/skills/alpha/SKILL.md", name: "diagnose", characters: 8 }],
+    };
+    const [codex, opencode, claude] = projectProfiles(nested, ["codex", "claude", "opencode"], null, loads, 2);
+    expect(codex.rules.map(r => r.path)).toEqual(["AGENTS.md", "apps/AGENTS.override.md", "apps/web/AGENTS.md"]);
+    expect(codex.levels[1].excluded[0].reason).toContain("apps/AGENTS.override.md");
+    expect(codex.overlaps).toHaveLength(2);
+    expect(opencode.rules.map(r => r.path)).toEqual(["AGENTS.md", "apps/AGENTS.md", "apps/web/AGENTS.md"]);
+    expect(opencode.skills[3].name).toBe("alpha");
+    expect(claude.rules.map(r => r.path)).toEqual(["apps/web/CLAUDE.md"]);
+    expect(claude.levels[0].excluded[0].reason).toContain("apps/web/CLAUDE.md");
+  });
+
+  it("distinguishes empty overrides, unreadable overrides and sibling imports", () => {
+    const nested = {
+      ...scan, folders: ["", "sub"], skipped: ["sub/AGENTS.override.md"],
+      rules: [rule("AGENTS.md"), { ...rule("AGENTS.override.md"), nonempty: false },
+        rule("sub/AGENTS.md"), { ...rule("sub/CLAUDE.md"), imports_agents: true }],
+    };
+    const [codex, claude] = projectProfiles(nested, ["claude", "codex"], null, null);
+    expect(codex.rules.map(r => r.path)).toEqual(["AGENTS.md"]);
+    expect(codex.levels[1].excluded[0].reason).toContain("Unconfirmed");
+    expect(claude.rules.map(r => r.path)).toEqual(["sub/AGENTS.md", "sub/CLAUDE.md"]);
+  });
+
   it("uses separate rule and skill candidates per client, with no global write targets", () => {
     const profiles = projectProfiles(scan, [...PRIMARY_AGENTS, "cursor"], null, loads, 2);
     expect(profiles.map(p => [p.id, p.rules.map(f => f.path), p.skills.map(s => s.name)])).toEqual([
@@ -49,6 +78,26 @@ describe("project sources", () => {
     expect(v1.overlaps.map(s => s.name)).toEqual(["diagnose"]);
     expect(v2.overlaps.map(s => s.name)).toEqual(["alpha", "alpha"]);
     expect(v2.skills[0].copies).toEqual([]);
+  });
+
+  it("only reports OpenCode 2 priority with complete scans and ranks native folders over compatibility copies", () => {
+    const global: EffectiveSkillLoads = {
+      harnesses: [{ harness: "opencode", folders: [{ folder: "open_code", path: "global", exists: true }],
+        skills: [{ name: "alpha", flags: [], winner: 0, copies: [
+          { path: "global/alpha", owner: "foreign", folder: "open_code", hash: "a", current: false },
+        ] }] }],
+      foreign_duplicates: [],
+    };
+    const native = scan.skills[1];
+    const nested = { ...scan, folders: ["", "apps"], skills: [
+      ...scan.skills, { ...native, path: "apps/.opencode/skills/alpha/SKILL.md" },
+    ] };
+    const profile = (s: ProjectScan, major = 2) => projectProfiles(s, ["opencode"], null, global, major)[0];
+    expect(profile(nested).priority?.get("alpha")).toBe("apps/.opencode/skills/alpha/SKILL.md");
+    expect(profile({ ...nested, skills: [scan.skills[0]] }).priority?.get("alpha")).toBe("global/alpha");
+    expect(profile({ ...nested, skipped: [".opencode/skills"] }).priority).toBeNull();
+    expect(profile(nested, 1).priority).toBeNull();
+    expect(projectProfiles(nested, ["opencode"], null, null, 2)[0].priority).toBeNull();
   });
 
   it.each([

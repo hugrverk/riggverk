@@ -5,7 +5,6 @@ import { topicGroups, type LibraryModelInput } from "./model";
 import {
   canImport,
   changeDiff,
-  cloneCommand,
   importDoneText,
   importNameProblem,
   orderedFlags,
@@ -28,7 +27,7 @@ const SKILLS = [
 function candidate(extra: Partial<ImportCandidate> = {}): ImportCandidate {
   return {
     key: "0", kind: "folder", source: "~/Downloads/x", name: "x", description: "d", license: "", compatibility: "",
-    files: [], omitted: [], flags: [], problems: [], skill_md: "", digest: "", status: "new", collision: null, changes: [], ...extra,
+    files: [], omitted: [], flags: [], problems: [], skill_md: "", digest: "sha256:example", status: "new", collision: null, changes: [], ...extra,
   };
 }
 
@@ -80,11 +79,17 @@ describe("candidates", () => {
     expect(changeDiff({ path: "b.bin", change: "changed", before: null, after: null })).toBe("");
   });
 
-  it("word the outcome, the source and the git hint", () => {
-    expect(importDoneText({ imported: ["a", "b"], updated: ["c"] })).toBe("Imported a, b · updated c · Update installs it");
-    expect(importDoneText({ imported: [], updated: ["c"] })).toBe("Updated c · Update installs it");
+  it("keeps a shadowed import distinct from an installed skill", () => {
+    const result = { imported: ["tdd"], updated: [] };
+    expect(importDoneText(result, SKILLS)).toContain("Use mine");
+    expect(importDoneText(result, [...SKILLS, skill("pack:imported/tdd", "tdd", "pack:imported", "active")])).not.toContain("Use mine");
+  });
+
+  it("word the outcome, the source and require a scanned copy", () => {
+    expect(importDoneText({ imported: ["a", "b"], updated: ["c"] })).toBe("Imported a, b · updated c · Review installation in Update");
+    expect(importDoneText({ imported: [], updated: ["c"] })).toBe("Updated c · Review installation in Update");
     expect(provenanceText({ source: "~/Downloads/x", kind: "folder", imported_at: 1761984000, digest: "" })).toBe("imported from ~/Downloads/x on 2025-11-01");
-    expect(cloneCommand("~/.config/riggverk/packs")).toBe("git clone <url> ~/.config/riggverk/packs/<name>");
+    expect(canImport(candidate({ digest: "" }))).toBe(false);
   });
 });
 
@@ -104,9 +109,9 @@ describe("the Library model of imports", () => {
     canOpenHarness: true, canImportSkill: true, ...extra,
   });
 
-  it("gives the Packs group Import skill… and an imported skill its source and verbs", () => {
+  it("keeps import at the top of Packs and gives imported skills their source and verbs", () => {
     const [group] = topicGroups("packs", input());
-    expect(group?.action).toEqual({ label: "Import skill…", id: "import-skill" });
+    expect(group?.action).toBeUndefined();
     const row = group?.rows.find(r => r.name === "pdf-tools");
     expect(row?.desc).toBe("from ~/Downloads/pdf-tools · PDFs.");
     expect(row?.verbs.map(v => v.label)).toEqual(["Read", "Edit as my copy", "Routing…", "Re-import…", "Remove import", "Undo import"]);

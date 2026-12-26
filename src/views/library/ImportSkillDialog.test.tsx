@@ -1,7 +1,10 @@
+import { invoke } from "@tauri-apps/api/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ImportCandidate, SkillChoices, SkillImportPreview, SkillSummary } from "../../types";
 import { ImportSkillDialog } from "./ImportSkillDialog";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 beforeAll(() => {
   // jsdom has no modal dialogs.
@@ -18,7 +21,7 @@ function candidate(extra: Partial<ImportCandidate> = {}): ImportCandidate {
   return {
     key: "0", kind: "folder", source: "~/Downloads/git-context", name: "git-context", description: "Git context.", license: "MIT", compatibility: "",
     files: [{ path: "SKILL.md", size: 120, executable: false, binary: false, problem: null }, { path: "scripts/run.sh", size: 20, executable: true, binary: false, problem: null }],
-    omitted: [".git"],
+    omitted: [],
     flags: [
       { kind: "unicode", label: "hidden Unicode", detail: "1 invisible format character on lines 3" },
       { kind: "key", label: "allowed-tools", detail: "Bash(git *) · grants tool access without asking" },
@@ -35,7 +38,7 @@ function renderDialog(preview: SkillImportPreview, routingLines: string[] = [], 
   const onCommit = vi.fn(async () => ({ imported: ["git-context"], updated: [] }));
   const onDone = vi.fn();
   render(
-    <ImportSkillDialog routingLines={routingLines} skillChoices={skillChoices} dropped={null} dragging={false} skills={SKILLS} packsFolder="~/.config/riggverk/packs" onPreview={onPreview} onCommit={onCommit} onDone={onDone} onClose={() => {}} />,
+    <ImportSkillDialog routingLines={routingLines} skillChoices={skillChoices} dropped={null} dragging={false} skills={SKILLS} onPreview={onPreview} onCommit={onCommit} onDone={onDone} onClose={() => {}} />,
   );
   const previewPath = async (path: string) => {
     fireEvent.change(screen.getByLabelText("Or give its path"), { target: { value: path } });
@@ -46,11 +49,33 @@ function renderDialog(preview: SkillImportPreview, routingLines: string[] = [], 
 }
 
 describe("ImportSkillDialog", () => {
+  it("contacts GitHub only on Preview and never preselects a remote source", async () => {
+    const url = "https://github.com/example/tools/tree/main/skills/demo";
+    const source = url.replace("main", "a".repeat(40));
+    const { onCommit, onPreview } = renderDialog({ candidates: [], problems: [], token: null, folder: "" });
+    vi.mocked(invoke).mockResolvedValueOnce({
+      candidates: [candidate({ source, name: "demo", flags: [], kind: "github" })],
+      problems: [], token: "review", folder: "",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
+    fireEvent.change(screen.getByLabelText("GitHub repository or skill folder URL"), { target: { value: url } });
+    expect(invoke).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Preview from GitHub" }));
+    const skill = await screen.findByRole("checkbox", { name: "demo" });
+    expect(skill).not.toBeChecked();
+    expect(screen.getByText(source)).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith("preview_github_skill_import", { url });
+    expect(onPreview).not.toHaveBeenCalled();
+    fireEvent.click(skill);
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(onCommit).toHaveBeenCalledWith("review", ["0"], {}, {}));
+  });
+
   it("shows the flags first, the files and the SKILL.md as plain text, and imports the previewed copy", async () => {
-    const { onPreview, onCommit, onDone, previewPath } = renderDialog({ token: "t1", candidates: [candidate()], problems: [], folder: "~/.config/riggverk/packs/imported/skills" });
+    const { onPreview, onCommit, onDone, previewPath } = renderDialog({ token: "t1", candidates: [candidate({ omitted: [".git"] })], problems: [], folder: "~/.config/riggverk/packs/imported/skills" });
     await previewPath("~/Downloads/git-context");
     expect(onPreview).toHaveBeenCalledWith(["~/Downloads/git-context"]);
-    const flags = screen.getByRole("list", { name: "What git-context does without asking" });
+    const flags = screen.getByRole("list", { name: "Review findings for git-context" });
     expect(within(flags).getAllByRole("listitem").map(item => item.textContent)).toEqual([
       "allowed-tools · Bash(git *) · grants tool access without asking",
       "! commands · line 8: Branch: !`git branch`",
@@ -61,8 +86,12 @@ describe("ImportSkillDialog", () => {
     expect(raw.textContent).toBe(HOSTILE);
     expect(raw.querySelector("img, h1")).toBeNull();
     expect(screen.getByText(".git")).toBeInTheDocument();
-    expect(screen.getByText("Goes into pack:imported. Agents get it at the next Update, where you review it again.")).toBeInTheDocument();
-    expect(screen.getByText("git clone <url> ~/.config/riggverk/packs/<name>")).toBeInTheDocument();
+    expect(screen.getByText("Import saves a copy in Library. Review file changes in Update before installing.")).toBeInTheDocument();
+    const checkbox = screen.getByRole("checkbox", { name: "git-context" });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.click(checkbox);
 
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() => expect(onDone).toHaveBeenCalledWith({ imported: ["git-context"], updated: [] }));
@@ -73,6 +102,8 @@ describe("ImportSkillDialog", () => {
     const tdd = candidate({ name: "tdd", collision: "bundled", flags: [], description: "Use when reviewing code. More." });
     const { onCommit, onDone, previewPath } = renderDialog({ token: "t2", candidates: [tdd], problems: [], folder: "" });
     await previewPath("~/.claude/skills/tdd");
+    expect(screen.getByRole("checkbox", { name: "tdd" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "tdd" }));
     const rename = screen.getByLabelText("Import as");
     expect(rename).toHaveValue("tdd");
     expect(screen.getByText(/^Keeps the name tdd: the bundled tdd stays in use until you pick Use mine… on its row\./)).toBeInTheDocument();
@@ -100,6 +131,8 @@ describe("ImportSkillDialog", () => {
     };
     const { previewPath } = renderDialog({ token: "t-disabled", candidates: [tdd], problems: [], folder: "" }, [], choices);
     await previewPath("~/.claude/skills/tdd");
+    expect(screen.getByRole("checkbox", { name: "tdd" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "tdd" }));
     expect(screen.getByText("new · bundled skill disabled, name reserved")).toBeInTheDocument();
     expect(screen.queryByText(/bundled tdd stays in use/)).not.toBeInTheDocument();
     expect(screen.getByText(/bundled tdd is disabled but reserves this name/i)).toBeInTheDocument();
@@ -115,7 +148,11 @@ describe("ImportSkillDialog", () => {
     const candidates = [candidate({ key: "0", name: "tdd", collision: "bundled", description: "Use when reviewing code. More." }), candidate({ key: "1", name: "existing", description: "", flags: [] }), candidate({ key: "2", name: "plain", description: "", flags: [] })];
     const { previewPath, onCommit } = renderDialog({ token: "routing", candidates, problems: [], folder: "" }, ["- Old: `existing`."]);
     await previewPath("~/skills");
+    fireEvent.click(screen.getByRole("checkbox", { name: "tdd" }));
     fireEvent.change(screen.getByLabelText("Import as"), { target: { value: "my-tdd" } });
+    const proposed = screen.getAllByRole("checkbox", { name: "Add a routing line" })[0]!;
+    expect(proposed).not.toBeChecked();
+    fireEvent.click(proposed);
     expect(screen.getByText("- Reviewing code: `my-tdd`.")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("checkbox", { name: "Add a routing line" })[1]!);
     fireEvent.click(screen.getByRole("button", { name: "Import 3" }));
@@ -128,11 +165,29 @@ describe("ImportSkillDialog", () => {
     const { previewPath } = renderDialog({ token: "t3", candidates: [update, refused], problems: ["~/x: no SKILL.md in it"], folder: "" });
     await previewPath("~/Downloads/repo");
     expect(screen.getByRole("checkbox", { name: "Bad_Name" })).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "git-context" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "git-context" })).not.toBeChecked();
     expect(screen.getByText("the name does not follow the Agent Skills rule")).toBeInTheDocument();
     expect(screen.getByText("~/x: no SKILL.md in it")).toBeInTheDocument();
     expect(screen.getByText(/update · replaces the import in place/)).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "SKILL.md against the import in place" })).toBeInTheDocument();
+  });
+
+  it("selects only new checked copies with no indicators and invalidates a stale preview", async () => {
+    const candidates = [
+      candidate({ flags: [], name: "ordinary", description: "Use when testing code." }),
+      candidate({ flags: [], key: "1", name: "incomplete", digest: "" }),
+      candidate({ key: "2", name: "scripts", flags: [{ kind: "risk", label: "Network request", detail: "guide.md" }] }),
+    ];
+    const { previewPath, onCommit } = renderDialog({ token: "check", candidates, problems: [], folder: "" });
+    await previewPath("~/collection");
+    expect(screen.getByRole("checkbox", { name: "ordinary" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "incomplete" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "scripts" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Add a routing line" })).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText("Source path"), { target: { value: "~/other" } });
+    expect(screen.queryByText("ordinary")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    expect(onCommit).not.toHaveBeenCalled();
   });
 
   it("shows a change of the execute bit alone, with no diff to read", async () => {

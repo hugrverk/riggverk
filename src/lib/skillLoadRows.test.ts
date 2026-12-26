@@ -162,7 +162,7 @@ describe("skillLoadRows", () => {
     expect(warned).toHaveLength(2);
 
     const info = skillLoadRows(loadsOf([harnessOf("opencode", folders, [same, single("c", "claude")])]), "opencode");
-    expect(info).toEqual([{ label: "skill loads", value: "2 skills · 1 with identical copies", tone: "dim", wrap: true }]);
+    expect(info).toEqual([{ label: "skill loads", value: "2 skills · 1 with matching SKILL.md files", tone: "dim", wrap: true }]);
     expect(isWarningFlag("duplicate_identical")).toBe(false);
     expect(isWarningFlag("winner_nondeterministic")).toBe(true);
   });
@@ -189,7 +189,7 @@ describe("skillLoadRows", () => {
     expect(isWarningFlag("shadowed_by_folder_order")).toBe(true);
 
     const quiet = skillLoadRows(loadsOf([harnessOf("kilo", ["kilo", "agents", "claude"], [same])]), "kilo");
-    expect(quiet).toEqual([{ label: "skill loads", value: "1 skill · 1 with identical copies", tone: "dim", wrap: true }]);
+    expect(quiet).toEqual([{ label: "skill loads", value: "1 skill · 1 with matching SKILL.md files", tone: "dim", wrap: true }]);
   });
 
   it("lists the user's own duplicates apart as theirs, and not among the names the app can fix", () => {

@@ -852,7 +852,11 @@ fn plan_rollback_dry_run(
             continue;
         }
         if setup_transaction::operation_eligible_for_rollback_mutation(op) {
-            plan.requires_rollback.push(label);
+            if setup_transaction::checked_skill_backup(op, backup_dir, workspace_root).is_err() {
+                plan.conflicted.push(label);
+            } else {
+                plan.requires_rollback.push(label);
+            }
         }
     }
     plan.requires_rollback.reverse();
@@ -1225,6 +1229,29 @@ fn apply_single_artifact(
         setup_transaction::ensure_overwrite_allowed(artifact, workspace_root, home, overwrite)?;
     }
 
+    if let Some(file) = artifact.as_skill_file() {
+        // Check and write one byte buffer. A changed source cannot turn a skill file into
+        // a directory copy or supply different bytes after this point.
+        let bytes = super::skill_import::read_capped(
+            &source,
+            crate::skill_discovery::MAX_SUPPORT_FILE_BYTES,
+        )?;
+        let executable = crate::safe_filesystem::file_is_executable(&source)?;
+        let digest = crate::stable_digest::bytes(&bytes);
+        if let Some((expected, mode)) = sources.checked_file(&file)? {
+            if &digest != expected || executable != *mode {
+                return Err("Pack file changed since review. Preview again.".into());
+            }
+        }
+        sources
+            .definitions
+            .as_ref()
+            .map_err(Clone::clone)?
+            .check(&digest)?;
+        crate::safe_filesystem::write_regular_file_atomic(&dest, &bytes, &root)?;
+        return crate::safe_filesystem::set_file_executable(&dest, executable, false);
+    }
+
     if source.is_dir() {
         if dest.exists() {
             crate::safe_filesystem::remove_dir_no_symlinks(&dest, &root)
@@ -1380,13 +1407,6 @@ fn apply_single_artifact(
 
     crate::safe_filesystem::copy_regular_file_no_symlinks(&source, &dest, &root)
         .map_err(|e| format!("create {}: {e}", dest.display()))?;
-    if artifact.is_skill_file() {
-        crate::safe_filesystem::set_file_executable(
-            &dest,
-            crate::safe_filesystem::file_is_executable(&source)?,
-            false,
-        )?;
-    }
     Ok(())
 }
 
@@ -1514,6 +1534,7 @@ pub(super) fn apply_planned_artifacts(
         manual_steps,
         preview_token,
         receipt_for_artifacts(selected),
+        None,
         progress,
     );
     progress.finish();
@@ -1525,6 +1546,7 @@ fn run_planned_artifacts(
     mut manual_steps: Vec<String>,
     preview_token: Option<&str>,
     receipt: SetupReceipt,
+    reviewed: Option<crate::skill_sources::SkillSources>,
     progress: &mut ProgressReporter,
 ) -> SetupResult {
     let transaction_id = match new_transaction_id() {
@@ -1623,7 +1645,10 @@ fn run_planned_artifacts(
 
     // The bundle and the packs are read once for the whole apply: preflight, every operation and
     // its validation use these sources.
-    let sources = match crate::skill_sources::SkillSources::for_workspace(&ws_root) {
+    let sources = match reviewed.map_or_else(
+        || crate::skill_sources::SkillSources::for_workspace(&ws_root),
+        Ok,
+    ) {
         Ok(sources) => sources,
         Err(e) => {
             return SetupResult {
@@ -2606,7 +2631,11 @@ pub fn rollback_transaction(
             op.rollback_status,
             setup_transaction::RollbackStatus::InFlight
         );
-        if let Err(e) = setup_transaction::validate_backup_for_rollback(op, &backup_dir) {
+        if let Err(e) =
+            setup_transaction::validate_backup_for_rollback(op, &backup_dir).and_then(|_| {
+                setup_transaction::checked_skill_backup(op, &backup_dir, &ws_root).map(|_| ())
+            })
+        {
             return SetupResult {
                 success: false,
                 transaction_id: transaction_id.to_string(),
@@ -3735,11 +3764,21 @@ pub fn apply_setup(
     let token = preview_token
         .as_deref()
         .ok_or_else(|| "Preview token required. Re-run preview before applying.".to_string())?;
-    let current_fingerprint = compute_plan_fingerprint_for_surfaces_with(
+    let sources = sources?;
+    let scope = setup_transaction::scope_for_surfaces(&surface_ids, &home)?;
+    let reviewed = setup_transaction::plan_artifacts_for_surfaces_with(
         &surface_ids,
         &ws_root,
         &home,
-        sources.as_ref().map_err(Clone::clone)?,
+        &scope,
+        &sources,
+    )?;
+    let current_fingerprint = setup_transaction::compute_plan_fingerprint_with(
+        &ws_root,
+        &surface_ids,
+        &reviewed,
+        &home,
+        &sources,
     )?;
     if current_fingerprint != expected_fingerprint {
         return Err(
@@ -3768,16 +3807,45 @@ pub fn apply_setup(
         ));
     }
 
-    Ok(apply_setup_plan_with_token(
+    Ok(apply_reviewed_setup(
         &plan,
         Some(token),
+        reviewed,
+        Some(sources),
         &mut ProgressReporter::for_task("apply_setup"),
     ))
 }
 
+#[cfg(test)]
 pub(crate) fn apply_setup_plan_with_token(
     plan: &SetupPlan,
     preview_token: Option<&str>,
+    progress: &mut ProgressReporter,
+) -> SetupResult {
+    let surfaces: Vec<_> = plan
+        .operations
+        .iter()
+        .filter(|op| op.kind.needs_apply())
+        .map(|op| op.surface)
+        .collect();
+    let planned = if surfaces.is_empty() {
+        Vec::new()
+    } else {
+        setup_transaction::plan_artifacts_for_surfaces(
+            &surfaces,
+            &setup_workspace_target_path().unwrap(),
+            &user_home().unwrap(),
+        )
+        .unwrap()
+    };
+    apply_reviewed_setup(plan, preview_token, planned, None, progress)
+}
+
+fn apply_reviewed_setup(
+    plan: &SetupPlan,
+    preview_token: Option<&str>,
+    reviewed: Vec<setup_transaction::PlannedArtifact>,
+    sources: Option<crate::skill_sources::SkillSources>,
     progress: &mut ProgressReporter,
 ) -> SetupResult {
     let manual_steps: Vec<String> = plan
@@ -3805,54 +3873,11 @@ pub(crate) fn apply_setup_plan_with_token(
         };
     }
 
-    let ws_root = match setup_workspace_target_path() {
-        Ok(r) => r,
-        Err(e) => {
-            let transaction_id = new_transaction_id().unwrap_or_default();
-            return SetupResult {
-                success: false,
-                transaction_id,
-                applied: vec![],
-                failed: vec!["resolve workspace".to_string()],
-                rolled_back: vec![],
-                manual_steps: vec![],
-                message: format!("Cannot resolve workspace root: {e}"),
-            };
-        }
-    };
-    let home = match user_home() {
-        Ok(h) => h,
-        Err(e) => {
-            let transaction_id = new_transaction_id().unwrap_or_default();
-            return SetupResult {
-                success: false,
-                transaction_id,
-                applied: vec![],
-                failed: vec![e.clone()],
-                rolled_back: vec![],
-                manual_steps: vec![],
-                message: e,
-            };
-        }
-    };
-
     let surfaces: Vec<SetupSurfaceId> = surface_ops.iter().map(|op| op.surface).collect();
-    let planned = match setup_transaction::plan_artifacts_for_surfaces(&surfaces, &ws_root, &home) {
-        Ok(p) => p,
-        Err(e) => {
-            let transaction_id = new_transaction_id().unwrap_or_default();
-            return SetupResult {
-                success: false,
-                transaction_id,
-                applied: vec![],
-                failed: vec![e.clone()],
-                rolled_back: vec![],
-                manual_steps: vec![],
-                message: e,
-            };
-        }
-    };
-
+    let planned: Vec<_> = reviewed
+        .into_iter()
+        .filter(|item| surfaces.contains(&item.surface))
+        .collect();
     let mut receipt = receipt_for_artifacts(&planned);
     for surface in &plan.synced {
         if !receipt.synced.contains(surface) {
@@ -3862,7 +3887,14 @@ pub(crate) fn apply_setup_plan_with_token(
     for operation in plan.conflicts.iter().chain(&plan.manual_steps) {
         record_receipt_item(&mut receipt, operation.surface, operation.kind);
     }
-    let result = run_planned_artifacts(&planned, manual_steps, preview_token, receipt, progress);
+    let result = run_planned_artifacts(
+        &planned,
+        manual_steps,
+        preview_token,
+        receipt,
+        sources,
+        progress,
+    );
     progress.finish();
     result
 }

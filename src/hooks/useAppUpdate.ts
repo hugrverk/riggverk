@@ -77,8 +77,10 @@ export function useAppUpdate({ settings, setUpdateCheck, setLastUpdateCheck, bef
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
   const checkedThisLaunch = useRef(false);
-  const latest = useRef({ setLastUpdateCheck, beforeRestart });
-  latest.current = { setLastUpdateCheck, beforeRestart };
+  const pendingCheck = useRef<{ show: boolean } | null>(null);
+  const pendingInstall = useRef<{ cancelled: boolean; started: boolean } | null>(null);
+  const latest = useRef({ setLastUpdateCheck, beforeRestart, installBlocked });
+  latest.current = { setLastUpdateCheck, beforeRestart, installBlocked };
 
   useEffect(() => {
     let disposed = false;
@@ -93,23 +95,37 @@ export function useAppUpdate({ settings, setUpdateCheck, setLastUpdateCheck, bef
   }, []);
 
   const runCheck = useCallback(async (automatic: boolean, show: boolean) => {
+    if (pendingInstall.current) return;
+    if (pendingCheck.current) {
+      // The backend holds a single pending package. Join the existing check so a
+      // slower reply cannot replace the package belonging to a newer review.
+      pendingCheck.current.show ||= show;
+      return;
+    }
+    const request = { show };
+    pendingCheck.current = request;
     checkedThisLaunch.current = true;
     setChecking(true);
+    setInstallError(null);
     try {
-      const result = await invoke<AppUpdateCheck>("check_app_update", { automatic });
+      let result = await invoke<AppUpdateCheck>("check_app_update", { automatic });
+      if (automatic && request.show && result.status === "skipped") {
+        result = await invoke<AppUpdateCheck>("check_app_update", { automatic: false });
+      }
       if (result.status === "skipped") return;
       latest.current.setLastUpdateCheck(nowSecs());
       if (result.status === "available") {
         setAvailable(result);
-        if (show) setReview({ kind: "available", update: result });
+        if (request.show) setReview({ kind: "available", update: result });
       } else {
         setAvailable(null);
-        if (show) setReview({ kind: "up_to_date", version: result.current_version });
+        if (request.show) setReview({ kind: "up_to_date", version: result.current_version });
       }
     } catch (error) {
       // An automatic check fails quietly (offline is normal); one the user asked for says so.
-      if (show) setReview({ kind: "error", message: errorText(error) });
+      if (request.show) setReview({ kind: "error", message: errorText(error) });
     } finally {
+      pendingCheck.current = null;
       setChecking(false);
     }
   }, []);
@@ -167,19 +183,24 @@ export function useAppUpdate({ settings, setUpdateCheck, setLastUpdateCheck, bef
   }, [setUpdateCheck, runCheck]);
 
   const install = useCallback(() => {
-    if (review?.kind !== "available" || installing || installBlocked || review.update.blocked) return;
+    if (review?.kind !== "available" || pendingCheck.current || pendingInstall.current ||
+        installing || installBlocked || review.update.blocked) return;
     const version = review.update.version;
+    const request = { cancelled: false, started: false };
+    pendingInstall.current = request;
     void (async () => {
       setInstallError(null);
-      if (!(await latest.current.beforeRestart())) return;
-      setInstalling(true);
-      setProgress(null);
       try {
+        if (!(await latest.current.beforeRestart()) || request.cancelled || latest.current.installBlocked) return;
+        request.started = true;
+        setInstalling(true);
+        setProgress(null);
         // On success the app restarts and this never resolves into a visible state.
         await invoke("install_app_update", { version });
       } catch (error) {
-        setInstallError(errorText(error));
+        if (!request.cancelled) setInstallError(errorText(error));
       } finally {
+        pendingInstall.current = null;
         setInstalling(false);
       }
     })();
@@ -195,7 +216,7 @@ export function useAppUpdate({ settings, setUpdateCheck, setLastUpdateCheck, bef
     progress: installing ? progress : null,
     installing,
     installError,
-    installBlocked,
+    installBlocked: installBlocked || (checking ? "Checking for updates…" : false),
     chooseDaily,
     notNow: () => setUpdateCheck("manual"),
     setChoice: setUpdateCheck,
@@ -204,7 +225,8 @@ export function useAppUpdate({ settings, setUpdateCheck, setLastUpdateCheck, bef
       if (available) setReview({ kind: "available", update: available });
     },
     closeReview: () => {
-      if (installing) return;
+      if (installing || pendingInstall.current?.started) return;
+      if (pendingInstall.current) pendingInstall.current.cancelled = true;
       setReview(null);
       setInstallError(null);
     },

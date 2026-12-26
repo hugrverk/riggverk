@@ -112,7 +112,7 @@ export interface LibraryRow {
   haystack: string;
 }
 
-export type GroupActionId = "new-doc" | "import-skill" | "disable-bundled" | "enable-bundled";
+export type GroupActionId = "new-doc" | "disable-bundled" | "enable-bundled";
 
 export interface LibraryGroup {
   key: string;
@@ -755,7 +755,6 @@ export function topicGroups(topic: LibrarySourceType, input: LibraryModelInput):
           key: "packs",
           label: "Personal packs",
           hint: "Use mine selects a personal copy",
-          action: input.canImportSkill && input.dataFolderOk ? { label: "Import skill…", id: "import-skill" } : undefined,
           rows: packRows(input),
           notes: packNoticeLines(input.packLibrary, input.packError),
           empty: "No personal packs",

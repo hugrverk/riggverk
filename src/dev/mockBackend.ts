@@ -1118,7 +1118,8 @@ function setupPlan(surfaces: SetupSurfaceId[]): SetupPlan {
 }
 
 /** The version `?mock=update` offers. */
-const MOCK_UPDATE_VERSION = "2026.11.7";
+// Always newer than the running build, including at a change of month.
+const MOCK_UPDATE_VERSION = APP_VERSION.replace(/\d+$/, counter => String(Number(counter) + 1));
 
 /** The last uninstall preview, like the backend's: apply needs its fingerprint and its one-time token, and spends them. */
 let uninstallPreview: { fingerprint: string; token: string } | null = null;
@@ -2183,7 +2184,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         version: MOCK_UPDATE_VERSION,
         current_version: APP_VERSION,
         notes: "## New\n\n- Show the update review before anything is downloaded (#181)\n\n## Fixes\n\n- Keep the close guard in front of a restart (#182)",
-        date: "2026-11-08T12:00:00Z",
+        date: null,
         app_path: "/Applications/Riggverk.app",
         blocked: null,
       };
@@ -2475,23 +2476,50 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "get_project_health": {
       const path = arg<string>(args, "path");
+      const working = arg<string | undefined>(args, "workingDir") ?? "";
+      const folders = ["", ...working.split("/").filter(Boolean).map((_, i, parts) => parts.slice(0, i + 1).join("/"))];
       await delay(110);
-      if (!path || path.includes("missing")) throw new Error("Cannot inspect folder");
-      if (path.includes("empty")) return { rules: [], skills: [], matches: [], skipped: [], more_matches: false };
+      if (!path || path.includes("missing") || working.includes("missing")) throw new Error("Cannot inspect folder");
+      if (path.includes("empty")) return { folders, rules: [], skills: [], matches: [], skipped: [], more_matches: false };
+      const match = { left_path: "AGENTS.md", right_path: "CLAUDE.md" };
       return {
+        folders,
         rules: [
           { path: "AGENTS.md", characters: 2120, bytes: 2140, lines: 38, imports_agents: false },
           { path: "CLAUDE.md", characters: 831, bytes: 834, lines: 16, imports_agents: false },
           { path: ".claude/rules/style.md", characters: 355, bytes: 355, lines: 7, imports_agents: false },
-        ],
+          ...(working ? [
+            { path: working + "/AGENTS.md", characters: 270, bytes: 270, lines: 6, imports_agents: false },
+            { path: working + "/AGENTS.override.md", characters: 144, bytes: 144, lines: 3, imports_agents: false },
+          ] : []),
+        ].map(rule => ({ ...rule, nonempty: true })),
         skills: [
           { path: ".agents/skills/diagnose/SKILL.md", name: "diagnose", characters: 142 },
           { path: ".claude/skills/check-build/SKILL.md", name: "check-build", characters: 96 },
+          ...(working ? [{ path: working + "/.agents/skills/diagnose/SKILL.md", name: "diagnose", characters: 72 }] : []),
         ],
-        matches: [{ left: 7, right: 3, opposite: false }, { left: 14, right: 9, opposite: true }],
+        matches: [{ ...match, left: 7, right: 3, opposite: false }, { ...match, left: 14, right: 9, opposite: true },
+          ...(working ? [{ ...match, right_path: working + "/AGENTS.override.md", left: 14, right: 2, opposite: true }] : [])],
         skipped: path.includes("partial") ? [".agents/rules"] : [], more_matches: false,
       };
     }
+    case "get_skill_definitions":
+      return { builtin: 9, additional: 0, revision: 0, verification_available: false };
+    case "preview_skill_definitions":
+      if (!arg<string>(args, "document")) throw new Error("Missing definition list.");
+      throw new Error("Signature verification requires the desktop app.");
+    case "apply_skill_definitions":
+      if (!arg<string>(args, "document") || !arg<string>(args, "token")) throw new Error("Missing definition review.");
+      throw new Error("Signature verification requires the desktop app.");
+    case "get_skill_security":
+      await delay(240);
+      return scenario === "error" ? unavailable() : {
+        skipped: 0,
+        copies: [
+          { path: "~/.agents/skills/diagnose", matches_bundle: true, blocked: false, different: false, incomplete: false, findings: [] },
+          { path: "~/.claude/skills/git-context", matches_bundle: false, blocked: false, different: false, incomplete: false, findings: ["Script or executable · scripts/collect.sh"] },
+        ],
+      };
     case "get_effective_skill_loads":
       await delay(120);
       return scenario === "error" ? unavailable() : effectiveSkillLoads(arg<number | null>(args, "opencodeMajor"));
@@ -2886,6 +2914,19 @@ function mockCommitImport(token: string, selection: string[], renames: Record<st
 
 async function handleSkillImport(cmd: string, args: Args): Promise<unknown> {
   switch (cmd) {
+    case "preview_github_skill_import": {
+      await delay(350);
+      const url = arg<string>(args, "url");
+      const match = /^https:\/\/github\.com\/([a-z0-9_-]+\/[a-z0-9_.-]+)(?:\/tree\/[a-z0-9_.-]+\/(?:skills\/)?([a-z0-9_-]+))?\/?$/i.exec(url);
+      if (!match) throw new Error("Use a public GitHub repository or skill folder URL.");
+      const name = match[2] ?? "review-helper";
+      const result = mockImportPreview([`~/Downloads/${name}`]);
+      for (const candidate of result.candidates) {
+        candidate.kind = "github";
+        candidate.source = `https://github.com/${match[1]}/tree/${"a".repeat(40)}/skills/${name}`;
+      }
+      return result;
+    }
     case "preview_skill_import":
       if (!workspaceIsValid()) return unavailable();
       await delay(350);

@@ -3,14 +3,14 @@ import { unifiedLineDiff } from "../../lib/lineDiff";
 import type { ImportCandidate, ImportFileChange, ImportFlag, ImportProvenance, SkillImportResult, SkillSummary } from "../../types";
 
 /** Said above the buttons of every import: the import only fills the pack, the Update review decides the rest. */
-export const IMPORT_DESTINATION = "Goes into pack:imported. Agents get it at the next Update, where you review it again.";
+export const IMPORT_DESTINATION = "Import saves a copy in Library. Review file changes in Update before installing.";
 
 /** The Agent Skills name rule: 1–64 lowercase letters, digits and single dashes, no dash first or last. */
 const SPEC_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /** A candidate that can be ticked: nothing refuses it, and it is not the import already in place. */
 export function canImport(candidate: ImportCandidate): boolean {
-  return candidate.problems.length === 0 && (candidate.status === "new" || candidate.status === "update");
+  return !!candidate.digest && candidate.problems.length === 0 && (candidate.status === "new" || candidate.status === "update");
 }
 
 /** Whether a bundled skill is named `name`: an import under it stays behind the bundled skill until "Use mine…". */
@@ -41,13 +41,13 @@ export function importNameProblem(name: string, candidate: ImportCandidate, skil
 export function importStatus(candidate: ImportCandidate): string {
   switch (candidate.status) {
     case "new": return candidate.collision === "bundled" ? "new · a bundled skill has this name" : "new";
-    case "update": return `update · replaces the import in place (${plural(candidate.changes.length, "file")} differ)`;
+    case "update": return `update · replaces the import in place (${plural(candidate.changes.length, "file")} changed)`;
     case "unchanged": return "already imported, unchanged";
     case "refused": return "cannot be imported";
   }
 }
 
-const FLAG_ORDER: Record<ImportFlag["kind"], number> = { key: 0, shell: 1, openai: 2, executable: 3, binary: 4, unicode: 5 };
+const FLAG_ORDER: Record<ImportFlag["kind"], number> = { risk: -1, key: 0, shell: 1, openai: 2, executable: 3, binary: 4, unicode: 5 };
 const KEY_ORDER = ["allowed-tools", "hooks", "context", "agent", "background", "model"];
 
 /**
@@ -75,18 +75,17 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-/** The command that takes a skill repository from GitHub into the packs folder. The app runs no git: the user does. */
-export function cloneCommand(packsFolder: string): string {
-  return `git clone <url> ${packsFolder}/<name>`;
-}
-
 /** The notice after an import. */
-export function importDoneText(result: SkillImportResult): string {
+export function importDoneText(result: SkillImportResult, skills: readonly SkillSummary[] = []): string {
   const parts = [
     result.imported.length > 0 ? `Imported ${result.imported.join(", ")}` : "",
     result.updated.length > 0 ? `${result.imported.length > 0 ? "updated" : "Updated"} ${result.updated.join(", ")}` : "",
   ].filter(Boolean);
-  return `${parts.join(" · ")} · Update installs it`;
+  const shadowed = [...result.imported, ...result.updated].filter(name => isBundledName(name, skills) && !importInUse(name, skills));
+  const next = shadowed.length
+    ? `Select Use mine for ${shadowed.join(", ")} before updating`
+    : "Review installation in Update";
+  return `${parts.join(" · ")} · ${next}`;
 }
 
 /** Where an imported skill came from, in one line. */
@@ -113,4 +112,20 @@ export function renamedSkillMd(text: string, name: string): string | null {
     }
   }
   return null;
+}
+
+export const reviewLabels = {
+  blocked: "Blocked",
+  missing: "Not scanned",
+  review: "Review required",
+  clear: "No indicators found",
+  same: "Unchanged",
+} as const;
+
+export function reviewState(candidate: ImportCandidate): keyof typeof reviewLabels {
+  if (candidate.status === "refused" || candidate.problems.length) return "blocked";
+  if (!candidate.digest) return "missing";
+  if (candidate.status === "unchanged") return "same";
+  if (candidate.kind === "github" || candidate.flags.length || candidate.status === "update" || candidate.collision || candidate.omitted.length) return "review";
+  return "clear";
 }

@@ -340,7 +340,8 @@ class FakeHarnessTest(unittest.TestCase):
             self.assertIn("riggverk-kit-probe-", call["cwd"])
             self.assertEqual(env["ANTHROPIC_API_KEY"], probe.PLACEHOLDER_KEY)
             self.assertEqual(env["ANTHROPIC_BASE_URL"], probe.DEAD_BASE_URL)
-            for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+            for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+                        "CODEX_HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"):
                 self.assertTrue(env[key].startswith(env["HOME"]), key)
             self.assertIn("riggverk-kit-probe-", env["HOME"])
 

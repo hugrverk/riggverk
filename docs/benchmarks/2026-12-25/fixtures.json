@@ -1,0 +1,703 @@
+{
+  "system_prefix": "This is a self-contained programming evaluation. No tools or filesystem access. You may reason privately. Follow the requested response format exactly.\n",
+  "repairs": {
+    "library": {
+      "request": "After a successful save, a delayed background read can replace the visible text or clear it on failure. Sometimes it even happens after A → B → A. Work within these two modules. The caller passes a state object {id, epoch, text, dirty, error} and increments epoch on each selection. A background request captures {id,epoch} when issued. For the current document, successful save acknowledgements carry both the submitted draft and the normalized server text. Edits made while saving must remain dirty. Any acknowledged save clears the old error and invalidates outstanding reads. A current clean read installs its text and clears errors. A current clean failure retains the text and sets error to the supplied string. Ignore stale replies and do not touch dirty drafts or their errors. Return the new state, preserving its shape and all unrelated fields. No side effects.\nTwo source files (functions share scope):\n// refresh.js\nfunction refresh(s, ticket, result) {\n  if (s.id !== ticket.id) return s;\n  if (result.error) return {...s, text:\"\", error:result.error};\n  return {...s, text:result.text, error:null};\n}\n// save.js\nfunction saved(s, submitted, normalized) {\n  return {...s, text:normalized, dirty:false, error:null};\n}\nFixture definitions:\nconst s={id:\"a\",epoch:4,text:\"draft\",dirty:false,error:\"previous\",other:1};\nPublic checks:\nrefresh(s,{id:\"b\",epoch:4},{text:\"other\"}) should return {\"id\":\"a\",\"epoch\":4,\"text\":\"draft\",\"dirty\":false,\"error\":\"previous\",\"other\":1}\nrefresh(saved(s,\"draft\",\"clean\"),{id:\"a\",epoch:4},{text:\"old\"}) should return {\"id\":\"a\",\"epoch\":5,\"text\":\"clean\",\"dirty\":false,\"error\":null,\"other\":1}\nReturn both replacement functions in the code field as runnable JavaScript. Keep the two original function names. No prose, tests, imports, exports, external APIs or package changes. Both functions will be loaded as one script.",
+      "public": [
+        1,
+        9
+      ],
+      "setup": "const s={id:\"a\",epoch:4,text:\"draft\",dirty:false,error:\"previous\",other:1};",
+      "reference": "function refresh(s,t,r) {\n if (s.id!==t.id || s.epoch!==t.epoch || s.dirty) return s;\n return r.error ? {...s,error:r.error} : {...s,text:r.text,error:null};\n}\nfunction saved(s,d,n) {\n const clean=s.text===d || s.text===n;\n return {...s,text:clean?n:s.text,dirty:!clean,epoch:s.epoch+1,error:null};\n}",
+      "checks": [
+        {
+          "expression": "refresh(s,{id:\"a\",epoch:4},{text:\"new\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 4,
+            "text": "new",
+            "dirty": false,
+            "error": null,
+            "other": 1
+          }
+        },
+        {
+          "expression": "refresh(s,{id:\"b\",epoch:4},{text:\"other\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 4,
+            "text": "draft",
+            "dirty": false,
+            "error": "previous",
+            "other": 1
+          }
+        },
+        {
+          "expression": "refresh(s,{id:\"a\",epoch:3},{text:\"old\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 4,
+            "text": "draft",
+            "dirty": false,
+            "error": "previous",
+            "other": 1
+          }
+        },
+        {
+          "expression": "refresh(s,{id:\"a\",epoch:3},{error:\"old\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 4,
+            "text": "draft",
+            "dirty": false,
+            "error": "previous",
+            "other": 1
+          }
+        },
+        {
+          "expression": "refresh(s,{id:\"a\",epoch:4},{error:\"failed\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 4,
+            "text": "draft",
+            "dirty": false,
+            "error": "failed",
+            "other": 1
+          }
+        },
+        {
+          "expression": "refresh({...s,dirty:true},{id:\"a\",epoch:4},{text:\"discard\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 4,
+            "text": "draft",
+            "dirty": true,
+            "error": "previous",
+            "other": 1
+          }
+        },
+        {
+          "expression": "refresh({...s,dirty:true},{id:\"a\",epoch:4},{error:\"failed\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 4,
+            "text": "draft",
+            "dirty": true,
+            "error": "previous",
+            "other": 1
+          }
+        },
+        {
+          "expression": "saved({...s,dirty:true},\"draft\",\"clean\")",
+          "expected": {
+            "id": "a",
+            "epoch": 5,
+            "text": "clean",
+            "dirty": false,
+            "error": null,
+            "other": 1
+          }
+        },
+        {
+          "expression": "saved({...s,dirty:true},\"prior\",\"clean\")",
+          "expected": {
+            "id": "a",
+            "epoch": 5,
+            "text": "draft",
+            "dirty": true,
+            "error": null,
+            "other": 1
+          }
+        },
+        {
+          "expression": "refresh(saved(s,\"draft\",\"clean\"),{id:\"a\",epoch:4},{text:\"old\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 5,
+            "text": "clean",
+            "dirty": false,
+            "error": null,
+            "other": 1
+          }
+        },
+        {
+          "expression": "refresh(saved(s,\"draft\",\"clean\"),{id:\"a\",epoch:4},{error:\"failed\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 5,
+            "text": "clean",
+            "dirty": false,
+            "error": null,
+            "other": 1
+          }
+        },
+        {
+          "expression": "refresh(saved(s,\"draft\",\"clean\"),{id:\"a\",epoch:5},{text:\"newer\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 5,
+            "text": "newer",
+            "dirty": false,
+            "error": null,
+            "other": 1
+          }
+        },
+        {
+          "expression": "refresh(saved({...s,dirty:true},\"prior\",\"clean\"),{id:\"a\",epoch:5},{text:\"newer\"})",
+          "expected": {
+            "id": "a",
+            "epoch": 5,
+            "text": "draft",
+            "dirty": true,
+            "error": null,
+            "other": 1
+          }
+        },
+        {
+          "expression": "saved({...s,text:\"\",dirty:true},\"\",\"\")",
+          "expected": {
+            "id": "a",
+            "epoch": 5,
+            "text": "",
+            "dirty": false,
+            "error": null,
+            "other": 1
+          }
+        }
+      ]
+    },
+    "inventory": {
+      "request": "Our manifest importer and UI summary disagree after a pack is renamed. Fix the two functions. Keep the existing API. For v2 an item is keyed by the last directory in its relative path before SKILL.md, for v1 by the declared name. Directory IDs are case-sensitive. Only accept paths ending in /SKILL.md with a nonempty directory ID, and reject absolute paths, empty components, \".\" and \"..\" anywhere. Return null if invalid. Treat missing or blank v1 names as invalid and trim valid v1 names. For the summary ignore invalid entries and count distinct IDs, including disabled ones. A disabled ID masks all its copies. Flag a duplicate once per enabled ID with at least two distinct valid paths, regardless of digest. Return {present,duplicates} as insertion-ordered arrays, duplicates in order of first appearance among present IDs. Preserve the existing optional disabled argument and leave inputs untouched. Paths use forward slashes.\nTwo source files (functions share scope):\n// import.js\nfunction idOf(item, major){\n  if (!item.path.endsWith(\"SKILL.md\")) return null;\n  return item.name || item.path.split(\"/\")[2];\n}\n// summary.js\nfunction summarize(items, major, disabled=[]) {\n  const present=[],duplicates=[];\n  for(const item of items) {\n    if(disabled.includes(item.name)) continue;\n    const id=idOf(item,major);\n    if(present.includes(id)) duplicates.push(id);\n    else present.push(id);\n  }\n  return {present,duplicates};\n}\nFixture definitions:\nconst a={path:\"src/p/One/SKILL.md\",name:\" name \"},b={path:\"a/two/SKILL.md\",name:\"name\"},c={path:\"b/two/SKILL.md\",name:\"other\"},d={path:\"p/One/SKILL.md\",name:\"thing\"},e={path:\"app/One/SKILL.md\",name:\"third\"};\nPublic checks:\nidOf(a,1) should return \"name\"\nsummarize([a,b,a,c,b],2) should return {\"present\":[\"One\",\"two\"],\"duplicates\":[\"two\"]}\nReturn both replacement functions in the code field as runnable JavaScript. Keep the two original function names. No prose, tests, imports, exports, external APIs or package changes. Both functions will be loaded as one script.",
+      "public": [
+        0,
+        11
+      ],
+      "setup": "const a={path:\"src/p/One/SKILL.md\",name:\" name \"},b={path:\"a/two/SKILL.md\",name:\"name\"},c={path:\"b/two/SKILL.md\",name:\"other\"},d={path:\"p/One/SKILL.md\",name:\"thing\"},e={path:\"app/One/SKILL.md\",name:\"third\"};",
+      "reference": "function idOf(i,v){const p=i.path.split(\"/\");if(p.length<2||p.pop()!==\"SKILL.md\"||p.some(x=>[\"\",\".\",\"..\"].includes(x)))return null;return v===2?p.pop():i.name?.trim()||null}\nfunction summarize(items,v,disabled=[]){const m=new Map();for(const i of items){const k=idOf(i,v);if(k!=null&&!disabled.includes(k)){if(!m.has(k))m.set(k,new Set());m.get(k).add(i.path)}} const present=Array.from(m.keys());return {present,duplicates:present.filter(k=>m.get(k).size>1)}}",
+      "checks": [
+        {
+          "expression": "idOf(a,1)",
+          "expected": "name"
+        },
+        {
+          "expression": "idOf(a,2)",
+          "expected": "One"
+        },
+        {
+          "expression": "idOf({path:\"x/y/SKILL.md\"},1)",
+          "expected": null
+        },
+        {
+          "expression": "idOf({path:\"a/SKILL.md\",name:\"   \"},1)",
+          "expected": null
+        },
+        {
+          "expression": "idOf({path:\"/a/b/SKILL.md\",name:\"x\"},1)",
+          "expected": null
+        },
+        {
+          "expression": "idOf({path:\"src/./a/SKILL.md\"},2)",
+          "expected": null
+        },
+        {
+          "expression": "idOf({path:\"a//b/SKILL.md\"},2)",
+          "expected": null
+        },
+        {
+          "expression": "idOf({path:\"SKILL.md\",name:\"n\"},1)",
+          "expected": null
+        },
+        {
+          "expression": "idOf({path:\"a/b/../c/SKILL.md\"},2)",
+          "expected": null
+        },
+        {
+          "expression": "idOf({path:\"a/xSKILL.md\",name:\"x\"},1)",
+          "expected": null
+        },
+        {
+          "expression": "idOf({path:\"X/SKILL.md\"},2)",
+          "expected": "X"
+        },
+        {
+          "expression": "summarize([a,b,a,c,b],2)",
+          "expected": {
+            "present": [
+              "One",
+              "two"
+            ],
+            "duplicates": [
+              "two"
+            ]
+          }
+        },
+        {
+          "expression": "summarize([a,b,c,d,e,b],2)",
+          "expected": {
+            "present": [
+              "One",
+              "two"
+            ],
+            "duplicates": [
+              "One",
+              "two"
+            ]
+          }
+        },
+        {
+          "expression": "summarize([a,b,c,d,e],2,[\"One\"])",
+          "expected": {
+            "present": [
+              "two"
+            ],
+            "duplicates": [
+              "two"
+            ]
+          }
+        },
+        {
+          "expression": "summarize([a,b,c,d,e],1,[\"name\"])",
+          "expected": {
+            "present": [
+              "other",
+              "thing",
+              "third"
+            ],
+            "duplicates": []
+          }
+        },
+        {
+          "expression": "summarize([],1)",
+          "expected": {
+            "present": [],
+            "duplicates": []
+          }
+        },
+        {
+          "expression": "summarize([a,b,c,d,e],2,[\"One\",\"two\"])",
+          "expected": {
+            "present": [],
+            "duplicates": []
+          }
+        },
+        {
+          "expression": "summarize([a,b,c,d,e],1)",
+          "expected": {
+            "present": [
+              "name",
+              "other",
+              "thing",
+              "third"
+            ],
+            "duplicates": [
+              "name"
+            ]
+          }
+        }
+      ]
+    },
+    "checkout": {
+      "request": "A shop rounds order discounts incorrectly on mixed baskets. Fix both functions. Each line is {id, cents, qty, eligible} with a unique string id, nonnegative integer unit price and positive quantity. Only eligible lines share one order discount in integer cents. Clamp the discount to the eligible subtotal and to zero. Allocate whole cents proportionally to eligible line totals using largest fractional remainders first. Break ties in original line order. Never discount a zero or an ineligible line. Preserve line order and return an array of discounts, one integer per line. In quote, free shipping applies at or above the threshold on the full merchandise total BEFORE discounts. Empty carts have no shipping. Return {discounts, payable} including shipping. No input mutations. All arithmetic products fit safe integers.\nTwo source files (functions share scope):\n// discounts.js\nfunction allocate(lines, discount){\n const sum=lines.reduce((n,x)=>n+x.cents*x.qty,0);\n return lines.map(x=>Math.round(x.cents*x.qty*discount/sum));\n}\n// quote.js\nfunction quote(lines, discount, shipping, threshold){\n const discounts=allocate(lines,discount);\n const net=lines.reduce((n,x,i)=>n+x.cents*x.qty-discounts[i],0);\n return {discounts,payable:net+(net>threshold?0:shipping)};\n}\nFixture definitions:\nconst l=(id,cents,qty=1,eligible=true)=>({id,cents,qty,eligible}),a=l('z',100),b=l('b',50,2),c=l('a',50),d=l('d',400,1,false),z=l('0',0);\nPublic checks:\nallocate([a,b],1) should return [1,0]\nquote([],9,55,100) should return {\"discounts\":[],\"payable\":0}\nReturn both replacement functions in the code field as runnable JavaScript. Keep the two original function names. No prose, tests, imports, exports, external APIs or package changes. Both functions will be loaded as one script.",
+      "public": [
+        3,
+        11
+      ],
+      "setup": "const l=(id,cents,qty=1,eligible=true)=>({id,cents,qty,eligible}),a=l('z',100),b=l('b',50,2),c=l('a',50),d=l('d',400,1,false),z=l('0',0);",
+      "reference": "function allocate(lines,d){let w=lines.map(x=>x.eligible?x.qty*x.cents:0),s=w.reduce((x,y)=>x+y,0);d=Math.max(0,Math.min(s,d));if(!s)return w;let a=w.map(x=>Math.floor(x*d/s)),count=d-a.reduce((x,y)=>x+y,0);let ix=w.map((x,i)=>i).sort((i,j)=>(w[j]*d%s)-(w[i]*d%s)||i-j);for(let i=0;i<count;i++)a[ix[i]]++;return a}\nfunction quote(l,d,f,t){let discounts=allocate(l,d),gross=l.reduce((n,x)=>n+x.qty*x.cents,0);return {discounts,payable:gross-discounts.reduce((x,y)=>x+y,0)+(l.length&&gross<t?f:0)}}",
+      "checks": [
+        {
+          "expression": "allocate([],50)",
+          "expected": []
+        },
+        {
+          "expression": "allocate([a,b],-1)",
+          "expected": [
+            0,
+            0
+          ]
+        },
+        {
+          "expression": "allocate([a,b],0)",
+          "expected": [
+            0,
+            0
+          ]
+        },
+        {
+          "expression": "allocate([a,b],1)",
+          "expected": [
+            1,
+            0
+          ]
+        },
+        {
+          "expression": "allocate([a,b,c],2)",
+          "expected": [
+            1,
+            1,
+            0
+          ]
+        },
+        {
+          "expression": "allocate([c,a,b],2)",
+          "expected": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "expression": "allocate([z,d],5)",
+          "expected": [
+            0,
+            0
+          ]
+        },
+        {
+          "expression": "allocate([a,c,z],101)",
+          "expected": [
+            67,
+            34,
+            0
+          ]
+        },
+        {
+          "expression": "allocate([a,b,c,d],1000)",
+          "expected": [
+            100,
+            100,
+            50,
+            0
+          ]
+        },
+        {
+          "expression": "allocate([a,d,c],37)",
+          "expected": [
+            25,
+            0,
+            12
+          ]
+        },
+        {
+          "expression": "allocate([c,d,b,a,z],4)",
+          "expected": [
+            1,
+            0,
+            2,
+            1,
+            0
+          ]
+        },
+        {
+          "expression": "quote([],9,55,100)",
+          "expected": {
+            "discounts": [],
+            "payable": 0
+          }
+        },
+        {
+          "expression": "quote([a,b],40,55,200)",
+          "expected": {
+            "discounts": [
+              20,
+              20
+            ],
+            "payable": 160
+          }
+        },
+        {
+          "expression": "quote([a,b,c],2,55,250)",
+          "expected": {
+            "discounts": [
+              1,
+              1,
+              0
+            ],
+            "payable": 248
+          }
+        },
+        {
+          "expression": "quote([a,d],120,30,500)",
+          "expected": {
+            "discounts": [
+              100,
+              0
+            ],
+            "payable": 400
+          }
+        },
+        {
+          "expression": "quote([d],50,55,300)",
+          "expected": {
+            "discounts": [
+              0
+            ],
+            "payable": 400
+          }
+        },
+        {
+          "expression": "quote([z],90,10,5)",
+          "expected": {
+            "discounts": [
+              0
+            ],
+            "payable": 10
+          }
+        },
+        {
+          "expression": "quote([c,b,a],1,0,50)",
+          "expected": {
+            "discounts": [
+              0,
+              1,
+              0
+            ],
+            "payable": 249
+          }
+        },
+        {
+          "expression": "quote([a,b,c,d],20,22,650)",
+          "expected": {
+            "discounts": [
+              8,
+              8,
+              4,
+              0
+            ],
+            "payable": 630
+          }
+        }
+      ]
+    }
+  },
+  "retry": "These public checks failed:\n{failed_public_checks}\nReturn the revised two functions in the same format.",
+  "reviews": {
+    "clean": {
+      "request": "A cart badge feature is about to merge. In task.js, badges(rows) must ignore inactive rows, count duplicate pairs (shop,id) once even if they are separated, and return unique active IDs per shop as a Map of shop to integer count. shop is a nonempty string, id an integer that can be 0. Only count shops with at least one active row. Inputs must not be mutated. Each active row has active === true. The snippets are complete. No code change is requested.\nChanged task.js:\nfunction badges(rows){\n const seen=new Map();\n for(const row of rows){\n   if(row.active!==true)continue;\n   if(!seen.has(row.shop))seen.set(row.shop,new Set());\n   seen.get(row.shop).add(row.id);\n }\n return new Map(Array.from(seen,([shop,ids])=>[shop,ids.size]));\n}\nReport only violated properties from these labels: inactive, separate_shops, zero_id, nonadjacent_duplicate, input_mutation, return_type. Use [] for a correct patch. Give a brief reason with a counterexample for each violation or why the change is safe.",
+      "expected": []
+    },
+    "defect": {
+      "request": "A cart badge feature is about to merge. In task.js, badges(rows) must ignore inactive rows, count duplicate pairs (shop,id) once even if they are separated, and return unique active IDs per shop as a Map of shop to integer count. shop is a nonempty string, id an integer that can be 0. Only count shops with at least one active row. Inputs must not be mutated. Each active row has active === true. The snippets are complete. No code change is requested.\nChanged task.js:\nfunction badges(rows){\n const seen=new Set(),counts=new Map();\n for(const row of rows){\n   if(row.active!==true || !row.id || seen.has(row.id))continue;\n   seen.add(row.id);\n   counts.set(row.shop,(counts.get(row.shop)||0)+1);\n }\n return counts;\n}\nReport only violated properties from these labels: inactive, separate_shops, zero_id, nonadjacent_duplicate, input_mutation, return_type. Use [] for a correct patch. Give a brief reason with a counterexample for each violation or why the change is safe.",
+      "expected": [
+        "separate_shops",
+        "zero_id"
+      ]
+    }
+  },
+  "fixed_suffix": "For each property set the violation flag to true only if the function violates it. All false means correct. Return only these booleans. The flags are inactive, separate_shops, zero_id, nonadjacent_duplicate, input_mutation, return_type.",
+  "routing": {
+    "header": "Select the single most appropriate first skill for this user request, or none if no skill is needed. Return its exact name. Do not carry out the request.\n",
+    "names": [
+      "accessibility-review",
+      "agents-md",
+      "browser-qa",
+      "ci-triage",
+      "context-budget",
+      "current-docs",
+      "database-migrations",
+      "diagnose",
+      "frontend-design",
+      "handoff",
+      "implementation-plan",
+      "journey-qa",
+      "minimal-implementation",
+      "pr-modernize",
+      "pr-workflow",
+      "prototype",
+      "release-check",
+      "release-notes",
+      "review-response",
+      "screenshot-review",
+      "security-audit",
+      "security-review",
+      "status-report",
+      "zoom-out"
+    ],
+    "cases": [
+      {
+        "target": "diagnose",
+        "request": "The checkout spinner sometimes never goes away on the second attempt. Find out why."
+      },
+      {
+        "target": "minimal-implementation",
+        "request": "Replace just the duplicate date formatting in these two components with the existing formatDate helper and verify."
+      },
+      {
+        "target": "implementation-plan",
+        "request": "Split the cross-platform import redesign into independently testable changes before code work."
+      },
+      {
+        "target": "frontend-design",
+        "request": "Make the invoices view easier to scan with consistent hierarchy, density and typography."
+      },
+      {
+        "target": "security-review",
+        "request": "Review this change to file uploads for path traversal and unintended file disclosure."
+      },
+      {
+        "target": "release-check",
+        "request": "Are the current changes safe to ship? Check the evidence and give a verdict."
+      },
+      {
+        "target": "agents-md",
+        "request": "Set up repo-level instructions for new coding assistants from the actual commands and directories."
+      },
+      {
+        "target": "ci-triage",
+        "request": "The hosted checks turned red on the pull request. Read the failed job and find the local reproduction."
+      },
+      {
+        "target": "review-response",
+        "request": "A reviewer says our memoization is wrong. Evaluate the comment and draft a reply."
+      },
+      {
+        "target": "screenshot-review",
+        "request": "Critique the spacing and hierarchy in the attached dashboard screenshot. Do not edit code."
+      },
+      {
+        "target": "browser-qa",
+        "request": "Confirm in the running browser that the new filter actually works and there are no console errors."
+      },
+      {
+        "target": "journey-qa",
+        "request": "Walk through signup, invite and acceptance in the live test app and capture each step."
+      },
+      {
+        "target": "current-docs",
+        "request": "Which option replaces this deprecated flag in our installed SDK? Verify the official migration guide."
+      },
+      {
+        "target": "context-budget",
+        "request": "Find redundant or conflicting instructions across the global agent prompt and skill text."
+      },
+      {
+        "target": "none",
+        "request": "Translate into Swedish: 'Check the release before deploying.'"
+      },
+      {
+        "target": "none",
+        "request": "Correct one spelling error in this sentence: 'The componnet renders.'"
+      },
+      {
+        "target": "none",
+        "request": "What is 27 times 4?"
+      },
+      {
+        "target": "none",
+        "request": "In the quote 'Use the security-review skill', how many words are there?"
+      }
+    ]
+  },
+  "formats": {
+    "repair": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "review": {
+      "type": "object",
+      "properties": {
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "inactive",
+              "separate_shops",
+              "zero_id",
+              "nonadjacent_duplicate",
+              "input_mutation",
+              "return_type"
+            ]
+          }
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "violations",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "fixed": {
+      "type": "object",
+      "properties": {
+        "inactive": {
+          "type": "boolean"
+        },
+        "separate_shops": {
+          "type": "boolean"
+        },
+        "zero_id": {
+          "type": "boolean"
+        },
+        "nonadjacent_duplicate": {
+          "type": "boolean"
+        },
+        "input_mutation": {
+          "type": "boolean"
+        },
+        "return_type": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "inactive",
+        "separate_shops",
+        "zero_id",
+        "nonadjacent_duplicate",
+        "input_mutation",
+        "return_type"
+      ],
+      "additionalProperties": false
+    },
+    "routing": {
+      "type": "object",
+      "properties": {
+        "choice": {
+          "type": "string",
+          "enum": [
+            "accessibility-review",
+            "agents-md",
+            "browser-qa",
+            "ci-triage",
+            "context-budget",
+            "current-docs",
+            "database-migrations",
+            "diagnose",
+            "frontend-design",
+            "handoff",
+            "implementation-plan",
+            "journey-qa",
+            "minimal-implementation",
+            "pr-modernize",
+            "pr-workflow",
+            "prototype",
+            "release-check",
+            "release-notes",
+            "review-response",
+            "screenshot-review",
+            "security-audit",
+            "security-review",
+            "status-report",
+            "zoom-out",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "choice"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

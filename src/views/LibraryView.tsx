@@ -1,3 +1,4 @@
+import { SkillSecurity } from "./library/SkillSecurity";
 import { SkillPacks, type PackEditor } from "./library/SkillPacks";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ActionResult } from "../components/TerminalOutput";
@@ -163,6 +164,7 @@ export interface LibraryViewProps {
    * Skill import: preview copies the dropped or given paths into private staging; commit publishes the previewed
    * copy into pack:imported and lists the packs again. Without them there is no "Import skill…".
    */
+  onDefinitionsChanged?: () => void;
   onPreviewImport?: (paths: string[]) => Promise<SkillImportPreview>;
   onCommitImport?: (token: string, selection: string[], renames: Record<string, string>, routing: ImportRouting) => Promise<SkillImportResult>;
   /** Saves (or with null removes) an imported skill's routing line; resolves with the notice, throws a refusal. */
@@ -696,6 +698,15 @@ export function LibraryView(props: LibraryViewProps) {
           aria-label={searching ? "Search results" : undefined}
           aria-labelledby={searching ? undefined : `${ids}-tab-${topicId}`}
         >
+          {topicId === "packs" && !searching && (
+            <div className="skill-packs">
+              <SkillSecurity
+                onImport={importAvailable ? () => openImport() : undefined}
+                onDefinitionsChanged={props.onDefinitionsChanged}
+                catalogBusy={!canChangeCatalog}
+              />
+            </div>
+          )}
           {topicId === "packs" && props.packEditor && dataFolderOk && props.packLibrary && props.skillChoices && (
             <div hidden={searching}>
               <SkillPacks editor={props.packEditor} choices={props.skillChoices} packs={props.packLibrary} />
@@ -734,8 +745,7 @@ export function LibraryView(props: LibraryViewProps) {
                 scope={topicId}
                 onVerb={runVerb(topicId)}
                 onGroupAction={(id, trigger) => {
-                  if (id === "import-skill") openImport(null, trigger);
-                  else if (id === "disable-bundled" || id === "enable-bundled") void props.onSetBundledEnabled?.(id === "enable-bundled");
+                  if (id === "disable-bundled" || id === "enable-bundled") void props.onSetBundledEnabled?.(id === "enable-bundled");
                   else void openNewDoc(trigger);
                 }}
               />
@@ -779,12 +789,11 @@ export function LibraryView(props: LibraryViewProps) {
           skills={props.skills}
           skillChoices={props.skillChoices}
           routingLines={importedPack?.routing ?? []}
-          packsFolder={props.packLibrary?.folder ?? "~/.config/riggverk/packs"}
           onPreview={props.onPreviewImport}
           onCommit={props.onCommitImport}
           onDone={result => {
             closeImport();
-            notify(importDoneText(result), { tone: "ok" });
+            notify(importDoneText(result, props.skills), { tone: "ok" });
           }}
           onClose={closeImport}
         />

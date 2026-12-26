@@ -83,7 +83,7 @@ describe("skill health", () => {
 
   it("distinguishes a matching original from a changed personal file and labels the Antigravity fallback", () => {
     const imported: SkillLoad = { ...copy, copies: [first, { ...second, owner: "foreign", current: false, original: true }], flags: ["duplicate_identical"] };
-    expect(copyState(imported, true)).toBe("Identical copies");
+    expect(copyState(imported, true)).toBe("Matching SKILL.md files");
     expect(healthSummary(folderCheck({ ...codex, skills: [imported] }), [copy.name]).attention).toBe(0);
     imported.copies[1].hash = "edited";
     expect(copyState(imported, true)).toBe("Personal file");

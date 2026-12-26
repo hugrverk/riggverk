@@ -113,6 +113,49 @@ describe("useAppUpdate", () => {
     expect(result.current.review).toEqual({ kind: "up_to_date", version: "2026.11.6" });
   });
 
+  it("shares an in-flight daily check with a manual request and presents the answer", async () => {
+    let finish!: (value: AppUpdateCheck) => void;
+    const pending = new Promise<AppUpdateCheck>(resolve => { finish = resolve; });
+    invokeMock.mockImplementation(async (cmd: string) => cmd === "get_app_update_info" ? { configured: true } : pending);
+    const { result } = setup({ ...defaultSettings(), update_check: "daily", last_update_check: null });
+    await settle();
+    act(() => result.current.checkNow());
+    expect(calls("check_app_update")).toHaveLength(1);
+    await act(async () => finish(AVAILABLE));
+    expect(result.current.review?.kind).toBe("available");
+  });
+
+  it("runs the requested manual check when the automatic check was skipped", async () => {
+    let finish!: (value: AppUpdateCheck) => void;
+    const pending = new Promise<AppUpdateCheck>(resolve => { finish = resolve; });
+    invokeMock.mockImplementation(async (cmd: string, args: { automatic: boolean }) =>
+      cmd === "get_app_update_info" ? { configured: true } : args.automatic ? pending : AVAILABLE);
+    const { result } = setup({ ...defaultSettings(), update_check: "daily", last_update_check: null });
+    await settle();
+    act(() => result.current.checkNow());
+    await act(async () => finish({ status: "skipped" }));
+    expect(result.current.review?.kind).toBe("available");
+    expect(calls("check_app_update")).toHaveLength(2);
+  });
+
+  it("does not restart after closing a review while an unsaved draft is being settled", async () => {
+    backend({ configured: true });
+    let finish!: (value: boolean) => void;
+    const pending = new Promise<boolean>(resolve => { finish = resolve; });
+    const guard = vi.fn(() => pending);
+    const { result } = setup({ ...defaultSettings(), update_check: "manual" }, guard);
+    await settle();
+    await act(async () => result.current.checkNow());
+    act(() => {
+      result.current.install();
+      result.current.install();
+      result.current.closeReview();
+    });
+    await act(async () => finish(true));
+    expect(calls("install_app_update")).toEqual([]);
+    expect(guard).toHaveBeenCalledTimes(1);
+  });
+
   it("installs the reviewed version only after unsaved work is settled", async () => {
     backend({ configured: true });
     const beforeRestart = vi.fn(async () => false);

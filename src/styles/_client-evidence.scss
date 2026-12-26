@@ -5,4 +5,14 @@
   .tbtn { margin-bottom: var(--sp-2); }
   > details { margin: var(--sp-2) 0; }
   [role="status"] p { color: var(--text); }
+  .evidence-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    li { padding: var(--sp-2) 0; border-top: 1px solid var(--border); }
+    li > div { display: flex; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
+    span, strong { display: block; font-size: var(--fs-sm); }
+    span { color: var(--text-muted); }
+    strong { color: var(--text-heading); }
+  }
 }

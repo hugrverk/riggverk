@@ -21,7 +21,7 @@ export interface SkillLoadsView {
 }
 
 /**
- * Whether a flag warns of several copies. Identical copies only show up in a log or a diagnostic of the harness; a
+ * Whether a flag warns of several copies. Matching SKILL.md files only show up in a log or a diagnostic of the harness; a
  * disabled skill is listed on its own.
  */
 export function isWarningFlag(flag: SkillLoadFlag): boolean {
@@ -34,7 +34,7 @@ export interface HarnessLoadSummary {
   names: number;
   /** Names with several copies, all of them the app's: `u` can fix them. */
   flagged: SkillLoad[];
-  /** Names with several byte-identical copies (OpenCode, Kilo): information only. */
+  /** Names with several matching SKILL.md files (OpenCode, Kilo): information only. */
   identical: SkillLoad[];
   /** Names with several copies, some of them the user's: the app cannot fix them. */
   foreign: ForeignSkillDuplicate[];
@@ -81,7 +81,7 @@ function effectOf(flag: SkillLoadFlag): string {
     case "precedence_unknown": return "priority depends on the client or version";
     case "possible_duplicate": return "possible duplicate";
     case "shadowed_by_folder_order": return "first folder wins, the others are hidden";
-    case "duplicate_identical": return "identical copies";
+    case "duplicate_identical": return "matching SKILL.md files";
     case "foreign_copy": return "yours, Riggverk cannot fix";
     case "disabled": return "disabled; next Update removes it";
   }
@@ -111,7 +111,7 @@ function summaryRow(summary: HarnessLoadSummary): KvItem {
   if (partial) return { label, value: `Partial check · ${plural(names, "name")} found`, tone: "dim", wrap: true };
   if (names === 0) return { label, value: "no skills found", tone: "dim" };
   if (identical.length > 0) {
-    return { label, value: `${plural(names, "skill")} · ${identical.length} with identical copies`, tone: "dim", wrap: true };
+    return { label, value: `${plural(names, "skill")} · ${identical.length} with matching SKILL.md files`, tone: "dim", wrap: true };
   }
   return { label, value: `${plural(names, "skill")}, 1 copy each`, tone: "ok" };
 }

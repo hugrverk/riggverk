@@ -104,7 +104,7 @@ Every harness file is installed from the packaged bundle, and the Library and he
 
 ## Project health
 
-Choose **Overview → Project health** to compare one folder with the last global check. The map shows candidate rules, overlapping skill names and source character counts for enabled primary agents. Use the line references to review repeated or opposing instructions in `AGENTS.md` and `CLAUDE.md`. [Scope and limits](docs/PROJECT_HEALTH.md).
+Choose **Overview → Project health** and select a project root. Add an optional working folder such as `apps/web` to check the chain from the root to that folder. Each primary agent shows the rule files it could read, skipped alternatives and skill names shared with other folders or the global setup. Review repeats and possible contradictions by file and line. [Scope and limits](docs/PROJECT_HEALTH.md).
 
 ## Skills
 
@@ -120,7 +120,9 @@ Open **Library → Packs** to choose individual workflows or switch presets. **B
 
 Select an agent on the pack map and expand **Context health** to compare presets, see the largest entries and check a draft against your saved selection. The estimate counts characters in selected names and descriptions before client limits. A test budget applies only to that comparison. It stays in the Packs view and never changes an agent setting. Check the client for actual session usage.
 
-For an enabled primary agent with a complete scan and no pending selection, expand **Client evidence**. Paste only skill names, one per line, or the supported skills excerpt from Codex or Claude Code. Never paste full prompts, configurations or secrets. **Installed** counts global names found on disk. **Discovered** counts known names in the supplied list. **Verified** counts matching diagnostic rows in that excerpt. The app cannot authenticate the excerpt, identify the winning copy from a name or prove invocation.
+For an enabled primary agent with a complete scan and no pending selection, expand **Client evidence**. Paste only skill names, one per line, or the supported skills excerpt from Codex or Claude Code. Never paste full prompts, configurations or secrets. **Installed** counts global names on disk. **Matched** counts names shared with the selection or scan. **Global matches** also requires a reported user source or a path that matches a scanned global copy. A match cannot establish which skill ran. Unknown names count toward the total outside the comparison and stay hidden.
+
+Expand **Matched skills** to compare sources and descriptions. Claude description coverage is an estimate based on token counts. Codex descriptions are compared with the available catalog text. A known explicit-only Codex skill can be absent by design when its only installed copy is current and managed. Missing names in a partial excerpt alone are no reason to reinstall.
 
 **Review selection** shows the draft. **Save and preview** saves the choices and opens the file review. Cancelling there leaves the new choices in place. Use **Discard selection** before saving to drop a draft.
 
@@ -236,7 +238,9 @@ Overrides are honored in release builds too. Use them with a temporary `HOME` wh
 - Config and rules merges preserve user-owned content or refuse unsafe writes with zero mutation.
 - Credential-bearing files and unrelated personal files are outside the workspace contract.
 - Python generators and merge scripts run from the bundled copy, never from the workspace.
-- The app itself makes network requests only for app updates: the check runs only after you turned on "Check daily" or chose Check for Updates, and a download starts only after you reviewed the new version and pressed Download and restart. Updates must carry the release key's signature. The agents' own tools, such as the Playwright MCP entry that runs `npx`, use the network on their own terms.
+- Library → Packs → Import skills… accepts a local folder or a public GitHub URL. Preview from GitHub uses anonymous HTTPS to api.github.com, pins the commit and checks each file before import. Confirm the owner and revision yourself. Select remote skills explicitly, then review the separate Update plan. No cloning, login or execution of downloaded scripts.
+- Built-in file blocks can be extended with a signed, local list under Library → Packs → Signed skill definitions. This is a skill installation check, not a general malware scan. See [Skill security](docs/SECURITY_MODEL.md#local-skill-security).
+- For app updates the check runs only after you turned on "Check daily" or chose Check for Updates, and a download starts only after you reviewed the new version and pressed Download and restart. Updates must carry the release key's signature. The agents' own tools, such as the Playwright MCP entry that runs `npx`, use the network on their own terms.
 - Each harness page has a read-only `security` group: it reads named permission and sandbox keys of that harness's global config in memory, shows no values, and never reports a setup as secure. What Riggverk enforces per harness and what stays up to you is in the bundled Security Baseline (Library, Docs; `resources/default-workspace/docs/SECURITY_BASELINE.md`).
 
 See `docs/SECURITY_MODEL.md` for the full boundaries.

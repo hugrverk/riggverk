@@ -24,9 +24,13 @@ const RULE_DIRS: &[&str] = &[".agents/rules", ".agent/rules", ".claude/rules"];
 const FILE_LIMIT: u64 = 128 * 1024;
 const MAX_ENTRIES: usize = 128;
 const MAX_MATCHES: usize = 12;
+const MAX_DEPTH: usize = 16;
+const MAX_SCAN_ENTRIES: usize = 1024;
+const SCAN_LIMIT: u64 = 2 * 1024 * 1024;
 
 #[derive(Default, Serialize)]
 pub struct ProjectHealth {
+    folders: Vec<String>,
     rules: Vec<RuleFile>,
     skills: Vec<ProjectSkill>,
     matches: Vec<RuleMatch>,
@@ -41,6 +45,7 @@ struct RuleFile {
     characters: usize,
     lines: usize,
     imports_agents: bool,
+    nonempty: bool,
 }
 
 #[derive(Serialize)]
@@ -52,18 +57,23 @@ struct ProjectSkill {
 
 #[derive(Serialize)]
 struct RuleMatch {
+    left_path: String,
+    right_path: String,
     left: usize,
     right: usize,
     opposite: bool,
 }
 
 #[tauri::command(async)]
-pub fn get_project_health(path: String) -> Result<ProjectHealth, String> {
+pub fn get_project_health(
+    path: String,
+    working_dir: Option<String>,
+) -> Result<ProjectHealth, String> {
     let home = crate::agent_targets::home_dir().map_err(|_| "Home folder unavailable.")?;
-    inspect(&path, &home)
+    inspect(&path, &home, working_dir.as_deref().unwrap_or_default())
 }
 
-fn inspect(raw: &str, home: &Path) -> Result<ProjectHealth, String> {
+fn inspect(raw: &str, home: &Path, working_dir: &str) -> Result<ProjectHealth, String> {
     if raw.len() > 4096 || raw.trim() != raw || raw.chars().any(char::is_control) {
         return Err("Check the folder path for extra whitespace or control characters.".into());
     }
@@ -93,103 +103,166 @@ fn inspect(raw: &str, home: &Path) -> Result<ProjectHealth, String> {
     {
         return Err("Choose a project folder, not the home folder.".into());
     }
-    let mut result = ProjectHealth::default();
-    let mut budget = 2 * 1024 * 1024;
-    let mut documents = Vec::new();
-    for &path in RULE_FILES {
-        if let Some(text) = result.read(&root, path, path, &mut budget) {
-            if path == "AGENTS.md" || path == "CLAUDE.md" {
-                documents.push((path, text.clone()));
-            }
-            result.add_rule(path, text);
+    // Validate the entire chain before reading any rule or skill. Never infer a
+    // repository root from an ancestor, a .git file or a path supplied by a rule.
+    let mut levels = vec![(String::new(), root)];
+    if !working_dir.is_empty() {
+        let invalid = "Choose a readable subfolder inside the project.";
+        if working_dir.len() > 512 || working_dir.split('/').count() > MAX_DEPTH {
+            return Err(invalid.into());
         }
-    }
-    if let [("AGENTS.md", left), ("CLAUDE.md", right)] = documents.as_slice() {
-        result.compare(left, right);
-    }
-    for &base in RULE_DIRS.iter().chain(SKILL_DIRS) {
-        let dir = match child(&root, base) {
-            Ok(dir) => dir,
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Err(_) => {
-                result.skipped.push(base.into());
-                continue;
-            }
-        };
-        let Ok(mut names) = dir.names(MAX_ENTRIES + 1) else {
-            result.skipped.push(base.into());
-            continue;
-        };
-        if names.len() > MAX_ENTRIES {
-            result.skipped.push(base.into());
-            continue;
-        }
-        names.sort();
-        for entry in names {
-            let Some(name) = entry.to_str() else {
-                result.skipped.push(base.into());
-                continue;
-            };
-            if name.starts_with('.') {
-                continue;
-            }
-            if name.len() > 128
-                || name
+        for part in working_dir.split('/') {
+            if part.is_empty()
+                || part.trim() != part
+                || part.ends_with('.')
+                || part.eq_ignore_ascii_case(".git")
+                || part.len() > 128
+                || part.contains(['\\', ':', '\u{2028}', '\u{2029}'])
+                || part
                     .chars()
-                    .any(crate::skill_discovery::hides_or_reorders_text)
-                || name
-                    .chars()
-                    .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
-                || name.contains(['\\', ':'])
+                    .any(|c| c.is_control() || crate::skill_discovery::hides_or_reorders_text(c))
             {
-                result.skipped.push(base.into());
+                return Err(invalid.into());
+            }
+            let (folder, parent) = levels.last().unwrap();
+            let next = parent.child_dir(part).map_err(|_| invalid)?;
+            if next.same_folder(home).map_err(|_| invalid)? {
+                return Err(invalid.into());
+            }
+            levels.push((relative(folder, part), next));
+        }
+    }
+
+    let mut result = ProjectHealth::default();
+    let mut budget = SCAN_LIMIT;
+    let mut entries = MAX_SCAN_ENTRIES;
+    let mut index = BTreeMap::new();
+    for (folder, root) in levels {
+        for &path in RULE_FILES {
+            let full = relative(&folder, path);
+            // A working folder such as .claude may also be a source of its parent.
+            if result.rules.iter().any(|rule| rule.path == full) {
                 continue;
             }
-            if RULE_DIRS.contains(&base) {
-                if name.ends_with(".md") {
-                    let path = format!("{base}/{name}");
-                    if let Some(text) = result.read(&dir, name, &path, &mut budget) {
-                        result.add_rule(&path, text);
-                    }
-                }
-            } else {
-                let folder = match dir.child_dir(name) {
-                    Ok(folder) => folder,
-                    Err(e)
-                        if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
-                    {
-                        continue
-                    }
-                    Err(_) => {
-                        result.skipped.push(format!("{base}/{name}"));
-                        continue;
-                    }
-                };
-                let relative = format!("{base}/{name}/SKILL.md");
-                if let Some(text) = result.read(&folder, "SKILL.md", &relative, &mut budget) {
-                    let Ok(fields) = crate::skill_discovery::frontmatter_fields(&text) else {
-                        result.skipped.push(relative);
-                        continue;
-                    };
-                    let id = fields.get("name").map(String::as_str).unwrap_or(name);
-                    if id.len() > 128 || SkillName::new(id).is_none() {
-                        result.skipped.push(relative);
-                        continue;
-                    }
-                    let characters = id.chars().count()
-                        + fields.get("description").map_or(0, |v| v.chars().count());
-                    result.skills.push(ProjectSkill {
-                        path: relative,
-                        name: id.into(),
-                        characters,
-                    });
-                }
+            if let Some(text) = result.read(&root, path, &full, &mut budget) {
+                result.add_rule(full, &text, &mut index);
             }
         }
+        result.scan_dirs(&root, &folder, &mut budget, &mut entries, &mut index);
+        result.folders.push(folder);
     }
     result.skipped.sort();
     result.skipped.dedup();
     Ok(result)
+}
+
+fn relative(folder: &str, path: &str) -> String {
+    if folder.is_empty() {
+        path.to_string()
+    } else {
+        format!("{folder}/{path}")
+    }
+}
+
+// A reference to the most recent earlier file with each instruction and polarity.
+// Instruction text stays in this temporary index, never in the response.
+type RuleIndex = BTreeMap<(String, bool), (usize, usize)>;
+
+impl ProjectHealth {
+    fn scan_dirs(
+        &mut self,
+        root: &SourceDir,
+        folder: &str,
+        budget: &mut u64,
+        entries: &mut usize,
+        index: &mut RuleIndex,
+    ) {
+        for &base in RULE_DIRS.iter().chain(SKILL_DIRS) {
+            let base_path = relative(folder, base);
+            let dir = match child(root, base) {
+                Ok(dir) => dir,
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(_) => {
+                    self.skipped.push(base_path);
+                    continue;
+                }
+            };
+            let Ok(mut names) = dir.names(MAX_ENTRIES.min(*entries) + 1) else {
+                self.skipped.push(base_path);
+                continue;
+            };
+            if names.len() > MAX_ENTRIES.min(*entries) {
+                self.skipped.push(base_path);
+                continue;
+            }
+            *entries -= names.len();
+            names.sort();
+            for entry in names {
+                let Some(name) = entry.to_str() else {
+                    self.skipped.push(base_path.clone());
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
+                }
+                if name.len() > 128
+                    || name
+                        .chars()
+                        .any(crate::skill_discovery::hides_or_reorders_text)
+                    || name
+                        .chars()
+                        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+                    || name.contains(['\\', ':'])
+                {
+                    self.skipped.push(base_path.clone());
+                    continue;
+                }
+                if RULE_DIRS.contains(&base) {
+                    if name.ends_with(".md") {
+                        let path = format!("{base_path}/{name}");
+                        if let Some(text) = self.read(&dir, name, &path, budget) {
+                            self.add_rule(path, &text, index);
+                        }
+                    }
+                } else {
+                    let folder = match dir.child_dir(name) {
+                        Ok(folder) => folder,
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                ErrorKind::NotFound | ErrorKind::NotADirectory
+                            ) =>
+                        {
+                            continue
+                        }
+                        Err(_) => {
+                            self.skipped.push(format!("{base_path}/{name}"));
+                            continue;
+                        }
+                    };
+                    let relative = format!("{base_path}/{name}/SKILL.md");
+                    if let Some(text) = self.read(&folder, "SKILL.md", &relative, budget) {
+                        let Ok(fields) = crate::skill_discovery::frontmatter_fields(&text) else {
+                            self.skipped.push(relative);
+                            continue;
+                        };
+                        let id = fields.get("name").map(String::as_str).unwrap_or(name);
+                        if id.len() > 128 || SkillName::new(id).is_none() {
+                            self.skipped.push(relative);
+                            continue;
+                        }
+                        let characters = id.chars().count()
+                            + fields.get("description").map_or(0, |v| v.chars().count());
+                        self.skills.push(ProjectSkill {
+                            path: relative,
+                            name: id.into(),
+                            characters,
+                        });
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn child(root: &SourceDir, path: &str) -> std::io::Result<SourceDir> {
@@ -226,38 +299,42 @@ impl ProjectHealth {
         }
     }
 
-    fn add_rule(&mut self, path: &str, text: String) {
+    fn add_rule(&mut self, path: String, text: &str, index: &mut RuleIndex) {
+        let file = self.rules.len();
+        if !self.more_matches {
+            let mut here = BTreeMap::new();
+            for (right, key, negative) in instructions(text) {
+                let opposite = index.get(&(key.clone(), !negative));
+                let instruction = (key, negative);
+                if let Some(&(earlier, left)) = opposite.or_else(|| index.get(&instruction)) {
+                    if self.matches.len() == MAX_MATCHES {
+                        self.more_matches = true;
+                        break;
+                    }
+                    self.matches.push(RuleMatch {
+                        left_path: self.rules[earlier].path.clone(),
+                        right_path: path.clone(),
+                        left,
+                        right,
+                        opposite: opposite.is_some(),
+                    });
+                }
+                here.entry(instruction).or_insert((file, right));
+            }
+            index.extend(here);
+        }
         self.rules.push(RuleFile {
-            path: path.into(),
             bytes: text.len(),
             characters: text.chars().count(),
             lines: text.lines().count(),
-            imports_agents: path == "CLAUDE.md"
-                && prose(&text)
+            nonempty: !text.trim().is_empty(),
+            imports_agents: Path::new(&path)
+                .file_name()
+                .is_some_and(|n| n == "CLAUDE.md")
+                && prose(text)
                     .any(|(_, line)| matches!(line.trim_end(), "@AGENTS.md" | "@./AGENTS.md")),
+            path,
         });
-    }
-
-    fn compare(&mut self, left: &str, right: &str) {
-        let mut earlier = BTreeMap::new();
-        for (line, key, negative) in instructions(left) {
-            earlier.entry((key, negative)).or_insert(line);
-        }
-        for (right, key, negative) in instructions(right) {
-            let same = earlier.get(&(key.clone(), negative));
-            let opposite = same.is_none();
-            if let Some(&left) = same.or_else(|| earlier.get(&(key, !negative))) {
-                if self.matches.len() == MAX_MATCHES {
-                    self.more_matches = true;
-                    break;
-                }
-                self.matches.push(RuleMatch {
-                    left,
-                    right,
-                    opposite,
-                });
-            }
-        }
     }
 }
 
@@ -401,7 +478,7 @@ mod tests {
             fs::write(file, content).unwrap();
         }
         fn read(&self) -> ProjectHealth {
-            inspect("~/repo", &self.0).unwrap()
+            inspect("~/repo", &self.0, "").unwrap()
         }
     }
     impl Drop for Folder {
@@ -449,13 +526,89 @@ mod tests {
     }
 
     #[test]
+    fn follows_only_the_selected_chain_and_reports_cross_level_lines() {
+        let f = Folder::new();
+        f.write("AGENTS.md", "Use tabs.\nRun tests.");
+        f.write("apps/CLAUDE.md", "Run tests.");
+        f.write("apps/web/AGENTS.override.md", "\nNever use tabs.");
+        f.write("apps/web/AGENTS.md", "  \n");
+        f.write("apps/api/AGENTS.md", "Sibling.");
+        f.write("apps/web/deeper/CLAUDE.md", "Descendant.");
+        f.write(
+            "apps/web/.agents/skills/x/SKILL.md",
+            "---\nname: x\n---\nPrivate body",
+        );
+        let result = inspect("~/repo", &f.0, "apps/web").unwrap();
+        assert_eq!(result.folders, ["", "apps", "apps/web"]);
+        assert_eq!(result.rules.len(), 4);
+        assert!(!result.rules[3].nonempty);
+        assert_eq!(result.skills[0].path, "apps/web/.agents/skills/x/SKILL.md");
+        assert_eq!(result.matches.len(), 2);
+        let hit = &result.matches[1];
+        assert_eq!(hit.left_path, "AGENTS.md");
+        assert_eq!(hit.right_path, "apps/web/AGENTS.override.md");
+        assert_eq!((hit.left, hit.right, hit.opposite), (1, 2, true));
+        let wire = serde_json::to_string(&result).unwrap();
+        assert!(!wire.contains("Private body") && !wire.contains("tabs"));
+    }
+
+    #[test]
+    fn a_rule_at_two_discovery_locations_does_not_match_itself() {
+        let f = Folder::new();
+        f.write(".claude/CLAUDE.md", "Run tests.");
+        let result = inspect("~/repo", &f.0, ".claude").unwrap();
+        assert_eq!(result.rules.len(), 1);
+        assert!(result.matches.is_empty());
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_unbounded_working_directories() {
+        let f = Folder::new();
+        f.write("apps/web/AGENTS.md", "Use tabs.");
+        for dir in [
+            "/apps",
+            "apps/../apps",
+            "apps/.",
+            "apps//web",
+            "apps/",
+            "apps\\web",
+            "C:/apps",
+            ".git",
+            "apps\n",
+            " apps",
+            "missing",
+        ] {
+            assert!(inspect("~/repo", &f.0, dir).is_err(), "{dir:?}");
+        }
+        let deep = vec!["a"; MAX_DEPTH + 1].join("/");
+        f.write(&format!("{deep}/AGENTS.md"), "Use tabs.");
+        assert!(inspect("~/repo", &f.0, &deep).is_err());
+        let root = f.0.join("repo");
+        assert!(inspect(root.to_str().unwrap(), &root.join("apps"), "apps/web").is_err());
+    }
+
+    #[test]
+    fn all_levels_share_the_byte_budget() {
+        let f = Folder::new();
+        for dir in ["", "sub/"] {
+            for name in RULE_FILES {
+                f.write(&format!("{dir}{name}"), vec![b'x'; FILE_LIMIT as usize]);
+            }
+        }
+        let result = inspect("~/repo", &f.0, "sub").unwrap();
+        assert_eq!(result.rules.len() as u64 * FILE_LIMIT, SCAN_LIMIT);
+        assert_eq!(result.skipped.len(), 2);
+        assert!(result.skipped.iter().all(|s| s.starts_with("sub/")));
+    }
+
+    #[test]
     fn home_relative_input_cannot_replace_the_home_prefix() {
         let f = Folder::new();
         let other_home = f.0.join("other");
         fs::create_dir(&other_home).unwrap();
         let path = f.0.join("repo");
-        assert!(inspect(path.to_str().unwrap(), &other_home).is_ok());
-        assert!(inspect(&format!("~/{}", path.display()), &other_home).is_err());
+        assert!(inspect(path.to_str().unwrap(), &other_home, "").is_ok());
+        assert!(inspect(&format!("~/{}", path.display()), &other_home, "").is_err());
     }
 
     #[test]
@@ -485,7 +638,7 @@ mod tests {
     fn refuses_unsafe_roots_and_marks_incomplete_data() {
         let f = Folder::new();
         for path in ["~", "repo", "~/repo/../repo", "~/missing"] {
-            assert!(inspect(path, &f.0).is_err());
+            assert!(inspect(path, &f.0, "").is_err());
         }
         f.write("CLAUDE.md", vec![b'x'; FILE_LIMIT as usize + 1]);
         f.write("AGENTS.md", [0xff]);
@@ -539,7 +692,9 @@ mod tests {
         f.write("source", "Run tests.");
         let repo = f.0.join("repo");
         symlink(&repo, f.0.join("alias")).unwrap();
-        assert!(inspect("~/alias", &f.0).is_err());
+        assert!(inspect("~/alias", &f.0, "").is_err());
+        symlink(&f.0, repo.join("escape")).unwrap();
+        assert!(inspect("~/repo", &f.0, "escape/repo").is_err());
         symlink(repo.join("source"), repo.join("CLAUDE.md")).unwrap();
         fs::hard_link(repo.join("source"), repo.join("AGENTS.md")).unwrap();
         symlink(&repo, repo.join(".agents")).unwrap();

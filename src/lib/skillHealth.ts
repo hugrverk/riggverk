@@ -67,7 +67,7 @@ export function copyState(load: SkillLoad | undefined, complete: boolean, agent?
   if (load.copies.some(copy => copy.kept)) return "Kept";
   if (load.copies.some((copy, i) => copy.owner === "foreign" && !matchingOriginal(load, i))) return "Personal file";
   if (load.copies.some((copy, i) => !copy.current && !matchingOriginal(load, i))) return "Different version";
-  if (load.copies.length > 1) return "Identical copies";
+  if (load.copies.length > 1) return "Matching SKILL.md files";
   return "Found";
 }
 
