@@ -1118,7 +1118,8 @@ function setupPlan(surfaces: SetupSurfaceId[]): SetupPlan {
 }
 
 /** The version `?mock=update` offers. */
-const MOCK_UPDATE_VERSION = "2026.11.7";
+// Always newer than the running build, including at a change of month.
+const MOCK_UPDATE_VERSION = APP_VERSION.replace(/\d+$/, counter => String(Number(counter) + 1));
 
 /** The last uninstall preview, like the backend's: apply needs its fingerprint and its one-time token, and spends them. */
 let uninstallPreview: { fingerprint: string; token: string } | null = null;
@@ -2183,7 +2184,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         version: MOCK_UPDATE_VERSION,
         current_version: APP_VERSION,
         notes: "## New\n\n- Show the update review before anything is downloaded (#181)\n\n## Fixes\n\n- Keep the close guard in front of a restart (#182)",
-        date: "2026-11-08T12:00:00Z",
+        date: null,
         app_path: "/Applications/Riggverk.app",
         blocked: null,
       };
