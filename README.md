@@ -115,16 +115,18 @@ Open **Library → Packs** to choose individual workflows or switch presets. **B
 | Riggverk Base | Everyday workflows, including frontend design and explicit interviews with `grill-me` |
 | Frontend | Accessibility, screenshot, browser and journey checks |
 | Delivery | CI, pull requests, release notes and reporting |
-| Specialist | Research, design, data, security, context and handoff. **All bundled** also includes `delegate`, `orchestrate`, `retro`, `tdd` and the adversarial group. |
+| Specialist | Research, design, data, security, context and handoff. **All bundled** also includes `delegate`, `orchestrate`, `retro`, `tdd`, `reverse-engineering` and the adversarial group. |
 | Personal packs | Presets preserve your choices |
 
 Select an agent on the pack map and expand **Context health** to compare presets, see the largest entries and check a draft against your saved selection. The estimate counts characters in selected names and descriptions before client limits. A test budget applies only to that comparison. It stays in the Packs view and never changes an agent setting. Check the client for actual session usage.
 
 For an enabled primary agent with a complete scan and no pending selection, expand **Client evidence**. Paste only skill names, one per line, or the supported skills excerpt from Codex or Claude Code. Never paste full prompts, configurations or secrets. **Installed** counts global names on disk. **Matched** counts names shared with the selection or scan. **Global matches** also requires a reported user source or a path that matches a scanned global copy. A match cannot establish which skill ran. Unknown names count toward the total outside the comparison and stay hidden.
 
-Expand **Matched skills** to compare sources and descriptions. Claude description coverage is an estimate based on token counts. Codex descriptions are compared with the available catalog text. A known explicit-only Codex skill can be absent by design when its only installed copy is current and managed. Missing names in a partial excerpt alone are no reason to reinstall.
+Expand **Matched skills** to compare sources and descriptions. Claude description coverage is an estimate based on token counts. Codex descriptions are compared with the available catalog text. An explicit-only skill in Codex, Claude Code or Grok Build can be absent by design when its only installed copy is current and managed. Missing names in a partial excerpt alone are no reason to reinstall.
 
 **Review selection** shows the draft. **Save and preview** saves the choices and opens the file review. Cancelling there leaves the new choices in place. Use **Discard selection** before saving to drop a draft.
+
+The optional **Reverse Engineering** group documents or compares authorized local artifacts from manifests, resources and supplied observations. Use `$reverse-engineering` in Codex or `/reverse-engineering` in Claude Code and Grok Build. Other clients require an explicit request. The workflow stays offline and never executes the artifact. Standard excludes this group. Existing profiles keep their saved exclusions, so review the selection before applying an upgrade.
 
 The bundled catalog is listed in [SKILLS.md](resources/default-workspace/docs/SKILLS.md). `retro`, `grill-me`, `orchestrate` and the adversarial skills run only when you ask for them, by slash command or in plain words (they are not in the routing rules).
 

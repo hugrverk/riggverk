@@ -6,8 +6,10 @@
     "grill-me",
     "orchestrate",
     "retro",
+    "reverse-engineering",
     "security-audit",
     "tdd"
   ],
-  "codexExplicit": ["grill-me", "retro"]
+  "codexExplicit": ["grill-me", "retro", "reverse-engineering"],
+  "slashExplicit": ["reverse-engineering"]
 }

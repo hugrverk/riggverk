@@ -810,6 +810,12 @@
     "skills/retro/agents/openai.yaml": [
       "sha256:a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
     ],
+    "skills/reverse-engineering/SKILL.md": [
+      "sha256:ea1d796a27e2e1b2619dfcd78e1571fbdc52185c6898688aed1a1082e82f7876"
+    ],
+    "skills/reverse-engineering/agents/openai.yaml": [
+      "sha256:a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
+    ],
     "skills/review-response/SKILL.md": [
       "sha256:0a780fc6a9d183ac8ec4c4793547dfcffd213d582416fd5c2d75ae03f849d0cb",
       "sha256:3f48f0b5825f34b8952b2d6cacbfd85e30730bdcc445c56ecebfd4e15f816a13",

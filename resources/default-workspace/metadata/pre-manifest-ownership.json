@@ -2317,6 +2317,19 @@
       "action": "update"
     },
     {
+      "identity": "skill:reverse-engineering",
+      "path_classes": [
+        "runtime-skill",
+        "harness-skill",
+        "codex-legacy-skill"
+      ],
+      "digests": [
+        "sha256:1d2f363aee2fe810d63a847bf06fa551625cf60a567396c7e30ff626be69ea7a",
+        "sha256:ea1d796a27e2e1b2619dfcd78e1571fbdc52185c6898688aed1a1082e82f7876"
+      ],
+      "action": "update"
+    },
+    {
       "identity": "skill:review-response",
       "path_classes": [
         "runtime-skill",
@@ -3680,6 +3693,7 @@
         "sha256:1aefbeb142f71ac1b8d7b91edd916013fe2bc30a071eec315d66244bcd9d638a",
         "sha256:1b0046b896f7c5bc3ffb462749a9fb6e54e8066e3dd3a831d40a06ef85c5060d",
         "sha256:1c6d1ae7eb352f033883ec9e032fe4c71c8943d9485257dae0ca1081e9aa801b",
+        "sha256:1e4c728975f2e9ef86a5421e22a3ead1b8441ecea9b1f57fc58267df3d738d96",
         "sha256:1e6d213c36333665d20c19a125fe7795aeab6a70ec2e7b520c843c61d4902b9c",
         "sha256:21471220a039400cbd1c50e1212a66512773e44e4db199a2532beb1ddcc207ff",
         "sha256:233435ba93de7671baa0559fe74a8734f98b70a30f290f7baffaf99d56de50d8",
@@ -3825,6 +3839,7 @@
         "sha256:a57f7a839de4dc079c7e5b758707c5c5f09cd10847f32b776094f1966b81e18a",
         "sha256:a63caab6e5ab0060e0f22562cdb00a9d203ee2c1b3cbe0f5fde73c810cc438f5",
         "sha256:a68654155f7a00b366830a4a163c63036bfef21067c2c6fc0d43c570d91f6b83",
+        "sha256:a89b0fd66db3c978fd57175b5875499a69e8c559715241db68eba502af5c198e",
         "sha256:ab1bda2dd57c1770e8a5bd1e5ce58309c877683911a47699733f238ab157f386",
         "sha256:abae7826118030af0a9845fb88526603557e532806cb21ddbe6c33ac53b59440",
         "sha256:ad2b0b98eb88397838bdd66b0b9043457675e5b77e4299c4a28d53abb58cad93",

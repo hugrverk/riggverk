@@ -24,8 +24,23 @@ describe("skill health", () => {
     ).map(([path]) => path.split("/").at(-2)).sort();
     expect(requested).toContain("security-audit");
     const bundled = packages.flatMap(pack => pack.groups.flatMap(group => group.skills));
-    expect(bundled.filter(name => invocation("claude", name, false) === "On request").sort()).toEqual(requested);
+    expect(bundled.filter(name => invocation("opencode", name, false) === "On request").sort()).toEqual(requested);
     expect(invocation("claude", "security-review", false)).toBe("Can match a request");
+  });
+
+  it.each(["claude", "cursor", "grok"] as const)("matches %s slash-only skills to the bundled frontmatter", agent => {
+    const files = import.meta.glob<string>("../../resources/default-workspace/skills/*/SKILL.md", {
+      eager: true, query: "?raw", import: "default",
+    });
+    const manual = Object.entries(files).filter(([, text]) => /^disable-model-invocation: true$/m.test(text.split("---")[1]))
+      .map(([path]) => path.split("/").at(-2)).sort();
+    const bundled = packages.flatMap(pack => pack.groups.flatMap(group => group.skills));
+    expect(bundled.filter(name => invocation(agent, name, false) === `Explicit · /${name}`).sort()).toEqual(manual);
+    const name = "reverse-engineering";
+    expect(manual).toContain(name);
+    expect(listingEstimate(agent, [skill(name)])).toMatchObject({ characters: 0, explicit: 1 });
+    expect(invocation(agent, name, true)).toBe("Personal policy");
+    expect(listingEstimate(agent, [{ ...skill(name), packState: "active" }]).explicit).toBe(0);
   });
 
   it("matches the explicit-only policy files shipped in the bundle", () => {

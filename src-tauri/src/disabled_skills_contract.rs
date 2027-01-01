@@ -768,7 +768,11 @@ mod tests {
         crate::settings::initialize_skill_profile().unwrap();
         let initial = crate::commands::list_skill_choices(None).unwrap();
         let off = crate::disabled_skills::optional_names();
-        assert_eq!(initial.disabled.len(), 7);
+        assert_eq!(initial.disabled.len(), 8);
+        assert!(initial
+            .disabled
+            .iter()
+            .any(|c| c.name == "reverse-engineering"));
         assert!(off.contains("delegate") && off.contains("orchestrate"));
         assert!(off.contains("tdd") && off.contains("retro"));
         assert!(!off.contains("grill-me"));

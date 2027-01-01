@@ -4,11 +4,20 @@ import policy from "./skillInvocation.json";
 
 // These are policies of the shipped sources. A personal replacement can have a different policy.
 const codexExplicit = new Set(policy.codexExplicit);
+const slashExplicit = new Set(policy.slashExplicit);
 const onRequest = new Set(policy.onRequest);
+
+export function explicitCommand(agent: InstallAgent, name: string, personal: boolean): string | null {
+  if (personal) return null;
+  if (agent === "codex" && codexExplicit.has(name)) return `$${name}`;
+  if ((agent === "claude" || agent === "cursor" || agent === "grok") && slashExplicit.has(name)) return `/${name}`;
+  return null;
+}
 
 export function invocation(agent: InstallAgent, name: string, personal: boolean): string {
   if (personal) return "Personal policy";
-  if (agent === "codex" && codexExplicit.has(name)) return `Explicit · $${name}`;
+  const command = explicitCommand(agent, name, personal);
+  if (command) return `Explicit · ${command}`;
   if (agent === "antigravity" && name === "grill-me") return "/grill-me is built in. Ask for “Riggverk grill-me” to interview in rounds.";
   if (onRequest.has(name)) return "On request";
   return "Can match a request";
@@ -22,7 +31,7 @@ export function listingEstimate(agent: InstallAgent, skills: readonly SkillSumma
   const descriptions = new Map<string, string[]>();
   const missing: string[] = [];
   for (const skill of skills) {
-    if (agent === "codex" && !skill.packState && codexExplicit.has(skill.name)) {
+    if (explicitCommand(agent, skill.name, !!skill.packState)) {
       explicit++;
       continue;
     }

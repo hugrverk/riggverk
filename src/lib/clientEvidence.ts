@@ -1,9 +1,8 @@
 import type { HarnessSkillLoads, SkillSummary } from "../types";
-import policy from "./skillInvocation.json";
+import { explicitCommand } from "./skillHealth";
 
 const maxCharacters = 65536;
 const maxLines = 256;
-const explicit = new Set(policy.codexExplicit);
 
 type Source = "Global" | "Project" | "MCP" | "Synced" | "Plugin" | "Unknown";
 type Description = "Full" | "Shortened" | "Different" | "Name only" | "Likely full" | "Likely shortened" | "Unknown";
@@ -106,7 +105,7 @@ export function compareClientEvidence(raw: string, harness: HarnessSkillLoads, s
   for (const [name, skill] of installed) {
     if (discovered.has(name)) continue;
     const entry = entries.get(name);
-    if (harness.harness === "codex" && selected.has(name) && explicit.has(name) && entry && !entry.packState
+    if (selected.has(name) && entry && explicitCommand(harness.harness, name, !!entry.packState)
       && skill.copies.length === 1 && skill.copies[0].owner === "aw" && skill.copies[0].current) {
       expected.push(name);
     } else scanOnly.push(name);

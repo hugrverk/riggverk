@@ -14,10 +14,10 @@ describe("shipped pack presets", () => {
   it("keeps grill-me in Base and delegation in the optional orchestration group", () => {
     expect(new Set(names).size).toBe(names.length);
     expect(builtInPacks(names).map(pack => [pack.id, pack.names.length])).toEqual([
-      ["base", 9], ["frontend", 4], ["delivery", 5], ["specialist", 14],
+      ["base", 9], ["frontend", 4], ["delivery", 5], ["specialist", 15],
     ]);
     const result = packSelection(names, { disabled, named_by: {} }, packs, null);
-    expect(result.all).toHaveLength(32);
+    expect(result.all).toHaveLength(33);
     expect(result.builtIns.find(pack => pack.id === "base")!.names).toContain("grill-me");
     expect(result.standard).toContain("grill-me");
     expect(result.standard).not.toContain("delegate");
@@ -26,8 +26,16 @@ describe("shipped pack presets", () => {
     expect(result.saved).toEqual(new Set(result.standard));
     expect([...optionalSkills].sort()).toEqual([
       "adversarial-implementation", "adversarial-review", "adversarial-test", "delegate",
-      "orchestrate", "retro", "tdd",
+      "orchestrate", "retro", "reverse-engineering", "tdd",
     ]);
+  });
+
+  it("keeps reverse engineering out of Standard and respects earlier saved exclusions", () => {
+    const previous = disabled.filter(entry => entry.name !== "reverse-engineering");
+    const result = packSelection(names, { disabled: previous, named_by: {} }, packs, null);
+    expect(result.standard).not.toContain("reverse-engineering");
+    expect(result.selected.has("reverse-engineering")).toBe(true);
+    expect(result.label).toBe("Custom");
   });
 
   it("recognizes the new Standard with a retired exclusion and preserves explicit earlier choices", () => {
@@ -51,7 +59,7 @@ describe("shipped pack presets", () => {
   });
 
   it("excludes every personal replacement even when several packs are active", () => {
-    const choices = ["diagnose", "browser-qa", "release-notes", "delegate"].map(name => ({ name, pack: "mine", in_use: true }));
+    const choices = ["diagnose", "browser-qa", "release-notes", "delegate", "reverse-engineering"].map(name => ({ name, pack: "mine", in_use: true }));
     const result = packSelection(names, { disabled, named_by: {} }, { ...packs, choices }, null);
     expect(result.all).toHaveLength(28);
     expect(result.standard).toHaveLength(22);

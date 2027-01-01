@@ -94,12 +94,17 @@ describe("client evidence", () => {
     }
   });
 
-  it("only excuses an absent Codex skill for a current bundled explicit-only copy", () => {
-    const scan = { ...harness, skills: [{ ...harness.skills[0], name: "retro" }] };
-    const catalog = [{ name: "retro", description: "Review" }];
-    expect(compareClientEvidence("unknown", scan, new Set(["retro"]), catalog)).toMatchObject({ expected: ["retro"], scanOnly: [] });
-    expect(compareClientEvidence("unknown", scan, new Set(["retro"]), [{ ...catalog[0], packState: "active" }]))
-      .toMatchObject({ expected: [], scanOnly: ["retro"] });
+  it.each([
+    ["codex", "retro"], ["codex", "reverse-engineering"], ["claude", "reverse-engineering"],
+    ["cursor", "reverse-engineering"], ["grok", "reverse-engineering"],
+  ] as const)("only excuses absent %s skill %s for a current bundled explicit-only copy", (agent, name) => {
+    const scan = { ...harness, harness: agent, skills: [{ ...harness.skills[0], name }] };
+    const catalog = [{ name, description: "Review" }];
+    expect(compareClientEvidence("unknown", scan, new Set([name]), catalog)).toMatchObject({ expected: [name], scanOnly: [] });
+    expect(compareClientEvidence("unknown", scan, new Set([name]), [{ ...catalog[0], packState: "active" }]))
+      .toMatchObject({ expected: [], scanOnly: [name] });
+    expect(compareClientEvidence("unknown", { ...scan, harness: "opencode" }, new Set([name]), catalog))
+      .toMatchObject({ expected: [], scanOnly: [name] });
   });
 
   it("rejects malformed or oversized input without partial results", () => {

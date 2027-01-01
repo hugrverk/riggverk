@@ -41,10 +41,13 @@ class PresetTest(unittest.TestCase):
         base = probe.preset_names("base")
         standard = probe.preset_names("standard")
         all_names = probe.preset_names("all")
-        self.assertEqual((len(base), len(standard), len(all_names)), (9, 25, 32))
+        self.assertEqual((len(base), len(standard), len(all_names)), (9, 25, 33))
         self.assertTrue(base < standard < all_names)
         self.assertIn("grill-me", base)
         self.assertNotIn("delegate", standard)
+        self.assertNotIn("reverse-engineering", standard)
+        self.assertIn("reverse-engineering", all_names)
+        self.assertTrue(probe.read_kit(probe.KIT_SKILLS)["reverse-engineering"].user_only)
 
     def test_subset_contains_policy_files_and_is_removed_after_probe(self) -> None:
         folders = []

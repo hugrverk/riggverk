@@ -1591,6 +1591,7 @@ const SKILL_ROWS: Array<[string, string, string, string]> = [
   ["database-migrations", "security · data · domain", "data", "high"],
   ["current-docs", "security · data · domain", "research", "low"],
   ["zoom-out", "security · data · domain", "research", "low"],
+  ["reverse-engineering", "security · data · domain", "docs", "medium"],
   ["retro", "workflow · diagnosis", "workflow", "low"],
   ...["adversarial-implementation", "adversarial-review", "adversarial-test", "grill-me", "orchestrate",
     "pr-modernize", "ci-triage", "delegate", "release-notes", "agents-md", "journey-qa", "review-response", "security-audit", "pr-workflow", "status-report"]
@@ -1603,6 +1604,7 @@ const skills: SkillSummary[] = scenario === "empty"
     id,
     name: id,
     description: id === "grill-me" ? "Interview the user to sharpen an idea, plan, or design. Use when explicitly asked to grill them."
+      : id === "reverse-engineering" ? "Document or compare authorized local artifacts for compatibility on explicit request."
       : `Use the ${id} skill for ${category} work.`,
     path: `skills/${id}/SKILL.md`,
     group,
