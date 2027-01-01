@@ -30,6 +30,8 @@ use crate::skill_sources::SkillSources;
 pub struct ClaudeRuntimeHealth {
     pub checked_version: Option<String>,
     pub off_parts: Vec<String>,
+    /// The managed files are still compared at ~/.claude. Never follow or expose the override.
+    pub config_dir_override: bool,
     /// Whether Claude rules (~/.claude/CLAUDE.md) are synced.
     pub rules_synced: bool,
     /// Whether Claude native agents (~/.claude/agents) are synced.
@@ -294,10 +296,14 @@ fn compute_health_with_bundle(
     let installed_skill_count = skills.map_or(0, |status| status.installed());
 
     let cli_ok = claude_cli_available();
+    let config_dir_override = crate::claude_settings::config_dir_override();
 
     // Every surface must appear in the summary; omitting an unsynced surface
     // makes a broken install read as healthy.
-    let summary = if rules_on && agents_on && !home.join(".claude").exists() {
+    let summary = if config_dir_override {
+        "CLAUDE_CONFIG_DIR is set. Only ~/.claude was checked. Active configuration unverified."
+            .to_string()
+    } else if rules_on && agents_on && !home.join(".claude").exists() {
         "Claude not configured (no ~/.claude directory)".to_string()
     } else {
         let rules_part = if !rules_on {
@@ -333,6 +339,7 @@ fn compute_health_with_bundle(
     };
 
     ClaudeRuntimeHealth {
+        config_dir_override,
         checked_version: crate::harness_versions::get(crate::agent_targets::HarnessId::Claude)
             .checked_version
             .clone(),
@@ -380,6 +387,19 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn matching_default_rules_do_not_prove_a_custom_profile_is_active() {
+        let home = temp_dir("custom-profile");
+        let ws = temp_dir("custom-profile-ws");
+        write_file(&home.join(".claude/CLAUDE.md"), "rules");
+        write_file(&ws.join("templates/sync/claude-rules.md"), "rules");
+        let _override = crate::claude_settings::test_override::set();
+        let health = compute_health_with_bundle(Some(&ws), None, &home, true, false);
+        assert!(health.rules_synced);
+        assert!(health.config_dir_override);
+        assert!(health.summary.contains("unverified"));
+    }
 
     #[test]
     fn disabled_parts_are_reported_off() {

@@ -552,6 +552,14 @@ fn short_hash(digest: &str) -> String {
 /// `roots_read_by`, which also controls writes, conflicts and cleanup.
 fn diagnostic_folders(harness: HarnessId, opencode_major: Option<u32>) -> &'static [ReadFolder] {
     match harness {
+        // Grok CLI 2.0.31 also discovers Cursor skills. Never adopt or clean up
+        // the desktop folder on behalf of the CLI.
+        HarnessId::Grok => &[
+            ReadFolder::Grok,
+            ReadFolder::Agents,
+            ReadFolder::Claude,
+            ReadFolder::Cursor,
+        ],
         HarnessId::Antigravity => &[
             ReadFolder::AntigravityApp,
             ReadFolder::AntigravityCli,
@@ -665,6 +673,13 @@ pub fn effective_skill_loads(
             let Some(path) = folders.get(folder) else {
                 continue;
             };
+            // A custom desktop profile is not evidence that the CLI reads it.
+            if harness == HarnessId::Grok
+                && folder == ReadFolder::Cursor
+                && path != home.join(".cursor/skills")
+            {
+                continue;
+            }
             let scan = scans
                 .entry(folder)
                 .or_insert_with(|| scan_folder(path, home, &home_canonical));
@@ -1188,6 +1203,45 @@ mod tests {
             [ReadFolder::Agents, ReadFolder::Claude]
         );
         assert_eq!(alpha.winner, Some(0));
+    }
+
+    #[test]
+    fn grok_cli_reports_differing_copies_without_assuming_folder_priority() {
+        let fixture = Fixture::new("grok-cli");
+        let (older, _guard) = shipped_alpha_v1();
+        let grok = HarnessId::Grok;
+        fixture.skill(".agents/skills", "alpha", &fixture.current("alpha"));
+        fixture.skill(".claude/skills", "alpha", &older);
+        let loads = fixture.loads(&[grok]);
+        let alpha = skill(of(&loads, grok), "alpha");
+        assert_eq!(alpha.flags, [SkillLoadFlag::PrecedenceUnknown]);
+        assert_eq!(alpha.winner, None);
+
+        assert!(!readers(grok).contains(&ReadFolder::Cursor));
+        fixture.skill(".cursor/skills", "alpha", "---\nname: alpha\n---\nmine");
+        let loads = fixture.loads(&[grok]);
+        let alpha = skill(of(&loads, grok), "alpha");
+        assert!(alpha
+            .copies
+            .iter()
+            .any(|copy| copy.folder == ReadFolder::Cursor));
+        assert_eq!(alpha.flags, [SkillLoadFlag::ForeignCopy]);
+        assert_eq!(alpha.winner, None);
+    }
+
+    #[test]
+    fn grok_cli_does_not_follow_a_custom_desktop_profile() {
+        let fixture = Fixture::new("grok-profile");
+        fixture.skill("desktop/skills", "alpha", &fixture.current("alpha"));
+        let mut paths = FolderPaths::under(&fixture.home);
+        paths
+            .0
+            .insert(ReadFolder::Cursor, fixture.home.join("desktop/skills"));
+        let proof = OwnershipProof::new(&fixture.bundle, &[]).unwrap();
+        let loads =
+            effective_skill_loads(&fixture.home, &[U, HarnessId::Grok], &paths, &proof, None);
+        assert_eq!(of(&loads, U).skills.len(), 1);
+        assert!(of(&loads, HarnessId::Grok).skills.is_empty());
     }
 
     #[test]

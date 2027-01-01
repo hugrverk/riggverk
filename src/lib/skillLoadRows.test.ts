@@ -175,6 +175,17 @@ describe("skillLoadRows", () => {
     expect(rows[1]!.value).toBe("a · ~/.agents/skills + ~/.claude/skills · possible duplicate");
   });
 
+  it("leaves Grok CLI priority open and points to local inspection for rules and MCP sources", () => {
+    const folders: SkillReadFolder[] = ["grok", "agents", "claude", "cursor"];
+    const dup = load("a", [copy("agents", "a"), copy("claude", "a", { hash: "bbbbbbbbbbbb" })], ["precedence_unknown"]);
+    const view = loadsOf([harnessOf("grok", folders, [dup])]);
+    expect(skillLoadRows(view, "grok")[1]?.value).toContain("priority depends on the client or version");
+    const scope = skillReadsRows(view, "grok")[1]?.value;
+    expect(skillReadsRows(view, "grok")[0]?.value).toContain("~/.cursor/skills");
+    expect(scope).toContain("grok inspect");
+    expect(scope).not.toContain("/context");
+  });
+
   it("says which folder wins when Copilot, Pi or Kilo hold different copies, and keeps identical ones quiet", () => {
     const folders: SkillReadFolder[] = ["copilot", "agents"];
     const differing = {

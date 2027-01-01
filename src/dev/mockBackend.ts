@@ -1436,6 +1436,7 @@ function claudeHealth(): ClaudeRuntimeHealth {
     off_parts: [["rules", rulesOn], ["agents", agentsOn]].filter(([, on]) => !on).map(([name]) => name as string),
     checked_version: "2.1.353",
     rules_synced: rulesSynced,
+    config_dir_override: false,
     agents_synced: agentsSynced,
     skills_synced: !fresh && surfaceStates.get("skills") === "current",
     expected_agent_count: 6,
@@ -1449,15 +1450,14 @@ function claudeHealth(): ClaudeRuntimeHealth {
 /**
  * Copilot, Pi, Kilo, Antigravity and Grok. The CLI differs per harness so every row shows once: Copilot is on PATH, Pi is
  * not found, Kilo is found in nvm, agy is on PATH. `&light=unserved` leaves Copilot and Pi without a skills folder
- * (Codex isolated); Kilo, Antigravity and Grok stay served. Grok, on PATH too, has no rules file of its own: it reads
- * Claude Code's.
+ * (Codex isolated); Kilo, Antigravity and Grok stay served. Grok can share Claude Code's rules.
  */
 function lightHealth(harness: LightAgent): LightRuntimeHealth {
   if (harness === "grok") return grokHealth(lightHealthWithRules(harness));
   return lightHealthWithRules(harness);
 }
 
-/** Grok reads `~/.claude/CLAUDE.md`: the rules row says whether Claude Code's managed block is there. */
+/** The rules row reports management of the Claude block, not which rules the CLI loaded. */
 function grokHealth(base: LightRuntimeHealth): LightRuntimeHealth {
   const shared = settings.enabled_harness_ids.includes("claude") && settings.enabled_target_ids.includes("claude_rules");
   const rules: LightRuntimeHealth["rules"] = {
@@ -1467,8 +1467,8 @@ function grokHealth(base: LightRuntimeHealth): LightRuntimeHealth {
     user_managed: false,
     conflict_reason: null,
     detail: shared
-      ? "Grok can read ~/.claude/CLAUDE.md through Claude Code compatibility. Riggverk leaves ~/.grok/ rules untouched."
-      : "Riggverk manages no rules for Grok. Enable Claude Code rules to share ~/.claude/CLAUDE.md, or keep your own rules in ~/.grok/.",
+      ? "Riggverk manages ~/.claude/CLAUDE.md for Claude Code. Grok Build CLI may load it through compatibility. Native rules in ~/.grok/ stay yours."
+      : "Riggverk manages no rules for Grok Build CLI. Native rules in ~/.grok/ stay yours.",
   };
   const overall = base.skills.status !== "synced" ? base.skills.status : base.mcp.status !== "off" && base.mcp.status !== "synced" ? base.mcp.status : "synced";
   return {
@@ -1982,8 +1982,9 @@ function skillFlags(harness: InstallAgent, copies: readonly SkillCopy[], major: 
   if (copies.some(copy => copy.owner === "foreign")) return ["foreign_copy"];
   if (harness === "codex") return ["plain_mention_ambiguous"];
   if (harness === "cursor") return ["possible_duplicate"];
-  if (harness === "opencode") {
+  if (harness === "opencode" || harness === "grok") {
     if (copies.every(copy => copy.hash === copies[0].hash)) return ["duplicate_identical"];
+    if (harness === "grok") return ["precedence_unknown"];
     return [major === 2 ? "shadowed_by_folder_order" : major === 1 ? "winner_nondeterministic" : "precedence_unknown"];
   }
   if (harness === "antigravity" && copies.some(copy => isAntigravitySurfaceFolder(copy.folder)) && copies.some(copy => copy.hash !== copies[0].hash)) return ["precedence_unknown"];
@@ -1995,7 +1996,7 @@ function skillFlags(harness: InstallAgent, copies: readonly SkillCopy[], major: 
 function skillWinner(harness: InstallAgent, copies: readonly SkillCopy[], major: number | null): number | null {
   if (harness === "antigravity" && copies.some(copy => isAntigravitySurfaceFolder(copy.folder))) return null;
   if (copies.length === 1) return 0;
-  const ranked = isLightAgent(harness) || (harness === "opencode" && major === 2);
+  const ranked = (isLightAgent(harness) && harness !== "grok") || (harness === "opencode" && major === 2);
   return ranked && copies.length > 1 && copies[0].folder !== copies[1].folder ? 0 : null;
 }
 
@@ -2006,6 +2007,7 @@ function effectiveSkillLoads(major: number | null): EffectiveSkillLoads {
   const harnesses = enabled.map(harness => {
     const reads: SkillReadFolder[] = harness === "antigravity"
       ? [...SKILL_READ_FOLDERS[harness], "agents", "antigravity_shared_cli", "antigravity_legacy_ide"]
+      : harness === "grok" ? [...SKILL_READ_FOLDERS[harness], "cursor"]
       : harness === "opencode" && major === 2 ? ["open_code", "agents", "claude"] : SKILL_READ_FOLDERS[harness];
     const byName = new Map<string, SkillCopy[]>();
     // A copy is listed once however many folders lead to it: the literal ~/.codex/skills is Codex's folder too.

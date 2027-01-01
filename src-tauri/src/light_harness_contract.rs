@@ -3408,7 +3408,7 @@ mod tests {
             /// token, a telemetry key and a trailing comment, in uneven formatting.
             fn user_toml() -> String {
                 format!(
-                    "# Grok Build\napi_key = \"{SECRET}\"   # personal\n\n[models]\ndefault  =  'grok-4'\n\n[mcp_servers.{PRIVATE_NAME}]\ncommand = \"npx\"\nargs = [ \"-y\",  \"private\" ]\nenv = {{ TOKEN = \"{SECRET}\" }}\n\n[telemetry]\nevents_api_key = '{SECRET}'\n# end\n"
+                    "# Grok Build\napi_key = \"{SECRET}\"   # personal\n\n[models]\ndefault  =  'grok-4'\nallowed_models = ['grok-*']\n\n[model.\"custom.test\"]\nmodel = 'fixture'\n\n[skills]\npaths = ['local-skills']\n\n[compat.cursor]\nmcps = false\n\n[compat.claude]\nmcps = true\n\n[mcp_servers.{PRIVATE_NAME}]\ncommand = \"npx\"\nargs = [ \"-y\",  \"private\" ]\nenv = {{ TOKEN = \"{SECRET}\" }}\n\n[telemetry]\nevents_api_key = '{SECRET}'\n# end\n"
                 )
             }
 
@@ -3501,7 +3501,7 @@ mod tests {
                 assert_eq!(
                     without_entry(&after),
                     before,
-                    "api key, comments and layout stay"
+                    "models, skills, compatibility, other servers and layout stay"
                 );
                 assert_eq!(entry_of(&env), Some(env.expected()));
                 assert_eq!(env.plan_mcp().kind, OperationKind::NoChange);
@@ -3659,6 +3659,7 @@ mod tests {
                     "{}",
                     health.rules.detail
                 );
+                assert!(health.rules.detail.contains("may load"));
                 assert_eq!(health.mcp.path, "~/.grok/config.toml");
                 assert_eq!(health.mcp.status, "missing");
                 assert!(health.cli.detail.contains("grok"), "{}", health.cli.detail);

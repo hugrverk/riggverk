@@ -788,6 +788,7 @@ export interface CursorProfileHealth {
 }
 
 export interface ClaudeRuntimeHealth {
+  config_dir_override: boolean;
   off_parts: string[];
   checked_version?: string | null;
   rules_synced: boolean;

@@ -172,7 +172,7 @@ const scanScope: Partial<Record<InstallAgent, string>> = {
   opencode: "Connected MCP servers can add skills such as team:review outside these folders.",
   kilo: "Shared folders depend on Kilo’s compatibility settings. Organization policy can restrict tool use.",
   cursor: "Local skills can differ from those available to cloud agents and remote sessions.",
-  grok: "Claude compatibility can change which skills Grok loads. Check /context for active rules.",
+  grok: "Folder order does not show priority. Run grok inspect locally to check skills, rules and MCP sources. Check compatibility status too. Disabled entries can still appear.",
 };
 
 /** Global skill folders and any limits on what their contents can tell us. */

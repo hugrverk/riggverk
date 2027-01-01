@@ -69,8 +69,8 @@ pub struct LightSkillsHealth {
 pub struct LightRulesHealth {
     /// `synced`, `stale` (a base update is waiting), `missing` (no file yet), `diverged` (a
     /// conflict the app leaves alone), `off` (the rules target is switched off in Settings) or
-    /// `unknown`. A harness that reads a central harness's rules file instead of its own (Grok
-    /// reads `~/.claude/CLAUDE.md`) is `shared` while the app manages that file, else `none`.
+    /// `unknown`. Grok CLI is `shared` while the app manages the Claude block, else `none`.
+    /// Neither status verifies which rules the CLI loaded.
     pub status: String,
     /// The rules file as people know it (`~/.pi/agent/AGENTS.md`).
     pub path: String,
@@ -489,12 +489,12 @@ fn shared_rules(harness: &LightHarness, inputs: &Inputs) -> LightRulesHealth {
     let (status, detail) = if managed {
         (
             "shared",
-            format!("{label} can read {path} through {central} compatibility. Riggverk leaves ~/.grok/ rules untouched."),
+            format!("Riggverk manages {path} for {central}. {label} may load it through compatibility. Native rules in ~/.grok/ stay yours."),
         )
     } else {
         (
             "none",
-            format!("Riggverk manages no rules for {label}. Enable {central} rules to share {path}, or keep your own rules in ~/.grok/."),
+            format!("Riggverk manages no rules for {label}. Native rules in ~/.grok/ stay yours."),
         )
     };
     LightRulesHealth {

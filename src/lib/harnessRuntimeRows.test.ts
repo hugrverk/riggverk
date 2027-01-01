@@ -9,6 +9,7 @@ import type {
 import { CLAUDE_SKILL_LISTING_SETTING, offersSkillListingBudget, runtimeRowsFor, runtimeVerdict } from "./harnessRuntimeRows";
 
 const CLAUDE: ClaudeRuntimeHealth = {
+  config_dir_override: false,
   off_parts: [],
   rules_synced: true,
   agents_synced: false,
@@ -65,6 +66,14 @@ const rowsOf = (overrides: Partial<OpenCodeRuntimeHealth> = {}) =>
 const row = (rows: ReturnType<typeof rowsOf>, label: string) => rows.find(item => item.label === label);
 
 describe("runtimeRowsFor", () => {
+  it("limits Claude sync claims to the default folder when the profile moves", () => {
+    const health = { ...CLAUDE, agents_synced: true, config_dir_override: true };
+    const runtime = { harness: "claude" as const, health };
+    expect(row(runtimeRowsFor(runtime), "profile")?.value).toContain("~/.claude only");
+    expect(runtimeVerdict(runtime)).toEqual({ text: "unverified", tone: "warn" });
+    expect(runtimeVerdict({ ...runtime, health: { ...health, rules_synced: false } }).text).toBe("diverged");
+  });
+
   it("shows switched-off Claude parts without treating them as drift", () => {
     const health = { ...CLAUDE, rules_synced: false, agents_synced: false, off_parts: ["rules", "agents"] };
     const rows = runtimeRowsFor({ harness: "claude", health });

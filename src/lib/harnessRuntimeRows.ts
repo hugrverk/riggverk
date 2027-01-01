@@ -212,7 +212,7 @@ function lightCliRow(cli: LightCliHealth): KvItem {
 /** The rules file: its status, and what the backend says about it unless that adds nothing. */
 function lightRulesRow(rules: LightRulesHealth): KvItem {
   if (rules.status === "off") return offRow("rules");
-  // A harness that reads Claude Code's rules file instead of its own (Grok): where its rules come from, or that none do.
+  // Grok CLI reports whether Riggverk manages the shared Claude block.
   if (rules.status === "shared") return { label: "rules", value: `shared · ${rules.detail}`, tone: "ok", wrap: true };
   if (rules.status === "none") return { label: "rules", value: `none · ${rules.detail}`, tone: "dim", wrap: true };
   const extra = rules.status === "missing" || rules.detail === "installed and current" || !rules.detail ? "" : ` · ${rules.detail}`;
@@ -240,6 +240,12 @@ function lightRows(health: LightRuntimeHealth): KvItem[] {
     lightCliRow(health.cli),
     lightRulesRow(health.rules),
     lightMcpRow(health.mcp),
+    ...(health.harness === "grok" ? [{
+      label: "mcp sources",
+      value: "Grok CLI can also load Playwright from .cursor/mcp.json through Cursor compatibility, even with this target off.",
+      tone: "dim" as const,
+      wrap: true,
+    }] : []),
     {
       label: "skills",
       value: `${runtimeChipLabel(skills.status).toLowerCase()} · ${skills.synced}/${skills.expected}`,
@@ -267,6 +273,7 @@ function skillListingRow(health: ClaudeRuntimeHealth): KvItem[] {
 function claudeRows(health: ClaudeRuntimeHealth): KvItem[] {
   return [
     ...textRow("checked with", health.checked_version, { tone: "dim" }),
+    ...(health.config_dir_override ? textRow("profile", "CLAUDE_CONFIG_DIR is set. These checks cover ~/.claude only.", { tone: "warn", wrap: true }) : []),
     isOff(health, "rules") ? offRow("rules") : flagRow("rules", health.rules_synced),
     isOff(health, "agents") ? offRow("agents") : { label: "agents", value: `${health.agents_synced ? "synced" : "diverged"} · ${health.installed_agent_count}/${health.expected_agent_count}`, tone: health.agents_synced ? "ok" : "warn" },
     flagRow("skills", health.skills_synced),
@@ -312,6 +319,7 @@ export function runtimeVerdict(runtime: HarnessRuntimeHealth): { text: string; t
   if (!runtime.health) return { text: "not loaded", tone: "dim" };
   if (runtime.harness === "claude") {
     const synced = (isOff(runtime.health, "rules") || runtime.health.rules_synced) && (isOff(runtime.health, "agents") || runtime.health.agents_synced) && runtime.health.skills_synced;
+    if (synced && runtime.health.config_dir_override) return { text: "unverified", tone: "warn" };
     return { text: synced ? "synced" : "diverged", tone: synced ? "ok" : "warn" };
   }
   const status = runtime.health.status;

@@ -56,6 +56,7 @@ const CODEX_HEALTH = {
 
 const CLAUDE_HEALTH: ClaudeRuntimeHealth = {
   off_parts: [],
+  config_dir_override: false,
   rules_synced: true,
   agents_synced: false,
   skills_synced: true,

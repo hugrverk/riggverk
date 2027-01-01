@@ -817,8 +817,8 @@ pub struct SharedRulesFile {
     pub label: &'static str,
 }
 
-/// The central rules files a light harness can share. Only Claude Code's so far: Grok Build reads
-/// `~/.claude/CLAUDE.md` with its Claude compatibility, which is on by default.
+/// The central rules files a light harness can share. Grok CLI can discover Claude Code's
+/// `~/.claude/CLAUDE.md` through compatibility.
 const SHARED_RULES: &[SharedRulesFile] = &[SharedRulesFile {
     harness: HarnessId::Claude,
     target_id: "claude_rules",
@@ -1133,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn grok_reads_claude_codes_rules_file_and_has_no_rules_of_its_own() {
+    fn grok_shares_claude_codes_rules_target_and_has_no_managed_rules_of_its_own() {
         let grok = descriptor(HarnessId::Grok).expect("light harness");
         assert_eq!(grok.rules, None);
         assert_eq!(grok.shared_rules, Some(HarnessId::Claude));

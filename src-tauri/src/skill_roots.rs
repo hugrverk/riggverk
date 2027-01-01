@@ -225,19 +225,17 @@ impl ReadFolder {
 /// The folders a harness reads personal (global) skills from. `$CODEX_HOME/skills` is deprecated
 /// for Codex but still read (`.system` below it is Codex's own and never touched).
 ///
-/// For Copilot, Pi, Kilo and Grok the order is their precedence for one skill name, highest first:
+/// For Copilot, Pi and Kilo the order is their precedence for one skill name, highest first:
 /// the first folder holding a name wins and hides the others (checked against Copilot CLI 1.0.129,
-/// Pi 1.10.0 and Kilo 7.10.0). Grok Build's user guide (`08-skills`) documents a dedupe by name
-/// with a priority; its order here, own folder first, is not checked against a Grok build. The
-/// other harnesses' order carries no such meaning.
+/// Pi 1.10.0 and Kilo 7.10.0). Other harnesses' order carries no such meaning.
 ///
 /// - Copilot CLI reads `~/.agents/skills` and its own `~/.copilot/skills`, not `~/.claude/skills`.
 /// - Pi reads `~/.agents/skills` and `<agent dir>/skills`, not `~/.claude/skills`.
 /// - Kilo reads `~/.claude/skills` and `~/.agents/skills` by default, and `~/.kilo/skills`.
 /// - Antigravity has a shared fallback in the App and CLI (see `skill_loads` for diagnostics).
 ///   It cannot serve the IDE. Only the dedicated install and legacy cleanup roots belong here.
-/// - Grok Build reads `~/.grok/skills`, `~/.agents/skills` and (Claude compatibility, on by
-///   default) `~/.claude/skills`.
+/// - Grok Build CLI can discover Claude skills through compatibility. Its duplicate priority
+///   across native and shared folders is unverified.
 pub fn readers(harness: HarnessId) -> &'static [ReadFolder] {
     match harness {
         HarnessId::Claude => &[ReadFolder::Claude],
@@ -263,7 +261,7 @@ pub fn readers(harness: HarnessId) -> &'static [ReadFolder] {
 pub fn resolves_duplicates_by_folder_order(harness: HarnessId) -> bool {
     matches!(
         harness,
-        HarnessId::Copilot | HarnessId::Pi | HarnessId::Kilo | HarnessId::Grok
+        HarnessId::Copilot | HarnessId::Pi | HarnessId::Kilo
     )
 }
 
@@ -635,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn the_light_harnesses_read_what_their_clis_were_seen_to_read() {
+    fn light_harness_folders_and_verified_priority() {
         // Copilot CLI 1.0.129: ~/.agents/skills and ~/.copilot/skills; ~/.claude/skills is not read.
         assert_eq!(readers(P), &[ReadFolder::Copilot, ReadFolder::Agents]);
         // Pi 1.10.0: ~/.agents/skills and <agent dir>/skills; ~/.claude/skills is not read.
@@ -661,16 +659,14 @@ mod tests {
             ReadFolder::AntigravityCli.root(),
             Some(SkillRoot::AntigravityCli)
         );
-        // Grok Build (user guide, skills page): ~/.grok/skills, ~/.agents/skills and, with its
-        // Claude compatibility (on by default), ~/.claude/skills.
         assert_eq!(
             readers(G),
             &[ReadFolder::Grok, ReadFolder::Agents, ReadFolder::Claude]
         );
-        for harness in [P, I, K, G] {
+        for harness in [P, I, K] {
             assert!(resolves_duplicates_by_folder_order(harness));
         }
-        for harness in [C, X, O, U, A] {
+        for harness in [C, X, O, U, A, G] {
             assert!(!resolves_duplicates_by_folder_order(harness));
         }
     }

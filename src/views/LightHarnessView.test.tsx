@@ -172,7 +172,7 @@ describe("LightHarnessView", () => {
       refinement_lines: 0,
       user_managed: false,
       conflict_reason: null,
-      detail: "Grok reads the managed block in ~/.claude/CLAUDE.md, installed for Claude Code",
+      detail: "Riggverk manages ~/.claude/CLAUDE.md for Claude Code. Grok Build CLI may load it through compatibility. Native rules in ~/.grok/ stay yours.",
     };
     renderLight("grok", grokHealth(shared), { overview });
     const page = detail("Grok Build CLI");
@@ -181,10 +181,11 @@ describe("LightHarnessView", () => {
     expect(cells[1]!.querySelector(".hp-lbl")!.textContent).toBe("MCP · .grok/config.toml");
     expect(within(cells[1]!).getByRole("switch").getAttribute("aria-checked")).toBe("false");
     expect(facts(page).rules).toBe(`shared · ${shared.detail}`);
+    expect(facts(page)["mcp sources"]).toContain(".cursor/mcp.json");
     expect(verdictOf(page)).toBe("synced");
     cleanup();
 
-    const none = { ...shared, status: "none", detail: "No rules are installed for Grok: it reads ~/.claude/CLAUDE.md, which gets the managed block only while Claude Code and its rules are on" };
+    const none = { ...shared, status: "none", detail: "Riggverk manages no rules for Grok Build CLI. Native rules in ~/.grok/ stay yours." };
     renderLight("grok", grokHealth(none), { overview });
     expect(facts(detail("Grok Build CLI")).rules).toBe(`none · ${none.detail}`);
   });

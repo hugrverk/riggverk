@@ -143,3 +143,22 @@ These pages are unversioned. Recheck each surface after client updates. A dash m
 | claude | `~/.claude/skills` | — | — | — |
 
 [Customization discovery](https://antigravity.google/docs/customization-discovery/?tab=cli) places both CLI-only folders above workspace skills, then personal config, then the agents fallback. Do not infer the order between the CLI-only folders. [IDE skills](https://antigravity.google/docs/skills/?tab=ide) includes the legacy folder. [Rules](https://antigravity.google/docs/rules/?tab=ide) lists the global AGENTS file. [CLI settings](https://antigravity.google/docs/cli/using/) documents the CLI file separately from [MCP configuration](https://antigravity.google/docs/mcp/).
+
+## Grok Build Desktop, CLI and Grok 5 Beta
+
+On 2027-01-01 the [official CLI](https://docs.grok.com/build/agents-window/help/getting-started/install) 2.0.31 for macOS arm64 passed a manual discovery check. The binary matched its published SHA-256 and passed code signature verification. A sandbox blocked network access and access to the real home. `grok inspect --json` listed no skills in the empty control and found every bundled skill under `~/.agents/skills`. With matching names in multiple folders, removing each reported copy in turn gave `~/.grok/skills`, `~/.agents/skills`, `~/.claude/skills`, then `~/.cursor/skills`. The separate `~/.codex/skills` fixture was absent. The CLI also reported global Grok and Claude instructions and a Cursor MCP fixture. Discovery alone does not establish activation, delegation, or model availability.
+
+The unversioned [Desktop skills](https://docs.grok.com/build/agents-window/skills), [subagents](https://docs.grok.com/build/agents-window/subagents), [CLI rules](https://docs.grok.com/build/features/project-rules), [MCP](https://docs.grok.com/build/agents-window/mcp) and [settings](https://docs.grok.com/build/settings/reference) guides were checked on 2027-01-01. [Grok 5 Beta in the Agents Window](https://docs.grok.com/build/agents-window/models/grok-5-beta) requires beta access.
+
+Turning off the Claude and Cursor skill scanners in the test environment changed the fixture skills' `compatibilityStatus` from `enabled` to `disabled`. Both entries remained visible in the inspection output. Check status alongside the source.
+
+The CLI listed the bundled Claude agents from `~/.claude/agents`. The bundled Desktop agents under `~/.cursor/agents` did not change its agent list. The report exposed names, descriptions and sources only. Model, permission and tool inheritance remain unverified. A separate inspection showed both native and Cursor MCP fixtures and left the synthetic model setting unchanged. No model was called.
+
+Use disposable profiles and an empty test project. Keep inspection output local. Record only versions, fixture names, sources, model labels and outcomes. A live model turn may incur charges.
+
+1. Record the Desktop and official CLI versions separately. Repeat each check with an empty profile first.
+2. Place a uniquely named skill and a duplicate with distinct descriptions in each of `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills` and `~/.grok/skills`. Compare each client's slash menu and mark ambiguous results unknown.
+3. In Desktop, check discovery of a bundled `~/.cursor/agents` subagent. For an authorized read-only turn, compare the model on its task card with the parent's selection.
+4. In CLI, run `grok inspect` with distinct fixture markers in `~/.grok/AGENTS.md` and `~/.claude/CLAUDE.md`. Repeat with Claude compatibility disabled. Check for missing or repeated rules before adding any native rules target.
+5. Check the origin of a harmless test MCP entry from `.cursor/mcp.json` with the native entry absent and then present. Repeat with Cursor MCP compatibility disabled. Verify that a reviewed Riggverk Playwright update and rollback preserve unrelated settings.
+6. Where the client offers Grok 5 Beta and a live test is authorized, repeat the same read-only task with a session-only selection. Record selection, actual model if visible, and whether the skill ran separately from discovery. Leave unavailable clients and models unverified.
