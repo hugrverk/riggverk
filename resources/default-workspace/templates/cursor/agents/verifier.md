@@ -1,6 +1,6 @@
 ---
 name: verifier
-description: Use proactively after implementation to run non-destructive verification (build, test, lint, typecheck) and report evidence, failures, and remaining risk. Name the changed files or the checks to run.
+description: Use only when the user requests delegation. After implementation, run non-destructive verification (build, test, lint, typecheck) and report evidence, failures, and remaining risk. Name the changed files or the checks to run.
 model: inherit
 readonly: false
 ---

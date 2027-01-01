@@ -27,9 +27,8 @@ ALL_HARNESSES = {"codex", "opencode", "claude", "cursor", "copilot", "pi", "kilo
 # Top-level frontmatter keys of the Agent Skills spec (agentskills.io/specification; the
 # ALLOWED_FIELDS of the skills-ref validator).
 SPEC_KEYS = ("name", "description", "license", "compatibility", "metadata", "allowed-tools")
-# Claude Code keys outside the spec that bundled skills keep for their behaviour (Claude Code reads
-# them only at the top level). A strict validator flags them; docs/SKILLS.md says which and why.
-CLAUDE_EXTENSION_KEYS = ("context", "agent", "background", "disable-model-invocation")
+# Bundled skills run inline. Never select a fork, agent or background task at load time.
+CLAUDE_EXTENSION_KEYS = ("disable-model-invocation",)
 # `allowed-tools` pre-approves a prefix: `Bash(git config *)` also runs `git config core.fsmonitor <cmd>`,
 # `Bash(git log *)` also writes `--output=<file>`, `Bash(jq *)` and a gh read command with `--jq env` also
 # print the environment. Commands
@@ -41,7 +40,7 @@ RISKY_ALLOWED_TOOL_PREFIXES = (
     "tree",
 )
 SAFE_RISKY_ALLOWED_TOOLS = {
-    "git config --get commit.template", "git remote -v", "git branch --show-current",
+    "git config --get commit.template", "git remote", "git branch --show-current",
     "git tag --list *", "git tag --merged *", "gh auth status", "gh pr diff",
 }
 ALLOWED_TOOL_RULE_RE = re.compile(r"Bash\(([^)]*)\)")
@@ -59,9 +58,8 @@ HARNESS_NOTES_HEADING = "## Harness notes"
 HARNESS_NOTES_SECTIONS = ("Claude Code", "Codex", "OpenCode", "Cursor", "Light harnesses")
 CLAUDE_NOTES_HEADING = "### Claude Code"
 # Frontmatter keys only Claude Code acts on; Codex and OpenCode ignore them.
-CLAUDE_ONLY_KEYS = ("context", "agent", "background", "allowed-tools")
-# Claude Code runs !`command` (and a fence opened with ```!) when a skill loads; any other
-# harness shows the text literally, so it may only appear in the Claude Code notes.
+CLAUDE_ONLY_KEYS = ("allowed-tools",)
+# Claude Code runs these commands when the skill loads, even inside harness notes.
 INJECTION_RE = re.compile(r"!`|^\s*(?:`{3,}|~{3,})!", re.MULTILINE)
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -512,7 +510,7 @@ def validate_harness_notes(path: Path, frontmatter: str, body: list[str]) -> Non
     notes = [(i, h) for i, h in outline if h == HARNESS_NOTES_HEADING]
     if len(notes) > 1:
         fail(f"{rel(path)}: more than one '{HARNESS_NOTES_HEADING}' section")
-    claude_lines: range = range(0)
+    has_claude_notes = False
     if notes:
         start = notes[0][0]
         if any(h.startswith("## ") and i > start for i, h in outline):
@@ -530,22 +528,12 @@ def validate_harness_notes(path: Path, frontmatter: str, body: list[str]) -> Non
             fail(f"{rel(path)}: harness notes must follow the order {list(HARNESS_NOTES_SECTIONS)} without repeats, found {names}")
         if any(line.strip() for line in body[start + 1 : subsections[0][0]]):
             fail(f"{rel(path)}: text between '{HARNESS_NOTES_HEADING}' and its first subsection")
-        for position, (index, heading) in enumerate(subsections):
-            if heading == CLAUDE_NOTES_HEADING:
-                end = subsections[position + 1][0] if position + 1 < len(subsections) else len(body)
-                claude_lines = range(index, end)
-    has_claude_notes = bool(claude_lines)
+        has_claude_notes = any(heading == CLAUDE_NOTES_HEADING for _, heading in subsections)
     claude_keys = sorted(set(frontmatter_keys(frontmatter)) & set(CLAUDE_ONLY_KEYS))
     if claude_keys and not has_claude_notes:
         fail(f"{rel(path)}: Claude-only frontmatter {claude_keys} needs a '{CLAUDE_NOTES_HEADING}' notes section")
-    for index, line in enumerate(body):
-        if index not in claude_lines and INJECTION_RE.search(line):
-            fail(
-                f"{rel(path)}:{index + 1}: Claude injection syntax is only allowed under "
-                f"'{HARNESS_NOTES_HEADING}' > '{CLAUDE_NOTES_HEADING}' (other harnesses show it literally)"
-            )
-    if INJECTION_RE.search(frontmatter):
-        fail(f"{rel(path)}: Claude injection syntax is not allowed in the frontmatter")
+    if INJECTION_RE.search(frontmatter) or any(INJECTION_RE.search(line) for line in body):
+        fail(f"{rel(path)}: Claude injection syntax is not allowed. Write commands as explicit steps.")
 
 
 def plain_scalar_safe(value: str) -> bool:

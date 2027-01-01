@@ -33,8 +33,8 @@ These local rules tighten the upstream workflow and win where they differ:
 
 This skill is guidance by default. Loading it does not authorize the complete audit workflow or file creation.
 
-- **Guidance mode**: For security questions, focused reviews, methodology, triage, or investigation of specific findings, use only the relevant parts of this skill. Do not automatically run all six phases, create an output directory, or write audit artifacts. You may launch focused agents when useful; they return results to the current task.
-- **Full audit mode**: Use the complete workflow when the user explicitly asks to audit or pen-test a codebase, asks for a full, comprehensive, or end-to-end security review, or requests report artifacts. Run all six phases and write the files defined below.
+- **Guidance mode**: For security questions, focused reviews, methodology, triage, or investigation of specific findings, use only the relevant parts of this skill. Do not automatically run all six phases, create an output directory, or write audit artifacts. Work inline unless the user requests delegation.
+- **Full audit mode**: Use the complete workflow when the user explicitly asks to audit or pen-test a codebase, asks for a full, comprehensive, or end-to-end security review, or requests report artifacts. Full audit mode requires subagents. If the user has not requested delegation, ask before starting. Once authorized, run all six phases and write the files defined below.
 
 If the request could mean either mode, ask one focused question before creating files or starting the complete workflow.
 

@@ -1,6 +1,6 @@
 ---
 name: repo-scout
-description: Use proactively before implementation when repository structure, ownership, or conventions are unclear, to map relevant files, existing patterns, and verification commands. Name the area or paths to scout.
+description: Use only when the user requests delegation. When repository structure, ownership, or conventions are unclear, map relevant files, existing patterns, and verification commands. Name the area or paths to scout.
 model: inherit
 readonly: true
 ---

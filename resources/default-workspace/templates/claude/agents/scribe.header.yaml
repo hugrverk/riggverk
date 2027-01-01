@@ -1,4 +1,4 @@
 name: scribe
-description: Use proactively when code changes require README, docs, runbook, changelog, or operator documentation updates. Edits documentation only.
+description: Use only when the user requests delegation. Update the README, docs, runbook, changelog, or operator documentation after code changes. Edits documentation only.
 model: sonnet
 tools: Read, Grep, Glob, Edit, Write

@@ -1,4 +1,4 @@
 name: inspector
-description: Use proactively after non-trivial implementation and before commit for a strict read-only review of correctness, security, test gaps, overengineering, and pattern consistency. Include the diff or changed-file list in the prompt.
+description: Use only when the user requests delegation. Perform a read-only pre-commit review of correctness, security, test gaps, overengineering, and pattern consistency. Include the diff or changed-file list in the prompt.
 model: inherit
 readonly: true

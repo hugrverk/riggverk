@@ -47,4 +47,4 @@ Verify with the narrowest check that can falsify the change. Report what ran, wh
 
 ### Claude Code
 
-- Use `advisor` only with short or compacted context, at most once per unresolved high-risk decision.
+- Use `advisor` only when the user requests delegation and context is short or compacted, at most once per unresolved high-risk decision.

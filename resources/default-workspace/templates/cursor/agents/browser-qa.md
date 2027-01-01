@@ -1,6 +1,6 @@
 ---
 name: browser-qa
-description: Use proactively after a frontend change to verify it in a browser with targeted route, interaction, console, and responsive checks. Name the local URL or routes and what changed.
+description: Use only when the user requests delegation. Verify a frontend change in a browser with targeted route, interaction, console, and responsive checks. Name the local URL or routes and what changed.
 model: inherit
 readonly: false
 ---

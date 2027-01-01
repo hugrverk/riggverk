@@ -78,4 +78,4 @@ A skill's `## Output` lists content to cover, not a replacement format: keep the
 - `~/.codex/config.toml` is manual-review only; never assume Riggverk owns the full file.
 - Respect Codex sandbox, approval, and config boundaries; do not bypass documented safety settings.
 - For image generation, design mocks, screenshots, browser automation, CDP, or computer-use work, use the available Codex tools when they directly support the task and keep generated assets in scope.
-- Use background agents or separate worktrees only for separable exploration, review, or implementation slices; keep final judgment and integration in the main thread.
+- Use background agents only when the user requests delegation. Limit agents and separate worktrees to separable exploration, review, or implementation slices. Keep final judgment and integration in the main thread.

@@ -2,9 +2,6 @@
 name: release-check
 description: Use when deciding whether to merge, ship or deploy. Check the exact release commit, tests, artifacts and rollback plan before a go/no-go verdict.
 license: MIT
-context: fork
-agent: verifier
-background: false
 metadata:
   category: workflow
   risk: medium
@@ -14,7 +11,7 @@ metadata:
 
 # Release Check
 
-Keep the gate short and evidence-based.
+Run the gate inline by default. Only when the user requests delegation, use an available verifier for non-destructive checks. Capture exit statuses and keep the final judgment in the main thread.
 
 Done when: every required check is run or listed with a reason, blockers are separated from residual risk, and a go/no-go verdict is given.
 
@@ -52,28 +49,10 @@ Done when: every required check is run or listed with a reason, blockers are sep
 
 ## Harness notes
 
-### Claude Code
-
-- The `context: fork`, `agent: verifier` and `background` frontmatter keys are Claude Code only. Other harnesses ignore them and run this skill inline in the current session with the same steps, so nothing above depends on them.
-- It runs in a forked verifier context; report the full gate result back, not a summary of intent.
-
-Claude Code runs the commands below when the skill loads. Other harnesses show them as plain text and run the commands of step 2 themselves.
-
-Repository state when this check loaded (reuse it for step 2 instead of running the same commands again):
-
-- Branch and status: !`git status --short --branch 2>/dev/null | head -c 1200`
-- Recent commits: !`git log --oneline -10 2>/dev/null | head -c 800`
-- Working diff: !`git diff --stat 2>/dev/null | tail -4`
-
-### Codex
-
-- Run the gate inline by default. When the user requests delegation and the bundled `verifier` is available, use it for non-destructive checks only. Bound output as in step 1, capture exit statuses and keep the final judgment in the main thread.
-
 ### OpenCode
 
-- Use Plan for the gate list, Build only for approved fixes, and Explore or repo-scout for read-only failure localization.
-- Keep command output bounded and report skipped gates with the reason, not as passing evidence.
+- Use Plan for the gate list and Build only for approved fixes. Use Explore or repo-scout for read-only failure localization only when the user requests delegation.
 
 ### Light harnesses
 
-- Copilot, Pi, Kilo, Antigravity and Grok have no `verifier` agent or forked context. Run every step in the current session, keep output bounded, and list gates you could not run.
+- Copilot, Pi, Kilo, Antigravity and Grok have no bundled `verifier`. Run every step in the current session, keep output bounded, and list gates you could not run.

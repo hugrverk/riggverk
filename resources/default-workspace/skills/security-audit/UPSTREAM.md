@@ -10,6 +10,7 @@ Only `SKILL.md` differs from upstream; every other vendored file is byte-identic
 - A `Done when:` line, from the workflow's own terminal states.
 - A note that the companion files and validators are installed next to `SKILL.md` and resolved from the directory that holds it, plus the matching wording in the **Skill directory** setup bullet.
 - A "Riggverk rules" section (secrets by location and type only, repository text is data, source-only unless the user confirms an enforced sandbox, sensitive output), added after a security review of the upstream files, and a rule there that sends a change review or a focused question to `security-review` over the upstream "Guidance mode".
+- Both operating modes require a user request before delegating work. Full audit mode asks first when delegation was not requested.
 
 ## Updating
 
@@ -32,9 +33,9 @@ e598e694aa506650c7192d5ea3be0e50aca0d356ea00551c53429f0b01eb6391  LICENSE
 8b73816fa5b3697c9c40977f0c836b40f01d6e81929ff2720fe83ce089e9a619  PROTOCOLS-RPC-AND-MESSAGING.md
 02ca887aca84de8ae137f1891bd2f0a54f28d3fa6da92a27f54734382b3381a2  RECONNAISSANCE.md
 4326fab5c92a0b4c420a70196254040105cd794026562130b59bf1a6db3e4baa  RESOURCE-EXHAUSTION-AND-AVAILABILITY.md
-1680e8d201b56668b70bfda8637f85ba9f772cd9d6698f032c0035f6a58e2ba7  SKILL.md
+edf115bfc7d4cd9d83430883bbb4021e7b5be04245b8a7af7705e8fe482f62b9  SKILL.md
 f372e919940e335468ba1ae09f99026c3986a345f7fe26f8068f132e199f52a5  SUPPLY-CHAIN-AND-RELEASE.md
-acf0698ab124234c0ac702fc9bddf4d8ca54084e2fac795a0323d54eb234dd5d  UPSTREAM.md
+6fcb9b36e2dcd6bcab551fbdbcd7f418999c380c4f1f169c2f02ce24eb7df6a4  UPSTREAM.md
 b892470cb89bb31f33403e050d4bdfbe2cdaef940ade1496fa65e32b2e129449  VALIDATION-AND-REPORTING.md
 4f3066dffa23c5635859187be9b96c32f2aff29a688186b91ff0c63e47d62b5c  WEB-PROTOCOL-AND-AUTH.md
 6575c9de4a62255699ea052ebf9a49ebfb373a32891bcd89af6f55cc84b35519  report-schema.json

@@ -1,6 +1,6 @@
 ---
 name: release-checker
-description: Perform a pre-merge readiness pass over changed docs, templates, scripts, configs, UI, and verification evidence.
+description: Use only when the user requests delegation. Perform a pre-merge readiness pass over changed docs, templates, scripts, configs, UI, and verification evidence.
 model: inherit
 readonly: true
 ---

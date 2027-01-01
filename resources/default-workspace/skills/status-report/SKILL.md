@@ -27,7 +27,7 @@ Done when: `report.json` and the HTML pass `verify-report.mjs`, the file is outs
 
 ## 1. Scope and period
 
-- Repository: the current one unless the user names another. Read from the default branch on the remote (`git fetch --quiet origin`, then `origin/<default>`), never only from a checkout that may be stale.
+- Repository: the current one unless the user names another. Run `git fetch --quiet origin`, then use `git symbolic-ref --short refs/remotes/origin/HEAD` to identify `origin/<default>`. If missing, use `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name` or record the gap. Read from that remote-tracking branch.
 - Period: what the user says ("this sprint", "since v2.3", "October"). Default: the 14 days ending today, in the user's time zone. A tag or milestone start becomes `period.from`.
 - Previous period: the same length directly before; only metric deltas use it.
 - Work in a folder outside the repo: `<os-tmp>/status-report/<repo>-<to>/` (`node -p "require('os').tmpdir()"`). Write inside the repo only to a folder `git check-ignore` confirms.
@@ -107,8 +107,4 @@ All copy in `report.json` is in the user's language, and `project.language` foll
 
 ### Claude Code
 
-Claude Code runs the commands below when the skill loads; in other harnesses they appear as plain text, so run them yourself.
-
-- Default branch ref (this is `origin/<default>`): !`git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null`
-- Latest tags: !`git tag --list --sort=-creatordate 2>/dev/null | head -5`
-- Recent commits: !`git log --oneline -10 2>/dev/null | head -c 800`
+- `allowed-tools` pre-approves only `git tag --list *`. Run the same evidence checks under the harness's normal permissions elsewhere.

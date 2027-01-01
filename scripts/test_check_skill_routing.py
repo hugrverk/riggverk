@@ -124,22 +124,27 @@ class CheckSkillRoutingTests(unittest.TestCase):
     def append(self, path: Path, text: str) -> None:
         path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8")
 
-    def test_injection_syntax_outside_claude_notes_fails(self) -> None:
-        self.append(self.skill("tdd"), "\nCheck: !`git status`\n")
-        self.assert_fails("Claude injection syntax is only allowed")
+    def test_load_time_commands_fail_even_in_claude_notes(self) -> None:
+        path = self.skill("browser-qa")
+        original = path.read_text(encoding="utf-8")
+        for marker, command in (
+            ("license: MIT", "allowed-tools: !`git status`"),
+            ("# Browser QA", "Check: !`git status`"),
+            ("### Claude Code", "Run !`ls` first."),
+            ("### Claude Code", "```!\ngit status\n```"),
+            ("### Codex", "~~~!\ngit status\n~~~"),
+        ):
+            with self.subTest(marker=marker, command=command):
+                path.write_text(original.replace(marker, f"{marker}\n{command}", 1), encoding="utf-8")
+                self.assert_fails("Claude injection syntax is not allowed")
 
-    def test_injection_fence_outside_claude_notes_fails(self) -> None:
-        self.append(self.skill("tdd"), "\n```!\ngit status\n```\n")
-        self.assert_fails("Claude injection syntax is only allowed")
-
-    def test_injection_syntax_in_another_harness_subsection_fails(self) -> None:
-        self.edit(self.skill("browser-qa"), "### Codex\n\n", "### Codex\n\n- Run !`ls` first.\n")
-        self.assert_fails("Claude injection syntax is only allowed")
-
-    def test_injection_syntax_in_claude_notes_passes(self) -> None:
-        self.assertIn("!`", self.skill("release-check").read_text(encoding="utf-8"))
-        result = run(self.tree, "check-skill-routing.py")
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_automatic_agent_selection_fails(self) -> None:
+        path = self.skill("release-check")
+        original = path.read_text(encoding="utf-8")
+        for key in ("context: fork", "agent: verifier", "background: true"):
+            with self.subTest(key=key):
+                path.write_text(original.replace("license: MIT", f"license: MIT\n{key}", 1), encoding="utf-8")
+                self.assert_fails("outside the Agent Skills spec")
 
     def test_reference_into_a_sibling_skill_fails(self) -> None:
         self.append(self.skill("tdd"), "\nSee `../diagnose/SKILL.md` for the loop.\n")
@@ -272,7 +277,8 @@ class CheckSkillRoutingTests(unittest.TestCase):
     def test_risky_allowed_tools_prefix_fails(self) -> None:
         path = self.skill("pr-workflow")
         original = path.read_text(encoding="utf-8")
-        for rule in ("git config *", "git log *", "git remote *", "git tag *", "gh auth status *", "jq *", "head *"):
+        for rule in ("git config *", "git log *", "git remote *", "git remote -v", "git remote get-url origin",
+                     "git tag *", "gh auth status *", "jq *", "head *"):
             with self.subTest(rule=rule):
                 path.write_text(original.replace("allowed-tools: ", f"allowed-tools: Bash({rule}) ", 1), encoding="utf-8")
                 self.assert_fails("pre-approves")
@@ -335,8 +341,8 @@ class CheckSkillRoutingTests(unittest.TestCase):
         self.assertEqual(checker.skill_fields("name: x\nrisk: high\n")["risk"], "high")
 
     def test_duplicate_frontmatter_key_fails(self) -> None:
-        self.edit(self.skill("release-check"), "agent: verifier\n", "agent: verifier\nagent: other\n")
-        self.assert_fails("duplicate frontmatter keys ['agent']")
+        self.edit(self.skill("release-check"), "license: MIT\n", "license: MIT\nlicense: MIT\n")
+        self.assert_fails("duplicate frontmatter keys ['license']")
 
     def test_crlf_and_bom_fail(self) -> None:
         path = self.skill("tdd")

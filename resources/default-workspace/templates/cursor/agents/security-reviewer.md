@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Use proactively when a change touches auth, secrets, filesystem paths, shell execution, MCP, uploads, payments, or external services, to review the security-sensitive diff. Include the diff or changed-file list in the prompt.
+description: Use only when the user requests delegation. Review the diff when a change touches auth, secrets, filesystem paths, shell execution, MCP, uploads, payments, or external services. Include the diff or changed-file list in the prompt.
 model: inherit
 readonly: true
 ---

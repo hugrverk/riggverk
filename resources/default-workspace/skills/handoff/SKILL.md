@@ -39,17 +39,3 @@ Done when: a fresh agent could execute the next action without reading the sessi
 - Relevant skills
 
 Do not invent verification, hide uncertainty, repeat long source material, or demand exhaustive checks without risk justification.
-
-## Harness notes
-
-### Claude Code
-
-Claude Code runs the commands below when the skill loads. Other harnesses show them as plain text and run the commands of step 1 themselves.
-
-Repository state captured when this skill loaded:
-
-- Status: !`git status --short 2>/dev/null | head -c 1200`
-- Recent commits: !`git log --oneline -8 2>/dev/null | head -c 800`
-- Diff stat: !`git diff --stat 2>/dev/null | tail -4`
-
-Use this as starting evidence for Verified/Not verified instead of running step 1 again.

@@ -3,7 +3,7 @@ name: pr-workflow
 description: Use when planning or making commits, pushing a branch or opening a pull request. Respect local-only scope and verify the branch before publishing.
 license: MIT
 compatibility: Needs git. Opening, updating or watching a PR needs an authenticated gh CLI; without it the skill prints the title and body for the user to paste, and cannot watch.
-allowed-tools: Bash(git branch --show-current) Bash(git remote -v) Bash(git config --get commit.template)
+allowed-tools: Bash(git branch --show-current) Bash(git remote) Bash(git config --get commit.template)
 metadata:
   category: workflow
   risk: medium
@@ -22,7 +22,7 @@ If `ci-triage` is absent, inspect the failing job and report the first relevant 
 
 ## Process
 
-1. **Survey, read-only.** Run `git status --short --branch`, `git diff --stat`, `git log --oneline -8` and `git remote -v`, each piped through `head -c 2000`. Find the default branch (`git symbolic-ref --short refs/remotes/origin/HEAD` prints `origin/<default>`: drop the `origin/` prefix; else `main` or `master`). Strip credentials from any remote URL you print. Stop and ask when the tree holds changes you cannot tie to the task, or when you are on the default branch: propose a branch name in the repo's style instead of committing there.
+1. **Survey, read-only.** Run `git status --short --branch`, `git diff --stat`, `git log --oneline -8` and `git remote`, each piped through `head -c 2000`. Find the default branch (`git symbolic-ref --short refs/remotes/origin/HEAD` prints `origin/<default>`: drop the `origin/` prefix; else `main` or `master`). Use remote names only. Never fetch or print remote URLs for this survey because they can contain credentials. Stop and ask when the tree holds changes you cannot tie to the task, or when you are on the default branch: propose a branch name in the repo's style instead of committing there.
 2. **Learn the repo's conventions, in this order.** Read `CONTRIBUTING*`, `AGENTS.md`, `CLAUDE.md` and `docs/` pages about contributing; commitlint config (`commitlint.config.*`, `.commitlintrc*`, the `commitlint` key in `package.json`); `git config --get commit.template` and `.gitmessage`; PR templates (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/`, `docs/`); and the evidence of practice: `git log --format=%s -20` and, with gh, `gh pr list --state merged --limit 5 --json title,headRefName`. Note the subject format, length limit, branch naming, sign-off or DCO trailers, and whether PRs are squash-merged (then the PR title becomes the commit subject).
    - Repo convention wins over the user's global rules, which win over the fallback.
    - Fallback only when the repo shows none: `<type>(<scope>): <subject>`, types `feat|fix|refactor|chore|docs`, imperative, at most 72 characters, one logical change per commit.
@@ -96,7 +96,7 @@ A step needs an explicit ok in chat unless the user already asked for exactly th
 
 ### Claude Code
 
-- The `allowed-tools` frontmatter key is Claude Code only: it pre-approves only the exact read forms `git branch --show-current`, `git remote -v` and `git config --get commit.template`; broader prefixes such as `git config *` would also allow `git config core.fsmonitor <cmd>`, and `git config --get *` would read any INI file through `--file`. Commit, push and `gh pr` commands are deliberately not pre-approved, so the permission prompt backs up the approvals above. Other harnesses ignore the key and ask or allow as configured.
+- The `allowed-tools` frontmatter key is Claude Code only: it pre-approves only the exact read forms `git branch --show-current`, `git remote` and `git config --get commit.template`; broader prefixes such as `git config *` would also allow `git config core.fsmonitor <cmd>`, and `git config --get *` would read any INI file through `--file`. Commit, push and `gh pr` commands are deliberately not pre-approved, so the permission prompt backs up the approvals above. Other harnesses ignore the key and ask or allow as configured.
 - To watch, run the wait as a background Bash command, which reports when it exits, or with the Monitor tool where the session has it. A foreground command runs into the tool's time limit.
 
 ### Codex

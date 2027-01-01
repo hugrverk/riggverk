@@ -11,7 +11,7 @@ metadata:
 
 # Security Review
 
-Focus on the changed surface and realistic abuse paths; keep findings evidence-based, scoped, and actionable. This skill guides the review in the current context; for an independent read-only pass over a finished diff, use the `sentinel` agent where the harness has it, otherwise review inline.
+Focus on the changed surface and realistic abuse paths; keep findings evidence-based, scoped, and actionable. Review inline by default. Use an available `sentinel` agent for an independent read-only pass over a finished diff only when the user requests delegation.
 
 Done when: every changed trust boundary is listed as checked or not checked, and each finding has evidence and a fix.
 
