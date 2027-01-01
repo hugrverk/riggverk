@@ -1,31 +1,31 @@
 {
   "claude": {
-    "version": "2.1.357",
-    "sha256": "57ada6909b0334688d5d4539716ff90c34cccccd048873b12735a1f090c30348"
+    "version": "2.1.358",
+    "sha256": "8e18217dee1a4890d9fac566072994e890bf50ce102fc1b87ed73d03b9b849e3"
   },
   "codex": {
     "version": "0.180.0",
     "sha256": "831d567bcae971710c6f8ea876dc25c386d25b1f4c9149fad421e506ab5ade8a"
   },
   "opencode": {
-    "version": "2.6.7",
-    "sha256": "d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51"
+    "version": "2.7.0",
+    "sha256": "241b846a3008c6b5ca091f50d9cedcfcebd21b298d51e9b83c451bb2821a055c"
   },
   "copilot": {
     "version": "1.0.129",
     "sha256": "27bfe735803d9b3aabfe1d56a56467e25b651314219c57f7c4657742d6cf1397"
   },
   "pi": {
-    "version": "1.11.0",
-    "sha256": "44628583b354ea6ed3652befc8fbedffdea637086cd845d2e10e8347f2436621"
+    "version": "1.12.0",
+    "sha256": "fbf4a8baf545d3f020c75f69bc4a4222ccad5c30a526c17d54716d7c7069f208"
   },
   "kilo": {
-    "version": "7.11.2",
-    "sha256": "32487e09aa79a8f3b64ea96d2cc63b88c4d7e32479d0f61dc5594bbfb0549793"
+    "version": "7.11.3",
+    "sha256": "2a6a4bba0988cfc0265ac5b5e30810bb9f060961769315b860708d6c49015e18"
   },
   "antigravity": {
-    "version": "1.6.3",
-    "build": "6436761342181376",
-    "sha256": "fd90cfb16d0d9b8a5c30941f87bbcab8abe88435bc020593df910b56254d785e"
+    "version": "1.6.7",
+    "build": "6098544143237120",
+    "sha256": "b73ec87ea168deea833c903494dfb0db6b5cbf8c0611f9525ccaabd604d801b8"
   }
 }

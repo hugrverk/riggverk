@@ -42,6 +42,22 @@ class Releases(unittest.TestCase):
             "token": "antigravity-cli", "version": "1.6.3,12345",
         }), "1.6.3")
 
+    def test_kilo_uses_stable_cli_assets_across_product_release_pages(self):
+        cli = {"tag_name": "v7.11.3", "draft": False, "prerelease": False,
+               "assets": [{"name": "kilo-darwin-arm64.zip"}]}
+        other = {**cli, "tag_name": "jetbrains/v7.2.1", "assets": []}
+        pages = [[other] * 10, [{**cli, "draft": True}, {**cli, "prerelease": True},
+                                 {**cli, "tag_name": "v9.0.0", "assets": []}, cli]]
+        with mock.patch.object(compat.urllib.request, "urlopen",
+                               side_effect=[io.BytesIO(json.dumps(page).encode()) for page in pages]) as fetch:
+            self.assertEqual(compat.latest("kilo"), "7.11.3")
+        self.assertIn("page=2", fetch.call_args.args[0])
+
+    def test_kilo_does_not_substitute_an_editor_release_when_the_cli_is_missing(self):
+        with mock.patch.object(compat.urllib.request, "urlopen", return_value=io.BytesIO(b"[]")):
+            with self.assertRaises(ValueError):
+                compat.latest("kilo")
+
     def test_an_update_is_separate_from_a_failed_probe(self):
         pins = {"pi": {"version": "1.9.9"}}
         with mock.patch.object(compat, "latest", return_value="1.10.0"), mock.patch.object(

@@ -91,13 +91,38 @@ def release_version(client: str, data: dict) -> str:
     return value
 
 
-def latest(client: str) -> str:
-    url = CASK if client == "antigravity" else f"https://api.github.com/repos/{GITHUB[client][0]}/releases/latest"
+def release_metadata(url: str) -> dict | list:
     with urllib.request.urlopen(url, timeout=15) as response:
         raw = response.read(2_000_001)
     if len(raw) > 2_000_000:
         raise ValueError("oversized release metadata")
-    return release_version(client, json.loads(raw))
+    return json.loads(raw)
+
+
+def latest(client: str) -> str:
+    if client == "antigravity":
+        return release_version(client, release_metadata(CASK))
+    repo, archive, _ = GITHUB[client]
+    url = f"https://api.github.com/repos/{repo}/releases"
+    if client != "kilo":
+        return release_version(client, release_metadata(f"{url}/latest"))
+
+    # Kilo publishes JetBrains and CLI releases together. Bound the search and
+    # require the expected CLI artifact, never a download URL from the response.
+    for page in range(1, 6):
+        releases = release_metadata(f"{url}?per_page=10&page={page}")
+        if not isinstance(releases, list):
+            raise ValueError("unexpected Kilo releases")
+        for release in releases:
+            try:
+                candidate = release_version(client, release)
+            except ValueError:
+                continue
+            if any(asset["name"] == archive for asset in release["assets"]):
+                return candidate
+        if len(releases) < 10:
+            break
+    raise ValueError("no stable Kilo CLI release found")
 
 
 def archive_url(client: str, pin: dict) -> str:

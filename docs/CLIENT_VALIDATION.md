@@ -6,7 +6,7 @@ The [Client compatibility workflow](../.github/workflows/client-compatibility.ym
 
 Open the run summary for the matrix. Review each **Latest** value against **Pin** even on a green run. A new upstream release alone does not fail the job or change the tested binary. A failed or incomplete probe fails the job. If the offline controls fail, the workflow stops before downloading clients. This workflow runs separately from pull requests and the release gate.
 
-Use Python 3.11 or newer from the repository root. The default report compares Riggverk's checked versions against [public GitHub releases](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) and the [Homebrew Antigravity CLI cask](https://formulae.brew.sh/cask/antigravity-cli). It runs no client. Use `--client codex` to select one or repeat the option. Use `--json` for machine-readable results.
+Use Python 3.11 or newer from the repository root. The default report compares Riggverk's checked versions against [public GitHub releases](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) and the [Homebrew Antigravity CLI cask](https://formulae.brew.sh/cask/antigravity-cli). For Kilo, the lookup scans up to five pages of ten releases for a stable CLI tag with the macOS arm64 archive. This skips JetBrains releases in the same repository. The default report runs no client. Use `--client codex` to select one or repeat the option. Use `--json` for machine-readable results.
 
 ```sh
 python3 scripts/client_compatibility.py
@@ -42,6 +42,10 @@ An empty cell (—) means untested. Grok Build desktop (`cursor`), Grok Build CL
 - Exit 2 means the report is incomplete, including failed lookups, invalid controls, missing files, digest errors and unavailable isolation. Inspect every row because a failure can coexist with an incomplete check.
 
 To update a pin, verify the upstream stable tag, exact macOS arm64 asset name and published digest. Use the cask version, build and SHA-256 for Antigravity. Update only that pin, run the focused probe, then record what was tested. Review any behavior differences and remaining manual checks before changing a product baseline. Never turn a pin update into an automatic product compatibility claim.
+
+### Automated run on Apple silicon, 2027-01-01
+
+The isolated probes passed with verified archives (`--probe --archives`). All pins matched the public release lookup. Claude Code 2.1.358 and Codex 0.180.0 passed listing and rule hierarchy checks. OpenCode 2.7.0 passed listing, folder priority and resolved permissions. Copilot 1.0.129 and Pi 1.12.0 passed folder priority. Kilo 7.11.3 passed listing, folder priority and compatibility switches. Antigravity CLI 1.6.7 passed the disabled MCP check. The checks do not cover interactive skill activation, cloud clients or the Grok clients. Product baselines remain separate from these results.
 
 ### Automated run on Apple silicon, 2026-12-23
 
