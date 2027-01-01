@@ -1,6 +1,33 @@
 {
   "releases": [
     {
+      "version": "2027.1.1",
+      "sections": [
+        {
+          "title": "Security",
+          "items": [
+            "The PR workflow lists Git remote names only, so credentials embedded in remote URLs stay out of the survey.",
+            "Handoff, release checks and status reports no longer embed shell commands that can run when a skill loads. Bundled instructions now reserve delegation for explicit requests."
+          ]
+        },
+        {
+          "title": "New",
+          "items": [
+            "Library → Packs → Specialist now offers Reverse Engineering. Compare authorized local artifacts using manifests, resources and observations without running the software or uploading files.",
+            "Start it with `$reverse-engineering` in Codex or `/reverse-engineering` in Claude Code and Grok Build. Standard leaves it off. Existing profiles keep their saved exclusions, so check your selection before applying an update."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Grok Build CLI diagnostics include the default Cursor skills folder and flag uncertain priority when copies differ. Run `grok inspect` locally to check sources and compatibility status. The CLI can discover Cursor MCP entries even when its own target is off.",
+            "Claude Code reports an unverified profile when `CLAUDE_CONFIG_DIR` is set and the default files match. Antigravity guidance now accounts for the size of included rule files.",
+            "The client compatibility check skips JetBrains releases when looking for the latest Kilo CLI."
+          ]
+        }
+      ]
+    },
+    {
       "version": "2026.12.10",
       "sections": [
         {
