@@ -97,6 +97,8 @@ describe("client evidence", () => {
   it.each([
     ["codex", "retro"], ["codex", "reverse-engineering"], ["claude", "reverse-engineering"],
     ["cursor", "reverse-engineering"], ["grok", "reverse-engineering"],
+    ["codex", "agent-integrity-audit"], ["claude", "agent-integrity-audit"],
+    ["cursor", "agent-integrity-audit"], ["grok", "agent-integrity-audit"],
   ] as const)("only excuses absent %s skill %s for a current bundled explicit-only copy", (agent, name) => {
     const scan = { ...harness, harness: agent, skills: [{ ...harness.skills[0], name }] };
     const catalog = [{ name, description: "Review" }];

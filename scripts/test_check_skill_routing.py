@@ -180,7 +180,7 @@ class CheckSkillRoutingTests(unittest.TestCase):
         self.assert_fails("references the files of skill 'tdd'")
 
     def test_user_invoked_skill_without_its_codex_policy_file_fails(self) -> None:
-        for name in ("retro", "grill-me", "reverse-engineering"):
+        for name in ("agent-integrity-audit", "retro", "grill-me", "reverse-engineering"):
             policy = self.skill(name).parent / "agents" / "openai.yaml"
             self.assertTrue(policy.is_file(), policy)
             policy.unlink()
@@ -508,7 +508,7 @@ class PortableSkillBodyTests(unittest.TestCase):
             self.assertNotIn("!`", body, name)
 
     def test_skills_name_both_invocations_without_relying_on_the_flag(self) -> None:
-        for name in ("retro", "reverse-engineering"):
+        for name in ("agent-integrity-audit", "retro", "reverse-engineering"):
             with self.subTest(name=name):
                 text = self.body_before_notes(name)
                 description = next(line for line in text.splitlines() if line.startswith("description:"))

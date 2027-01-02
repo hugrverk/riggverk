@@ -115,7 +115,7 @@ Open **Library → Packs** to choose individual workflows or switch presets. **B
 | Riggverk Base | Everyday workflows, including frontend design and explicit interviews with `grill-me` |
 | Frontend | Accessibility, screenshot, browser and journey checks |
 | Delivery | CI, pull requests, release notes and reporting |
-| Specialist | Research, design, data, security, context and handoff. **All bundled** also includes `delegate`, `orchestrate`, `retro`, `tdd`, `reverse-engineering` and the adversarial group. |
+| Specialist | Research, design, data, security, context and handoff. **All bundled** also includes `agent-integrity-audit`, `delegate`, `orchestrate`, `retro`, `tdd`, `reverse-engineering` and the adversarial group. |
 | Personal packs | Presets preserve your choices |
 
 Select an agent on the pack map and expand **Context health** to compare presets, see the largest entries and check a draft against your saved selection. The estimate counts characters in selected names and descriptions before client limits. A test budget applies only to that comparison. It stays in the Packs view and never changes an agent setting. Check the client for actual session usage.
@@ -127,6 +127,10 @@ Expand **Matched skills** to compare sources and descriptions. Claude descriptio
 **Review selection** shows the draft. **Save and preview** saves the choices and opens the file review. Cancelling there leaves the new choices in place. Use **Discard selection** before saving to drop a draft.
 
 The optional **Reverse Engineering** group documents or compares authorized local artifacts from manifests, resources and supplied observations. Use `$reverse-engineering` in Codex or `/reverse-engineering` in Claude Code and Grok Build. Other clients require an explicit request. The workflow stays offline and never executes the artifact. Standard excludes this group. Existing profiles keep their saved exclusions, so review the selection before applying an upgrade.
+
+In **Library → Packs → Specialist → Agent Integrity**, enable `agent-integrity-audit` for a read-only, offline review of an agent's work. Supply the original request, a diff or revision range, and any redacted verification evidence. Use `$agent-integrity-audit` in Codex or `/agent-integrity-audit` in Claude Code and Grok Build. Other clients require an explicit request by name. Standard leaves it off. Existing profiles keep their saved exclusions.
+
+The audit checks scope, lost behavior, weakened tests, changes to instructions and claims about completed checks. It reports evidence and gaps without assigning intent or running project code. Cross-model review requires a separate request to delegate and an available offline reviewer from another model family.
 
 The bundled catalog is listed in [SKILLS.md](resources/default-workspace/docs/SKILLS.md). `retro`, `grill-me`, `orchestrate` and the adversarial skills run only when you ask for them, by slash command or in plain words (they are not in the routing rules).
 
@@ -278,6 +282,7 @@ Several bundled skills adapt methods from open skill collections. The wording is
 | [obra/superpowers](https://github.com/obra/superpowers) | `implementation-plan`, `delegate`, `review-response` | MIT |
 | [raddue/crucible](https://github.com/raddue/crucible) | the fresh-critic loop in the adversarial skills | MIT |
 | [dementev-dev/adversarial-review](https://github.com/dementev-dev/adversarial-review) | the read-only critic and its adjudication | Apache-2.0 |
+| [tornikeo/declaude](https://github.com/tornikeo/declaude) and [shade-familiar/sabotage-finder](https://github.com/shade-familiar/sabotage-finder) | the idea behind `agent-integrity-audit` | MIT |
 | [openai/skills](https://github.com/openai/skills) | `ci-triage`, `review-response` | Apache-2.0 |
 | [t3dotgg/tstack](https://github.com/t3dotgg/tstack) | `pr-workflow`, `review-response`, `pr-modernize` | MIT |
 | [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) | `security-audit` (vendored) | MIT |

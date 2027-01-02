@@ -3,6 +3,7 @@
     "adversarial-implementation",
     "adversarial-review",
     "adversarial-test",
+    "agent-integrity-audit",
     "grill-me",
     "orchestrate",
     "retro",
@@ -10,6 +11,6 @@
     "security-audit",
     "tdd"
   ],
-  "codexExplicit": ["grill-me", "retro", "reverse-engineering"],
-  "slashExplicit": ["reverse-engineering"]
+  "codexExplicit": ["agent-integrity-audit", "grill-me", "retro", "reverse-engineering"],
+  "slashExplicit": ["agent-integrity-audit", "reverse-engineering"]
 }

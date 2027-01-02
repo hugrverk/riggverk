@@ -14,10 +14,13 @@ describe("shipped pack presets", () => {
   it("keeps grill-me in Base and delegation in the optional orchestration group", () => {
     expect(new Set(names).size).toBe(names.length);
     expect(builtInPacks(names).map(pack => [pack.id, pack.names.length])).toEqual([
-      ["base", 9], ["frontend", 4], ["delivery", 5], ["specialist", 15],
+      ["base", 9], ["frontend", 4], ["delivery", 5], ["specialist", 16],
     ]);
     const result = packSelection(names, { disabled, named_by: {} }, packs, null);
-    expect(result.all).toHaveLength(33);
+    expect(result.all).toHaveLength(34);
+    expect(result.builtIns.find(pack => pack.id === "specialist")!.groups).toContainEqual({
+      label: "Agent Integrity", skills: ["agent-integrity-audit"],
+    });
     expect(result.builtIns.find(pack => pack.id === "base")!.names).toContain("grill-me");
     expect(result.standard).toContain("grill-me");
     expect(result.standard).not.toContain("delegate");
@@ -25,16 +28,16 @@ describe("shipped pack presets", () => {
     expect(result.standard).toHaveLength(25);
     expect(result.saved).toEqual(new Set(result.standard));
     expect([...optionalSkills].sort()).toEqual([
-      "adversarial-implementation", "adversarial-review", "adversarial-test", "delegate",
-      "orchestrate", "retro", "reverse-engineering", "tdd",
+      "adversarial-implementation", "adversarial-review", "adversarial-test", "agent-integrity-audit",
+      "delegate", "orchestrate", "retro", "reverse-engineering", "tdd",
     ]);
   });
 
-  it("keeps reverse engineering out of Standard and respects earlier saved exclusions", () => {
-    const previous = disabled.filter(entry => entry.name !== "reverse-engineering");
+  it.each(["reverse-engineering", "agent-integrity-audit"])("keeps %s out of Standard and respects earlier saved exclusions", name => {
+    const previous = disabled.filter(entry => entry.name !== name);
     const result = packSelection(names, { disabled: previous, named_by: {} }, packs, null);
-    expect(result.standard).not.toContain("reverse-engineering");
-    expect(result.selected.has("reverse-engineering")).toBe(true);
+    expect(result.standard).not.toContain(name);
+    expect(result.selected.has(name)).toBe(true);
     expect(result.label).toBe("Custom");
   });
 
@@ -59,7 +62,8 @@ describe("shipped pack presets", () => {
   });
 
   it("excludes every personal replacement even when several packs are active", () => {
-    const choices = ["diagnose", "browser-qa", "release-notes", "delegate", "reverse-engineering"].map(name => ({ name, pack: "mine", in_use: true }));
+    const choices = ["diagnose", "browser-qa", "release-notes", "delegate", "reverse-engineering", "agent-integrity-audit"]
+      .map(name => ({ name, pack: "mine", in_use: true }));
     const result = packSelection(names, { disabled, named_by: {} }, { ...packs, choices }, null);
     expect(result.all).toHaveLength(28);
     expect(result.standard).toHaveLength(22);

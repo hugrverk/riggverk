@@ -768,11 +768,10 @@ mod tests {
         crate::settings::initialize_skill_profile().unwrap();
         let initial = crate::commands::list_skill_choices(None).unwrap();
         let off = crate::disabled_skills::optional_names();
-        assert_eq!(initial.disabled.len(), 8);
-        assert!(initial
-            .disabled
-            .iter()
-            .any(|c| c.name == "reverse-engineering"));
+        assert_eq!(initial.disabled.len(), 9);
+        for name in ["agent-integrity-audit", "reverse-engineering"] {
+            assert!(initial.disabled.iter().any(|c| c.name == name), "{name}");
+        }
         assert!(off.contains("delegate") && off.contains("orchestrate"));
         assert!(off.contains("tdd") && off.contains("retro"));
         assert!(!off.contains("grill-me"));

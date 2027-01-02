@@ -200,6 +200,7 @@ SOFTWARE.
 
 These skills share an idea with public work but no text, structure or distinctive method taken from it:
 
+- `agent-integrity-audit` shares the idea of checking an agent's changes for silent loss of behavior with [tornikeo/declaude](https://github.com/tornikeo/declaude/tree/ff283a8fe18579ae6e59589d073f513842836830) and [shade-familiar/sabotage-finder](https://github.com/shade-familiar/sabotage-finder/tree/363a8eb8f6605d5a3af7e7484f86f72dcaf329ac) (both MIT). Riggverk supplies its own instructions and includes neither project's scanner.
 - `zoom-out` takes its name and idea (go up a layer and map the modules and callers before editing) from the former `zoom-out` skill in [mattpocock/skills](https://github.com/mattpocock/skills) (MIT, removed upstream); its text is Riggverk's own.
 - `frontend-design` shares the framing of committing to one coherent aesthetic direction, and matching implementation complexity to it, with the late-2025 `frontend-design` skill in [anthropics/skills](https://github.com/anthropics/skills) (Apache-2.0); its text and structure are Riggverk's own.
 

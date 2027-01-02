@@ -1358,6 +1358,19 @@
       "action": "update"
     },
     {
+      "identity": "skill:agent-integrity-audit",
+      "path_classes": [
+        "runtime-skill",
+        "harness-skill",
+        "codex-legacy-skill"
+      ],
+      "digests": [
+        "sha256:4b1af4a9f64144b5d213ac3af925d309b3895a1455c5f74cb3a580bba5d2d0f9",
+        "sha256:cee088472836ea920dd52f7a35d690494fa48361250cd0e64250db0d425830e3"
+      ],
+      "action": "update"
+    },
+    {
       "identity": "skill:agents-md",
       "path_classes": [
         "runtime-skill",
@@ -3767,6 +3780,7 @@
         "sha256:64cfeabb7496ff5b1b7e5d5dfaa9bcd3b4a0f60831791242c7a6b6a7ca1f9108",
         "sha256:6701175aafd073902b87061a5f9cf17b6a432747b8cd80bb94696d0f3a71ed21",
         "sha256:670f1582823ae2cbd2a32dc2ddd41a4ddd28030d64f956e149092d6b89244286",
+        "sha256:67b18eb02a15788c4f09f7b02a151b519d9b39aaf28ad7b9cdadcf7d496524f2",
         "sha256:67c623fdd35a08b31476d8b1fe71a0c1238caf22c921ae2c1e274610f0f8087f",
         "sha256:6966449d2992bdd263cf05617f1bdc7f10b0246202582e93a107496838b51755",
         "sha256:6a5fd78a2c581f639e39a71b82908696d197f0f04a9e3dab5760448fe7e9bf12",
@@ -3924,6 +3938,7 @@
         "sha256:fc8c1939d4b6f28167206e418c5f5db9be492cac6a05c2de847c8de8cbab2feb",
         "sha256:fd2fd817fd4d986ce907590503e92795e2cf6d15d0b90694e7879d36f6dfa27d",
         "sha256:fd8a51d94fd4be8464c7c13ed65bb67dba40a797bd75353fe9c67390baa1db96",
+        "sha256:fe4cb566556fabd6b999fb1fc29a66d38877ecca46dca80654adcb56d90cda4c",
         "sha256:ffd9747c88b3c410a264091bd047fbc8b22669aa7b7f2018f93d6467038371dc"
       ],
       "action": "update"

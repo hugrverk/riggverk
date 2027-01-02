@@ -30,9 +30,10 @@
   {
     "id": "specialist",
     "label": "Specialist",
-    "description": "Standard includes research, data, security and agent workflows. Add reverse engineering, delegation, retrospectives or test-first work as needed.",
+    "description": "Standard includes research, data, security and agent workflows. Add agent integrity audits, reverse engineering, delegation, retrospectives or test-first work as needed.",
     "groups": [
       {"label": "Adversarial", "optional": true, "skills": ["adversarial-implementation", "adversarial-review", "adversarial-test"]},
+      {"label": "Agent Integrity", "optional": true, "skills": ["agent-integrity-audit"]},
       {"label": "Retrospective", "optional": true, "skills": ["retro"]},
       {"label": "Reverse Engineering", "optional": true, "skills": ["reverse-engineering"]},
       {"label": "Orchestration", "optional": true, "skills": ["delegate", "orchestrate"]},

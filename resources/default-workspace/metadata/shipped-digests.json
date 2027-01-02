@@ -336,6 +336,12 @@
     "skills/adversarial/test.md": [
       "sha256:3f1b50e21d849f6eaa4fec87ad5871449e55bf50100d6d1606bdee96652a772b"
     ],
+    "skills/agent-integrity-audit/SKILL.md": [
+      "sha256:cee088472836ea920dd52f7a35d690494fa48361250cd0e64250db0d425830e3"
+    ],
+    "skills/agent-integrity-audit/agents/openai.yaml": [
+      "sha256:a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
+    ],
     "skills/agent-report-review/SKILL.md": [
       "sha256:da9b69ed07462bd62f0e38898af6887d0114bf2801a0ab571bc5656add4ed24f",
       "sha256:f95b371d66f1e2fb72e69be132443433f0298334ebe13f69d5eae81a40919dff",

@@ -160,14 +160,14 @@ describe("Library pack selection", () => {
       choices: [{ name: "tdd", pack: "mine", in_use: true }],
     };
     render(<Harness current={{...choices, disabled: []}} packs={packs} />);
-    expect(screen.getByRole("status")).toHaveTextContent("11 selected");
+    expect(screen.getByRole("status")).toHaveTextContent(`${bundled.length} selected`);
     expect(screen.queryByRole("switch", { name: "Test-first" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Base only/ }));
     expect(screen.getByRole("status")).toHaveTextContent("3 selected");
-    expect(screen.getByText(/8 pending/)).toBeTruthy();
+    expect(screen.getByRole("status")).toHaveTextContent(`${optional.length} pending`);
     fireEvent.click(screen.getByRole("button", { name: /^All bundled/ }));
     expect(screen.queryByRole("button", { name: "Review selection" })).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("11 selected");
+    expect(screen.getByRole("status")).toHaveTextContent(`${bundled.length} selected`);
   });
 
   it("preserves Standard across packs and supports toggling a single package", () => {
@@ -178,8 +178,10 @@ describe("Library pack selection", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Standard/ }));
     expect(screen.getByRole("button", { name: /^Standard/, pressed: true })).toBeTruthy();
     expect(screen.getByRole("status")).toHaveTextContent("Skill files not verified");
+    fireEvent.click(screen.getByRole("switch", { name: "Agent Integrity", checked: false }));
+    expect(screen.getByRole("status")).toHaveTextContent("4 selected · 1 pending");
     fireEvent.click(screen.getByRole("button", { name: "Enable Specialist" }));
-    expect(screen.getByRole("status")).toHaveTextContent("11 selected");
+    expect(screen.getByRole("status")).toHaveTextContent(`${bundled.length} selected`);
     fireEvent.click(screen.getByRole("button", { name: "Disable Specialist" }));
     expect(screen.getByRole("status")).toHaveTextContent("2 selected");
   });

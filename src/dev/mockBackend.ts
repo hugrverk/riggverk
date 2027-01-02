@@ -1586,6 +1586,7 @@ const SKILL_ROWS: Array<[string, string, string, string]> = [
   ["release-check", "workflow · diagnosis", "workflow", "medium"],
   ["handoff", "workflow · diagnosis", "workflow", "low"],
   ["context-budget", "workflow · diagnosis", "workflow", "low"],
+  ["agent-integrity-audit", "workflow · diagnosis", "review", "medium"],
   ["prototype", "workflow · diagnosis", "workflow", "low"],
   ["security-review", "security · data · domain", "security", "high"],
   ["database-migrations", "security · data · domain", "data", "high"],
@@ -1604,6 +1605,7 @@ const skills: SkillSummary[] = scenario === "empty"
     id,
     name: id,
     description: id === "grill-me" ? "Interview the user to sharpen an idea, plan, or design. Use when explicitly asked to grill them."
+      : id === "agent-integrity-audit" ? "Use when explicitly asked to audit an AI agent's changes and verification claims against the user's request."
       : id === "reverse-engineering" ? "Document or compare authorized local artifacts for compatibility on explicit request."
       : `Use the ${id} skill for ${category} work.`,
     path: `skills/${id}/SKILL.md`,
