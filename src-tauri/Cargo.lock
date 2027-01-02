@@ -2625,7 +2625,7 @@ dependencies = [
 
 [[package]]
 name = "riggverk"
-version = "2027.1.1"
+version = "2027.1.2"
 dependencies = [
  "libc",
  "serde",
